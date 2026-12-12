@@ -5,7 +5,7 @@
   // Optional Vite build env vars (already default to media.hvslot.com in storageUpload.ts):
   //   VITE_R2_UPLOAD_URL=https://media.hvslot.com/upload
   //   VITE_R2_PUBLIC_BASE_URL=https://media.hvslot.com
-  "name": "hvslot-app",
+  "name": "hvslotapp",
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "./dist",
