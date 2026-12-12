@@ -1,0 +1,169 @@
+import { getApp, getApps, initializeApp } from 'firebase/app';
+import type { FirebaseApp } from 'firebase/app';
+import { getAuth } from 'firebase/auth';
+import {
+  doc,
+  enableNetwork,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+} from 'firebase/firestore';
+import type { Firestore } from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
+
+export { firebaseConfig };
+
+const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+
+function createFirestoreInstance(firebaseApp: FirebaseApp, databaseId: string): Firestore {
+  try {
+    return initializeFirestore(
+      firebaseApp,
+      {
+        experimentalAutoDetectLongPolling: true,
+      },
+      databaseId
+    );
+  } catch {
+    return getFirestore(firebaseApp, databaseId);
+  }
+}
+
+const firestoreDatabaseId =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+  'ai-studio-hvslot-08bdd3df-7e46-4da8-81df-f7e18a443663';
+
+export const db = createFirestoreInstance(app, firestoreDatabaseId);
+export const auth = getAuth(app);
+
+export function isOfflineFirestoreError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: string }).code || '').toLowerCase()
+      : '';
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  return (
+    code.includes('unavailable') ||
+    msg.includes('client is offline') ||
+    msg.includes('failed to get document because the client is offline')
+  );
+}
+
+export async function ensureFirestoreNetwork(): Promise<void> {
+  try {
+    await enableNetwork(db);
+  } catch {
+    // Ignore network enable errors when device is offline
+  }
+}
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+export function formatFirebaseAuthError(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: string }).code || '')
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+
+  if (code.includes('email-already-in-use')) {
+    return 'This email is already registered. Please switch to Sign In or use another email.';
+  }
+  if (
+    code.includes('invalid-credential') ||
+    code.includes('wrong-password') ||
+    code.includes('user-not-found')
+  ) {
+    return 'Invalid email or password. Please check your credentials and try again.';
+  }
+  if (code.includes('weak-password')) {
+    return 'Password is too weak. Please use at least 6 characters.';
+  }
+  if (code.includes('invalid-email')) {
+    return 'Please enter a valid email address.';
+  }
+  if (code.includes('popup-closed-by-user') || code.includes('cancelled-popup-request')) {
+    return 'Google sign-in popup was closed before completing. Please try again.';
+  }
+  if (code.includes('popup-blocked')) {
+    return 'Browser blocked the Google sign-in popup. Please allow popups for this site and try again.';
+  }
+  if (code.includes('account-exists-with-different-credential')) {
+    return 'An account already exists with this email using a different sign-in method.';
+  }
+  if (code.includes('unauthorized-domain')) {
+    return 'This preview domain needs to be allowlisted in Firebase Console (Authentication → Settings → Authorized domains) for Google Sign-In.';
+  }
+  if (code.includes('too-many-requests')) {
+    return 'Too many attempts. Please wait a moment and try again.';
+  }
+  if (code.includes('operation-not-allowed') || code.includes('configuration-not-found')) {
+    return 'Email/Password sign-in is not yet enabled in Firebase Console (Authentication → Sign-in method → Email/Password).';
+  }
+  if (code.includes('network-request-failed')) {
+    return 'Network error while reaching Firebase Authentication. Please check your connection.';
+  }
+  return msg || 'Authentication failed. Please try again.';
+}
+
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+void testConnection();

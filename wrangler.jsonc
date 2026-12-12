@@ -1,0 +1,20 @@
+{
+  // Cloudflare Workers with Static Assets configuration for hvslot/hvslot-app
+  // Git build command: npm run build
+  // Build output directory: dist
+  // Optional Vite build env vars (already default to media.hvslot.com in storageUpload.ts):
+  //   VITE_R2_UPLOAD_URL=https://media.hvslot.com/upload
+  //   VITE_R2_PUBLIC_BASE_URL=https://media.hvslot.com
+  "name": "hvslot-app",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  }
+  // Configure Custom Domain & Wildcard Route in Cloudflare Dashboard
+  // (Workers & Pages -> hvslot-app -> Settings -> Domains & Routes), or uncomment below:
+  // ,"routes": [
+  //   { "pattern": "app.hvslot.com/*", "zone_name": "hvslot.com" },
+  //   { "pattern": "*.hvslot.com/*", "zone_name": "hvslot.com" }
+  // ]
+}

@@ -1,0 +1,439 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated account profile for Business Owners (v1) and Loyalty Guests (v2).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["business", "guest"]
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "brandSlug": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "businessName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "whatsapp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "contact": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "logoAttachment": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "role", "email", "createdAt", "updatedAt"]
+    },
+    "BrandStorefront": {
+      "title": "BrandStorefront",
+      "description": "Public brand storefront configuration keyed by unique brandSlug (zero PII).",
+      "type": "object",
+      "properties": {
+        "brand": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "businessName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "reviewMode": {
+          "type": "string",
+          "enum": ["builtin", "google"]
+        },
+        "gmapsUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "logoUrl": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "logoAttachment": {
+          "type": "object"
+        },
+        "catalogMedia": {
+          "type": "object"
+        },
+        "catalogUrls": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["brand", "ownerUid", "businessName", "category", "reviewMode", "createdAt", "updatedAt"]
+    },
+    "BookingRecord": {
+      "title": "BookingRecord",
+      "description": "Zero-deposit service reservation or physical goods pre-order scoped to a brandSlug.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^HVS-[0-9]{6}$"
+        },
+        "brandSlug": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "guestUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "guestName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "contact": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["WhatsApp", "Zalo", "Phone"]
+        },
+        "type": {
+          "type": "string",
+          "enum": ["Service", "Pre-Order"]
+        },
+        "item": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "options": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "datetime": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "total": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Confirmed", "Completed", "Cancelled"]
+        },
+        "visits": {
+          "type": "number"
+        },
+        "staffNote": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "unreadForStaff": {
+          "type": "boolean"
+        },
+        "messages": {
+          "type": "array"
+        },
+        "attachments": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "brandSlug",
+        "guestName",
+        "contact",
+        "type",
+        "item",
+        "datetime",
+        "total",
+        "status",
+        "visits",
+        "staffNote",
+        "unreadForStaff",
+        "messages",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GuestReview": {
+      "title": "GuestReview",
+      "description": "Guest review tied to a brandSlug and optional booking reference.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "number"
+        },
+        "brandSlug": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "author": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "ref": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "type": {
+          "type": "string",
+          "enum": ["Service", "Pre-Order"]
+        },
+        "rating": {
+          "type": "number"
+        },
+        "comment": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "brandSlug", "author", "type", "rating", "comment", "date", "approved", "createdAt", "updatedAt"]
+    },
+    "MemberFollowUp": {
+      "title": "MemberFollowUp",
+      "description": "CRM follow-up tracking record for registered loyalty members and booking guests per brand.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "brandSlug": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "memberUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "memberName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "memberEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "memberContact": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "isRegisteredMember": {
+          "type": "boolean"
+        },
+        "followUpStatus": {
+          "type": "string",
+          "enum": ["New", "To Follow Up", "Contacted", "Scheduled", "Completed"]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["Normal", "VIP", "Urgent"]
+        },
+        "preferredChannel": {
+          "type": "string",
+          "enum": ["WhatsApp", "Zalo", "Email", "Phone"]
+        },
+        "nextFollowUpDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "lastFollowedUpAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "followUpNote": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "followUpHistory": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "brandSlug",
+        "memberName",
+        "memberContact",
+        "isRegisteredMember",
+        "followUpStatus",
+        "priority",
+        "preferredChannel",
+        "nextFollowUpDate",
+        "lastFollowedUpAt",
+        "followUpNote",
+        "followUpHistory",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BrandMedia": {
+      "title": "BrandMedia",
+      "description": "Cloudflare R2 uploaded image or PDF metadata stored under brands/{brandSlug}/media.",
+      "type": "object",
+      "properties": {
+        "fileName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "fileUrl": {
+          "type": "string",
+          "maxLength": 1200,
+          "pattern": "^https?://.*"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "folder": {
+          "type": "string",
+          "enum": ["logos", "catalog", "attachments", "general"]
+        },
+        "brandSlug": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "uploadedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "contentType": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "uploadedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["fileName", "fileUrl", "folder", "brandSlug", "uploadedBy", "uploadedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account documents containing email/contact PII, accessible only by matching UID."
+    },
+    "/brands/{brandSlug}": {
+      "schema": { "$ref": "#/entities/BrandStorefront" },
+      "description": "Public brand storefront settings and uploaded logo/catalog media URLs."
+    },
+    "/brands/{brandSlug}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/BrandMedia" },
+      "description": "R2-hosted media library records for each brand ordered by uploadedAt desc."
+    },
+    "/bookings/{bookingCode}": {
+      "schema": { "$ref": "#/entities/BookingRecord" },
+      "description": "Guest bookings and pre-orders, scoped by brandSlug and ownerUid."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/GuestReview" },
+      "description": "Guest reviews moderated by each brand owner."
+    },
+    "/memberFollowUps/{followUpId}": {
+      "schema": { "$ref": "#/entities/MemberFollowUp" },
+      "description": "Member follow-up status, notes, outreach history, and schedules per brand."
+    }
+  }
+}

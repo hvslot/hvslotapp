@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+@theme {
+  --color-espresso: #4A3525;
+  --color-champagne: #C89D44;
+  --color-sunburst: #F4C430;
+  --color-cream: #FAF8F5;
+  --color-slate: #6E737B;
+
+  --font-sans: "Be Vietnam Pro", "Noto Sans KR", "Noto Sans JP", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #FAF8F5;
+    color: #4A3525;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button, a, input, select, textarea {
+    font-family: inherit;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

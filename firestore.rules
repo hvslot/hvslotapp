@@ -1,0 +1,452 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'vothanhnien@gmail.com';
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidBrandSlug(slug) {
+      return slug is string && slug.size() >= 2 && slug.size() <= 64 && slug.matches('^[a-z0-9-]+$');
+    }
+
+    function isValidAttachment(att) {
+      return att is map
+        && att.keys().hasAll(['fileName', 'fileUrl', 'uploadedAt', 'brandSlug'])
+        && att.keys().hasOnly(['fileName', 'fileUrl', 'key', 'folder', 'uploadedAt', 'brandSlug', 'uploadedBy', 'contentType', 'sizeBytes'])
+        && att.fileName is string && att.fileName.size() <= 200
+        && att.fileUrl is string && att.fileUrl.size() <= 1200 && att.fileUrl.matches('^https?://.*')
+        && (!('key' in att) || (att.key is string && att.key.size() <= 300))
+        && (!('folder' in att) || att.folder in ['logos', 'catalog', 'attachments', 'general'])
+        && att.uploadedAt is string && att.uploadedAt.size() <= 64
+        && (!('uploadedBy' in att) || (att.uploadedBy is string && att.uploadedBy.size() <= 128))
+        && isValidBrandSlug(att.brandSlug);
+    }
+
+    function isValidBrandMedia(data, brandSlug) {
+      return data.keys().hasAll(['fileName', 'fileUrl', 'folder', 'brandSlug', 'uploadedBy', 'uploadedAt'])
+        && data.keys().hasOnly([
+          'fileName', 'fileUrl', 'key', 'folder', 'brandSlug',
+          'uploadedBy', 'uploadedAt', 'contentType', 'sizeBytes'
+        ])
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
+        && data.fileUrl is string && data.fileUrl.size() <= 1200 && data.fileUrl.matches('^https?://.*')
+        && (!('key' in data) || (data.key is string && data.key.size() <= 300))
+        && data.folder in ['logos', 'catalog', 'attachments', 'general']
+        && isValidBrandSlug(data.brandSlug) && data.brandSlug == brandSlug
+        && data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 128
+        && (!('contentType' in data) || (data.contentType is string && data.contentType.size() <= 120))
+        && (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 10485760))
+        && data.uploadedAt is timestamp;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'role', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'role', 'email', 'brandSlug', 'businessName', 'category',
+          'whatsapp', 'name', 'contact', 'logoAttachment', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && data.uid.size() <= 128
+        && data.role in ['business', 'guest']
+        && data.email is string && data.email.size() <= 160
+        && (!('brandSlug' in data) || isValidBrandSlug(data.brandSlug))
+        && (!('businessName' in data) || (data.businessName is string && data.businessName.size() <= 120))
+        && (!('category' in data) || (data.category is string && data.category.size() <= 60))
+        && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 40))
+        && (!('name' in data) || (data.name is string && data.name.size() <= 100))
+        && (!('contact' in data) || (data.contact is string && data.contact.size() <= 80))
+        && (!('logoAttachment' in data) || isValidAttachment(data.logoAttachment))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBrandStorefront(data, slug) {
+      return data.keys().hasAll(['brand', 'ownerUid', 'businessName', 'category', 'reviewMode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'brand', 'ownerUid', 'businessName', 'category', 'reviewMode',
+          'gmapsUrl', 'logoUrl', 'logoAttachment', 'catalogMedia', 'catalogUrls',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidBrandSlug(data.brand) && data.brand == slug
+        && data.ownerUid is string && data.ownerUid.size() <= 128
+        && data.businessName is string && data.businessName.size() <= 120
+        && data.category is string && data.category.size() <= 60
+        && data.reviewMode in ['builtin', 'google']
+        && (!('gmapsUrl' in data) || (data.gmapsUrl is string && data.gmapsUrl.size() <= 500))
+        && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 1200 && data.logoUrl.matches('^https?://.*')))
+        && (!('logoAttachment' in data) || isValidAttachment(data.logoAttachment))
+        && (!('catalogMedia' in data) || (data.catalogMedia is map && data.catalogMedia.size() <= 30))
+        && (!('catalogUrls' in data) || (data.catalogUrls is map && data.catalogUrls.size() <= 30))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBooking(data, bookingCode) {
+      return data.keys().hasAll([
+          'code', 'brandSlug', 'guestName', 'contact', 'type', 'item',
+          'datetime', 'total', 'status', 'visits', 'staffNote',
+          'unreadForStaff', 'messages', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'brandSlug', 'ownerUid', 'guestUid', 'guestName', 'contact',
+          'channel', 'type', 'item', 'options', 'datetime', 'address', 'total',
+          'status', 'visits', 'staffNote', 'unreadForStaff', 'messages',
+          'attachments', 'createdAt', 'updatedAt'
+        ])
+        && data.code is string && data.code == bookingCode && data.code.size() <= 24 && data.code.matches('^HVS-[0-9]{6}$')
+        && isValidBrandSlug(data.brandSlug)
+        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128))
+        && (!('guestUid' in data) || (data.guestUid is string && data.guestUid.size() <= 128))
+        && data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 100
+        && data.contact is string && data.contact.size() >= 1 && data.contact.size() <= 80
+        && (!('channel' in data) || data.channel in ['WhatsApp', 'Zalo', 'Phone'])
+        && data.type in ['Service', 'Pre-Order']
+        && data.item is string && data.item.size() >= 1 && data.item.size() <= 400
+        && (!('options' in data) || (data.options is string && data.options.size() <= 300))
+        && data.datetime is string && data.datetime.size() <= 80
+        && (!('address' in data) || (data.address is string && data.address.size() <= 240))
+        && data.total is string && data.total.size() <= 40
+        && data.status in ['Pending', 'Confirmed', 'Completed', 'Cancelled']
+        && data.visits is number && data.visits >= 1 && data.visits <= 10000
+        && data.staffNote is string && data.staffNote.size() <= 500
+        && data.unreadForStaff is bool
+        && data.messages is list && data.messages.size() <= 100
+        && (data.messages.size() == 0 || data.messages[0] is map)
+        && (!('attachments' in data) || (
+          data.attachments is list && data.attachments.size() <= 5
+          && (data.attachments.size() == 0 || isValidAttachment(data.attachments[0]))
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll([
+          'id', 'brandSlug', 'author', 'type', 'rating', 'comment',
+          'date', 'approved', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'brandSlug', 'ownerUid', 'author', 'ref', 'type',
+          'rating', 'comment', 'date', 'approved', 'createdAt', 'updatedAt'
+        ])
+        && data.id is number
+        && isValidBrandSlug(data.brandSlug)
+        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128))
+        && data.author is string && data.author.size() >= 1 && data.author.size() <= 100
+        && (!('ref' in data) || data.ref == null || (data.ref is string && data.ref.size() <= 24))
+        && data.type in ['Service', 'Pre-Order']
+        && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() >= 1 && data.comment.size() <= 600
+        && data.date is string && data.date.size() <= 40
+        && data.approved is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberFollowUp(data, followUpId) {
+      return data.keys().hasAll([
+          'id', 'brandSlug', 'memberName', 'memberContact',
+          'isRegisteredMember', 'followUpStatus', 'priority',
+          'preferredChannel', 'nextFollowUpDate', 'lastFollowedUpAt',
+          'followUpNote', 'followUpHistory', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'brandSlug', 'ownerUid', 'memberUid', 'memberName',
+          'memberEmail', 'memberContact', 'isRegisteredMember',
+          'followUpStatus', 'priority', 'preferredChannel',
+          'nextFollowUpDate', 'lastFollowedUpAt', 'followUpNote',
+          'followUpHistory', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == followUpId
+        && isValidBrandSlug(data.brandSlug)
+        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128))
+        && (!('memberUid' in data) || (data.memberUid is string && data.memberUid.size() <= 128))
+        && data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 100
+        && (!('memberEmail' in data) || (data.memberEmail is string && data.memberEmail.size() <= 160))
+        && data.memberContact is string && data.memberContact.size() >= 1 && data.memberContact.size() <= 80
+        && data.isRegisteredMember is bool
+        && data.followUpStatus in ['New', 'To Follow Up', 'Contacted', 'Scheduled', 'Completed']
+        && data.priority in ['Normal', 'VIP', 'Urgent']
+        && data.preferredChannel in ['WhatsApp', 'Zalo', 'Email', 'Phone']
+        && data.nextFollowUpDate is string && data.nextFollowUpDate.size() <= 32
+        && data.lastFollowedUpAt is string && data.lastFollowedUpAt.size() <= 40
+        && data.followUpNote is string && data.followUpNote.size() <= 600
+        && data.followUpHistory is list && data.followUpHistory.size() <= 30
+        && (data.followUpHistory.size() == 0 || data.followUpHistory[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 3. Startup Connection Check Document
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // 4. Private User Profiles (Strictly Owner-Only, Zero Listing)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'businessName', 'brandSlug', 'category', 'whatsapp', 'email',
+          'name', 'contact', 'logoAttachment', 'updatedAt'
+        ]);
+    }
+
+    // 5. Public Brand Storefronts (No PII) + Uploaded R2 Media Subcollection
+    match /brands/{brandSlug} {
+      allow get: if isValidId(brandSlug);
+      allow list: if resource.data.reviewMode in ['builtin', 'google'];
+      allow create: if isSignedIn()
+        && isValidId(brandSlug)
+        && isValidBrandStorefront(incoming(), brandSlug)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(brandSlug)
+        && isValidBrandStorefront(incoming(), brandSlug)
+        && (existing().ownerUid == request.auth.uid || isAdmin())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().brand == existing().brand
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'businessName', 'category', 'reviewMode', 'gmapsUrl',
+          'logoUrl', 'logoAttachment', 'catalogMedia', 'catalogUrls', 'updatedAt'
+        ]);
+
+      match /media/{mediaId} {
+        allow get: if isValidId(brandSlug)
+          && isValidId(mediaId)
+          && (
+            (existing().folder in ['logos', 'catalog', 'general'])
+            || (
+              isSignedIn()
+              && (
+                existing().uploadedBy == request.auth.uid
+                || isAdmin()
+                || (
+                  exists(/databases/$(database)/documents/brands/$(brandSlug))
+                  && get(/databases/$(database)/documents/brands/$(brandSlug)).data.ownerUid == request.auth.uid
+                )
+              )
+            )
+          );
+        allow list: if (resource.data.folder in ['logos', 'catalog', 'general'])
+          || (
+            isSignedIn()
+            && (
+              resource.data.uploadedBy == request.auth.uid
+              || isAdmin()
+              || (
+                exists(/databases/$(database)/documents/brands/$(brandSlug))
+                && get(/databases/$(database)/documents/brands/$(brandSlug)).data.ownerUid == request.auth.uid
+              )
+            )
+          );
+        allow create: if isValidId(brandSlug)
+          && isValidId(mediaId)
+          && isValidBrandMedia(incoming(), brandSlug)
+          && incoming().uploadedAt == request.time
+          && (
+            (
+              isSignedIn()
+              && incoming().uploadedBy == request.auth.uid
+              && (
+                incoming().folder == 'attachments'
+                || isAdmin()
+                || !exists(/databases/$(database)/documents/brands/$(brandSlug))
+                || get(/databases/$(database)/documents/brands/$(brandSlug)).data.ownerUid == request.auth.uid
+              )
+            )
+            || (
+              !isSignedIn()
+              && incoming().uploadedBy == 'guest'
+              && incoming().folder == 'attachments'
+            )
+          );
+        allow delete: if isSignedIn()
+          && isValidId(brandSlug)
+          && isValidId(mediaId)
+          && (
+            isAdmin()
+            || existing().uploadedBy == request.auth.uid
+            || (
+              exists(/databases/$(database)/documents/brands/$(brandSlug))
+              && get(/databases/$(database)/documents/brands/$(brandSlug)).data.ownerUid == request.auth.uid
+            )
+          );
+      }
+    }
+
+    // 6. Bookings & Pre-Orders (Guest create/get by code; Owner/Guest/Admin scoped list)
+    match /bookings/{bookingCode} {
+      allow get: if isValidId(bookingCode);
+      allow list: if isSignedIn()
+        && (resource.data.ownerUid == request.auth.uid || resource.data.guestUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(bookingCode)
+        && isValidBooking(incoming(), bookingCode)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (!('guestUid' in incoming()) || (isSignedIn() && incoming().guestUid == request.auth.uid))
+        && (
+          !exists(/databases/$(database)/documents/brands/$(incoming().brandSlug))
+          || (
+            'ownerUid' in incoming()
+            && incoming().ownerUid == get(/databases/$(database)/documents/brands/$(incoming().brandSlug)).data.ownerUid
+          )
+        );
+      allow update: if isValidId(bookingCode)
+        && isValidBooking(incoming(), bookingCode)
+        && incoming().code == existing().code
+        && incoming().brandSlug == existing().brandSlug
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Guest thread message or attachment upload (zero-login supported)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['messages', 'unreadForStaff', 'attachments', 'updatedAt'])
+            && incoming().status == existing().status
+            && incoming().staffNote == existing().staffNote
+          )
+          ||
+          // Action 2: Brand Owner or Admin CRM status / note / reply update
+          (
+            isSignedIn()
+            && (existing().ownerUid == request.auth.uid || isAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'staffNote', 'unreadForStaff', 'messages', 'updatedAt'])
+          )
+        );
+    }
+
+    // 7. Guest Reviews (Approved public list, or Brand Owner / Admin moderation)
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId)
+        && (existing().approved == true || (isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin())));
+      allow list: if resource.data.approved == true
+        || (isSignedIn() && (resource.data.ownerUid == request.auth.uid || isAdmin()));
+      allow create: if isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().approved == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          !exists(/databases/$(database)/documents/brands/$(incoming().brandSlug))
+          || (
+            'ownerUid' in incoming()
+            && incoming().ownerUid == get(/databases/$(database)/documents/brands/$(incoming().brandSlug)).data.ownerUid
+          )
+        );
+      allow update: if isSignedIn()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && (existing().ownerUid == request.auth.uid || isAdmin())
+        && incoming().brandSlug == existing().brandSlug
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['approved', 'updatedAt']);
+    }
+
+    // 8. Member Follow-Up CRM Records (Brand Owner & Admin scoped)
+    match /memberFollowUps/{followUpId} {
+      allow get: if isSignedIn()
+        && isValidId(followUpId)
+        && (existing().ownerUid == request.auth.uid || existing().memberUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && isValidId(followUpId)
+        && isValidMemberFollowUp(incoming(), followUpId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            'ownerUid' in incoming()
+            && incoming().ownerUid == request.auth.uid
+            && (
+              !exists(/databases/$(database)/documents/brands/$(incoming().brandSlug))
+              || get(/databases/$(database)/documents/brands/$(incoming().brandSlug)).data.ownerUid == request.auth.uid
+            )
+          )
+          || isAdmin()
+          || (
+            'memberUid' in incoming()
+            && incoming().memberUid == request.auth.uid
+            && incoming().isRegisteredMember == true
+            && incoming().followUpStatus == 'New'
+            && incoming().followUpNote == ''
+            && incoming().followUpHistory.size() == 0
+            && (
+              !exists(/databases/$(database)/documents/brands/$(incoming().brandSlug))
+              || (
+                'ownerUid' in incoming()
+                && incoming().ownerUid == get(/databases/$(database)/documents/brands/$(incoming().brandSlug)).data.ownerUid
+              )
+            )
+          )
+        );
+      allow update: if isSignedIn()
+        && isValidId(followUpId)
+        && isValidMemberFollowUp(incoming(), followUpId)
+        && incoming().id == existing().id
+        && incoming().brandSlug == existing().brandSlug
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            (existing().ownerUid == request.auth.uid || isAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'memberName', 'memberEmail', 'memberContact', 'isRegisteredMember',
+              'followUpStatus', 'priority', 'preferredChannel', 'nextFollowUpDate',
+              'lastFollowedUpAt', 'followUpNote', 'followUpHistory', 'updatedAt'
+            ])
+          )
+          ||
+          (
+            'memberUid' in existing()
+            && existing().memberUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'memberName', 'memberEmail', 'memberContact', 'isRegisteredMember', 'updatedAt'
+            ])
+          )
+        );
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "HVSlot",
+  "description": "Mobile-first instant service booking, physical goods pre-order, guest chat, dual-mode reviews, and lightweight CRM for local businesses on app.hvslot.com.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
