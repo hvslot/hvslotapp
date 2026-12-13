@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   Calendar,
   Download,
+  FileSpreadsheet,
   Mail,
   MessageSquare,
   Plus,
@@ -9,8 +10,11 @@ import {
   Send,
   UserCheck,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
+import type { GoogleContactItem } from '../services/googleContacts';
+import { buildMemberSheetRows } from '../services/googleSheets';
 import { buildFollowUpDocId } from '../services/hvslotStore';
 import type {
   BookingRecord,
@@ -21,6 +25,12 @@ import type {
   GuestProfile,
   MemberFollowUpRecord,
 } from '../types/hvslot';
+import {
+  GoogleContactConfirmModal,
+  GoogleContactsImportModal,
+} from './GoogleContactsSyncModal';
+import type { PendingGoogleContactDraft } from './GoogleContactsSyncModal';
+import { GoogleSheetsSyncModal } from './GoogleSheetsSyncPanel';
 
 interface MemberFollowUpPanelProps {
   business: BusinessProfile;
@@ -109,6 +119,13 @@ export function MemberFollowUpPanel({
   const [newNextDate, setNewNextDate] = useState('');
   const [newNote, setNewNote] = useState('');
   const [addError, setAddError] = useState('');
+
+  // Google Contacts & Sheets modals
+  const [contactsImportOpen, setContactsImportOpen] = useState(false);
+  const [sheetsSyncOpen, setSheetsSyncOpen] = useState(false);
+  const [pendingContactDraft, setPendingContactDraft] =
+    useState<PendingGoogleContactDraft | null>(null);
+  const [googleContactNotice, setGoogleContactNotice] = useState('');
 
   const effectiveScope = isPlatformAdmin ? scope : 'brand';
 
@@ -408,6 +425,36 @@ export function MemberFollowUpPanel({
     setAddModalOpen(false);
   };
 
+  const handleImportGoogleContact = (contact: GoogleContactItem) => {
+    const contactVal = contact.phone || contact.email;
+    if (!contact.name.trim() && !contactVal) return;
+    const id = buildFollowUpDocId(
+      business.brand,
+      contact.email || contact.phone || contact.name
+    );
+    const newRecord: MemberFollowUpRecord = {
+      id,
+      brandSlug: business.brand,
+      ownerUid: business.uid,
+      memberName: contact.name || contactVal || 'Google Contact',
+      memberEmail: contact.email || undefined,
+      memberContact: contactVal || contact.name,
+      isRegisteredMember: false,
+      followUpStatus: 'To Follow Up',
+      priority: 'Normal',
+      preferredChannel: contact.phone ? 'WhatsApp' : 'Email',
+      nextFollowUpDate: '',
+      lastFollowedUpAt: '',
+      followUpNote: contact.organization
+        ? `Imported from Google Contacts · ${contact.organization}`
+        : 'Imported from Google Contacts',
+      followUpHistory: [],
+    };
+    onUpsertFollowUp(newRecord);
+    setGoogleContactNotice(`Imported ${newRecord.memberName} into ${business.brand} CRM ✓`);
+    setTimeout(() => setGoogleContactNotice(''), 3500);
+  };
+
   const handleExportCsv = () => {
     const headers = [
       'Name',
@@ -555,6 +602,25 @@ export function MemberFollowUpPanel({
 
             <button
               type="button"
+              onClick={() => setContactsImportOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 min-h-[40px] rounded-xl bg-cream border border-champagne/55 hover:border-champagne text-espresso font-bold text-xs whitespace-nowrap shrink-0 transition"
+            >
+              <Users className="w-3.5 h-3.5 text-champagne" />
+              <span>Import Google Contacts</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSheetsSyncOpen(true)}
+              disabled={filteredMembers.length === 0}
+              className="inline-flex items-center gap-1.5 px-3.5 min-h-[40px] rounded-xl bg-cream border border-champagne/55 hover:border-champagne text-espresso font-bold text-xs whitespace-nowrap shrink-0 transition disabled:opacity-50"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-champagne" />
+              <span>Sync to Sheets</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleExportCsv}
               disabled={filteredMembers.length === 0}
               className="inline-flex items-center gap-1.5 px-3.5 min-h-[40px] rounded-xl bg-cream border border-champagne/50 hover:border-champagne text-espresso font-bold text-xs whitespace-nowrap shrink-0 transition disabled:opacity-50"
@@ -564,6 +630,12 @@ export function MemberFollowUpPanel({
             </button>
           </div>
         </div>
+
+        {googleContactNotice && (
+          <div className="rounded-xl bg-sunburst/20 border border-champagne px-3 py-2 text-xs font-semibold text-espresso">
+            {googleContactNotice}
+          </div>
+        )}
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 border-t border-champagne/20">
           <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
@@ -1241,7 +1313,31 @@ export function MemberFollowUpPanel({
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="text-xs font-bold text-champagne">{saveToast}</span>
-              <div className="flex items-center gap-2 ml-auto">
+              <div className="flex flex-wrap items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPendingContactDraft({
+                      name: activeRow.record.memberName,
+                      email:
+                        activeRow.record.memberEmail ||
+                        (activeRow.record.memberContact.includes('@')
+                          ? activeRow.record.memberContact
+                          : undefined),
+                      phone: !activeRow.record.memberContact.includes('@')
+                        ? activeRow.record.memberContact
+                        : undefined,
+                      organization: business.businessName,
+                      note: `HVSlot Member (${business.brand}) · ${activeRow.record.priority}${
+                        activeRow.record.followUpNote ? ` · ${activeRow.record.followUpNote}` : ''
+                      }`,
+                    })
+                  }
+                  className="px-3 min-h-[40px] rounded-xl bg-white border border-champagne/60 text-xs font-bold text-espresso hover:bg-cream transition inline-flex items-center gap-1.5"
+                >
+                  <UserPlus className="w-3.5 h-3.5 text-champagne" />
+                  <span>Save to Google Contacts</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => handleSaveDrawerFollowUp(false)}
@@ -1290,6 +1386,29 @@ export function MemberFollowUpPanel({
           </div>
         </div>
       )}
+      <GoogleContactsImportModal
+        isOpen={contactsImportOpen}
+        onClose={() => setContactsImportOpen(false)}
+        onImportContact={handleImportGoogleContact}
+      />
+
+      <GoogleContactConfirmModal
+        draft={pendingContactDraft}
+        onClose={() => setPendingContactDraft(null)}
+        onSuccess={(msg) => {
+          setGoogleContactNotice(msg);
+          setTimeout(() => setGoogleContactNotice(''), 3500);
+        }}
+      />
+
+      <GoogleSheetsSyncModal
+        isOpen={sheetsSyncOpen}
+        defaultTitle={`${business.businessName} — Member Follow-Up CRM`}
+        defaultTabName="Members"
+        rows={buildMemberSheetRows(filteredMembers.map((m) => m.record))}
+        datasetLabel="Member Follow-Up Directory"
+        onClose={() => setSheetsSyncOpen(false)}
+      />
     </div>
   );
 }

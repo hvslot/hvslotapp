@@ -1,0 +1,135 @@
+import type { HostContext } from '../types/hvslot';
+
+export const RESERVED_SUBDOMAINS = new Set([
+  'www',
+  'app',
+  'api',
+  'media',
+  'cdn',
+  'mail',
+  'admin',
+  'home',
+  'dcp',
+  'portal',
+  'static',
+  'assets',
+]);
+
+export const RESERVED_APP_ROUTES = new Set([
+  'admin',
+  'login',
+  'signup',
+  'api',
+  'portal',
+  'index-html',
+]);
+
+export function sanitizeBrandSlug(raw: string, trimEdges = false): string {
+  let s = (raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-{2,}/g, '-');
+  if (trimEdges) s = s.replace(/^-+|-+$/g, '');
+  else s = s.replace(/^-+/, '');
+  return s.slice(0, 64);
+}
+
+export interface ResolvedBrandRoute {
+  brandSlug: string | null;
+  context: HostContext;
+  effectiveHost: string;
+  effectivePath: string;
+  previewParams: boolean;
+}
+
+/**
+ * resolveBrand()
+ * ---------------------------------------------------------------------------
+ * Single source of truth for resolving host + path across:
+ * 1) Public Brand Storefronts: https://[brand].hvslot.com (or ?previewHost=[brand].hvslot.com / ?brand=[brand])
+ * 2) Primary Admin Console: https://app.hvslot.com/admin (or ?previewHost=app.hvslot.com&previewPath=/admin)
+ * 3) Owner Workspace: https://app.hvslot.com/[brand] (or ?previewHost=app.hvslot.com&previewPath=/[brand])
+ * 4) Central App Portal: https://app.hvslot.com
+ */
+export function resolveBrand(searchOverride?: string): ResolvedBrandRoute {
+  if (typeof window === 'undefined') {
+    return {
+      brandSlug: null,
+      context: { mode: 'portal_root', previewParams: false },
+      effectiveHost: 'app.hvslot.com',
+      effectivePath: '/',
+      previewParams: false,
+    };
+  }
+
+  const params = new URLSearchParams(searchOverride ?? window.location.search);
+  const previewHost = (params.get('previewHost') || '').trim().toLowerCase();
+  const previewPath = (params.get('previewPath') || '').trim();
+  const queryBrand = sanitizeBrandSlug(params.get('brand') || '', true);
+
+  const previewParams = Boolean(previewHost || previewPath || queryBrand);
+  const effectiveHost = previewHost || window.location.hostname.toLowerCase();
+  const effectivePath = previewHost || previewPath ? previewPath || '/' : window.location.pathname;
+
+  // 1. Optional ?brand=[slug] testing override when not simulating app.hvslot.com
+  if (
+    !previewHost &&
+    !previewPath &&
+    queryBrand &&
+    !RESERVED_SUBDOMAINS.has(queryBrand)
+  ) {
+    return {
+      brandSlug: queryBrand,
+      context: { mode: 'brand', brandSlug: queryBrand, previewParams: true },
+      effectiveHost: `${queryBrand}.hvslot.com`,
+      effectivePath,
+      previewParams: true,
+    };
+  }
+
+  // 2. Subdomain check: [brand].hvslot.com (excluding reserved hosts)
+  if (effectiveHost.endsWith('.hvslot.com')) {
+    const sub = sanitizeBrandSlug(effectiveHost.slice(0, -'.hvslot.com'.length), true);
+    if (sub && !RESERVED_SUBDOMAINS.has(sub)) {
+      return {
+        brandSlug: sub,
+        context: { mode: 'brand', brandSlug: sub, previewParams },
+        effectiveHost,
+        effectivePath,
+        previewParams,
+      };
+    }
+  }
+
+  // 3. Central app portal routes: app.hvslot.com/admin or app.hvslot.com/[brand]
+  const firstSegRaw = effectivePath.replace(/^\/+|\/+$/g, '').split('/')[0] || '';
+  const pathSeg = sanitizeBrandSlug(firstSegRaw, true);
+
+  if (pathSeg === 'admin') {
+    return {
+      brandSlug: null,
+      context: { mode: 'portal_admin', previewParams },
+      effectiveHost,
+      effectivePath,
+      previewParams,
+    };
+  }
+
+  if (pathSeg && !RESERVED_APP_ROUTES.has(pathSeg) && !RESERVED_SUBDOMAINS.has(pathSeg)) {
+    return {
+      brandSlug: pathSeg,
+      context: { mode: 'portal_workspace', routeSlug: pathSeg, previewParams },
+      effectiveHost,
+      effectivePath,
+      previewParams,
+    };
+  }
+
+  return {
+    brandSlug: null,
+    context: { mode: 'portal_root', previewParams },
+    effectiveHost,
+    effectivePath,
+    previewParams,
+  };
+}

@@ -1,6 +1,6 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import type { FirebaseApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import { getAuth, signInAnonymously } from 'firebase/auth';
 import {
   doc,
   enableNetwork,
@@ -12,6 +12,19 @@ import type { Firestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export { firebaseConfig };
+
+export function isFirebaseConfigPlaceholder(): boolean {
+  const cfg = firebaseConfig as Record<string, unknown>;
+  const apiKey = String(cfg.apiKey || '').trim();
+  const projectId = String(cfg.projectId || '').trim();
+  return (
+    !apiKey ||
+    !projectId ||
+    apiKey.includes('YOUR_') ||
+    apiKey.includes('PLACEHOLDER') ||
+    projectId.includes('YOUR_')
+  );
+}
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
@@ -35,6 +48,23 @@ const firestoreDatabaseId =
 
 export const db = createFirestoreInstance(app, firestoreDatabaseId);
 export const auth = getAuth(app);
+
+/**
+ * Silently ensures an authenticated Firebase user (Anonymous Auth for no-login
+ * public guest chat threads when no email/Google session is active).
+ */
+export async function ensureGuestAnonymousAuth(): Promise<string | null> {
+  if (auth.currentUser) {
+    return auth.currentUser.uid;
+  }
+  try {
+    const cred = await signInAnonymously(auth);
+    return cred.user.uid;
+  } catch (err) {
+    console.warn('Silent anonymous guest auth fallback to local thread storage:', err);
+    return null;
+  }
+}
 
 export function isOfflineFirestoreError(error: unknown): boolean {
   const code =

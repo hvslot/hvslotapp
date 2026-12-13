@@ -1,0 +1,420 @@
+import { useState } from 'react';
+import {
+  Check,
+  Edit3,
+  Megaphone,
+  Pin,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { isUpdateActive } from '../../services/updateService';
+import type {
+  BrandDocument,
+  BrandMediaRecord,
+  BrandUpdatePost,
+} from '../../types/hvslot';
+import { FileUploadControl } from '../FileUploadControl';
+
+interface UpdatesCmsPanelProps {
+  brandDoc: BrandDocument;
+  updates: BrandUpdatePost[];
+  onUpsertUpdate: (post: BrandUpdatePost) => Promise<void>;
+  onDeleteUpdate: (brandSlug: string, updateId: string) => Promise<void>;
+  onMediaUploaded?: (record: BrandMediaRecord) => void;
+}
+
+export function UpdatesCmsPanel({
+  brandDoc,
+  updates,
+  onUpsertUpdate,
+  onDeleteUpdate,
+  onMediaUploaded,
+}: UpdatesCmsPanelProps) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [title, setTitle] = useState('');
+  const [summary, setSummary] = useState('');
+  const [body, setBody] = useState('');
+  const [ctaType, setCtaType] = useState<BrandUpdatePost['ctaType']>('booking');
+  const [ctaLabel, setCtaLabel] = useState('Book This Offer');
+  const [linkedItemId, setLinkedItemId] = useState('');
+  const [externalUrl, setExternalUrl] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
+  const [pinned, setPinned] = useState(false);
+  const [published, setPublished] = useState(true);
+  const [expiresAt, setExpiresAt] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState('');
+
+  const catalogOptions = [
+    ...brandDoc.services.map((s) => ({
+      id: s.id,
+      label: `Service: ${s.name}`,
+    })),
+    ...brandDoc.products.map((p) => ({
+      id: p.id,
+      label: `Product [${p.refCode}]: ${p.name}`,
+    })),
+  ];
+
+  const resetForm = () => {
+    setEditingId(null);
+    setTitle('');
+    setSummary('');
+    setBody('');
+    setCtaType(
+      brandDoc.enabledModes.includes('booking') ? 'booking' : 'preorder'
+    );
+    setCtaLabel('Book This Offer');
+    setLinkedItemId('');
+    setExternalUrl('');
+    setImageUrl('');
+    setPinned(false);
+    setPublished(true);
+    setExpiresAt('');
+  };
+
+  const startEdit = (post: BrandUpdatePost) => {
+    setEditingId(post.id);
+    setTitle(post.title);
+    setSummary(post.summary);
+    setBody(post.body);
+    setCtaType(post.ctaType);
+    setCtaLabel(post.ctaLabel);
+    setLinkedItemId(post.linkedItemId || '');
+    setExternalUrl(post.externalUrl || '');
+    setImageUrl(post.imageUrl || '');
+    setPinned(post.pinned);
+    setPublished(post.published);
+    setExpiresAt(post.expiresAt || '');
+    setFeedback('');
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || !summary.trim() || saving) return;
+    setSaving(true);
+    setFeedback('');
+    try {
+      const nowIso = new Date().toISOString();
+      const post: BrandUpdatePost = {
+        id:
+          editingId ||
+          `upd-${brandDoc.brandSlug}-${Date.now().toString(36)}`,
+        brandSlug: brandDoc.brandSlug,
+        ownerUid: brandDoc.ownerUid,
+        title: title.trim(),
+        summary: summary.trim(),
+        body: body.trim() || summary.trim(),
+        ctaType,
+        ctaLabel: ctaLabel.trim() || 'View Offer',
+        linkedItemId: linkedItemId || undefined,
+        externalUrl: externalUrl.trim() || undefined,
+        imageUrl: imageUrl.trim() || undefined,
+        pinned,
+        published,
+        expiresAt: expiresAt.trim() || '',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      await onUpsertUpdate(post);
+      setFeedback(
+        editingId ? 'Update saved & synced to storefront ✓' : 'New update published ✓'
+      );
+      resetForm();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      {/* Left: Editor Form */}
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        className="lg:col-span-6 bg-white rounded-2xl border border-champagne/65 p-5 space-y-4"
+      >
+        <div className="flex items-center justify-between gap-2 pb-2 border-b border-champagne/25">
+          <div className="inline-flex items-center gap-2 text-sm font-bold text-espresso">
+            <Megaphone className="w-4 h-4 text-champagne" />
+            <span>
+              {editingId ? 'Edit Update / Promo' : 'Post Storefront Update / Promo'}
+            </span>
+          </div>
+          {editingId && (
+            <button
+              type="button"
+              onClick={resetForm}
+              className="text-xs font-semibold text-slate hover:text-espresso inline-flex items-center gap-1"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Cancel Edit</span>
+            </button>
+          )}
+        </div>
+
+        <div>
+          <label className="text-xs font-bold text-espresso block mb-1">
+            Headline <span className="text-champagne">*</span>
+          </label>
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            required
+            placeholder="e.g., Late-Night Flight Recovery Open Until 02:00 AM"
+            className="w-full h-11 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+          />
+        </div>
+
+        <div>
+          <label className="text-xs font-bold text-espresso block mb-1">
+            Short Summary <span className="text-champagne">*</span>
+          </label>
+          <input
+            type="text"
+            value={summary}
+            onChange={(e) => setSummary(e.target.value)}
+            required
+            placeholder="Shown in the Updates & Offers strip or pinned top bar..."
+            className="w-full h-11 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+          />
+        </div>
+
+        <div>
+          <label className="text-xs font-bold text-espresso block mb-1">
+            Full Details
+          </label>
+          <textarea
+            rows={3}
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            placeholder="Full promo copy shown when guest opens the ?update= modal..."
+            className="w-full p-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="text-xs font-bold text-espresso block mb-1">
+              Action Type
+            </label>
+            <select
+              value={ctaType}
+              onChange={(e) =>
+                setCtaType(e.target.value as BrandUpdatePost['ctaType'])
+              }
+              className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+            >
+              <option value="booking">Book Appointment</option>
+              <option value="preorder">Pre-Order Item</option>
+              <option value="inquiry">Request Quote / Inquiry</option>
+              <option value="link">External Link</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-xs font-bold text-espresso block mb-1">
+              Button Label
+            </label>
+            <input
+              type="text"
+              value={ctaLabel}
+              onChange={(e) => setCtaLabel(e.target.value)}
+              placeholder="e.g., Book Offer"
+              className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+            />
+          </div>
+        </div>
+
+        {ctaType === 'link' ? (
+          <div>
+            <label className="text-xs font-bold text-espresso block mb-1">
+              External URL
+            </label>
+            <input
+              type="url"
+              value={externalUrl}
+              onChange={(e) => setExternalUrl(e.target.value)}
+              placeholder="https://..."
+              className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+            />
+          </div>
+        ) : (
+          catalogOptions.length > 0 && (
+            <div>
+              <label className="text-xs font-bold text-espresso block mb-1">
+                Link to Service or Product (Optional)
+              </label>
+              <select
+                value={linkedItemId}
+                onChange={(e) => setLinkedItemId(e.target.value)}
+                className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+              >
+                <option value="">General Storefront Action</option>
+                {catalogOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )
+        )}
+
+        <div>
+          <label className="text-xs font-bold text-espresso block mb-1">
+            Expiration Date (Optional)
+          </label>
+          <input
+            type="date"
+            value={expiresAt.slice(0, 10)}
+            onChange={(e) => setExpiresAt(e.target.value)}
+            className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+          />
+        </div>
+
+        <FileUploadControl
+          brandSlug={brandDoc.brandSlug}
+          folder="catalog"
+          label="Promo Banner Image (Optional — Cloudflare R2)"
+          helperText="800 × 450 px landscape JPG/WEBP under 1–2 MB"
+          accept="image/*,.heic,.heif"
+          compact
+          currentFile={
+            imageUrl
+              ? {
+                  fileName: 'Promo Banner',
+                  fileUrl: imageUrl,
+                  brandSlug: brandDoc.brandSlug,
+                  uploadedAt: new Date().toISOString(),
+                }
+              : null
+          }
+          onUploaded={(att) => {
+            setImageUrl(att.fileUrl);
+            onMediaUploaded?.(att);
+          }}
+          onRemove={() => setImageUrl('')}
+        />
+
+        <div className="flex flex-wrap items-center gap-4 pt-1 text-xs">
+          <label className="inline-flex items-center gap-2 font-semibold text-espresso cursor-pointer">
+            <input
+              type="checkbox"
+              checked={published}
+              onChange={(e) => setPublished(e.target.checked)}
+              className="w-4 h-4 accent-[#C89D44]"
+            />
+            <span>Published on Public Page</span>
+          </label>
+
+          <label className="inline-flex items-center gap-2 font-semibold text-espresso cursor-pointer">
+            <input
+              type="checkbox"
+              checked={pinned}
+              onChange={(e) => setPinned(e.target.checked)}
+              className="w-4 h-4 accent-[#C89D44]"
+            />
+            <span>Pin to Top Announcement Bar (max 1)</span>
+          </label>
+        </div>
+
+        {feedback && (
+          <div className="rounded-xl bg-cream border border-champagne px-3 py-2 text-xs font-semibold text-espresso inline-flex items-center gap-1.5 w-full">
+            <Check className="w-3.5 h-3.5 text-champagne shrink-0" />
+            <span>{feedback}</span>
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={saving}
+          className="w-full h-11 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5 transition disabled:opacity-60"
+        >
+          <Plus className="w-4 h-4" />
+          <span>{saving ? 'Saving...' : editingId ? 'Save Update' : 'Publish Update'}</span>
+        </button>
+      </form>
+
+      {/* Right: Existing Updates List */}
+      <div className="lg:col-span-6 space-y-3">
+        <div className="bg-white rounded-2xl border border-champagne/55 p-4">
+          <h3 className="text-sm font-bold text-espresso">
+            Storefront Updates &amp; Promos ({updates.length})
+          </h3>
+          <p className="text-xs text-slate mt-0.5">
+            Active posts appear in the Updates carousel on{' '}
+            <span className="font-mono text-espresso">{brandDoc.brandSlug}.hvslot.com</span>.
+          </p>
+        </div>
+
+        {updates.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-champagne/45 p-8 text-center text-xs text-slate">
+            No announcements or promos yet. Publish your first update on the left.
+          </div>
+        ) : (
+          updates.map((post) => {
+            const active = isUpdateActive(post);
+            return (
+              <div
+                key={post.id}
+                className="bg-white rounded-2xl border border-champagne/55 p-4 space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold uppercase mb-1">
+                      {post.pinned && (
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sunburst/50 border border-champagne text-espresso">
+                          <Pin className="w-2.5 h-2.5" />
+                          Pinned Bar
+                        </span>
+                      )}
+                      <span className="px-1.5 py-0.5 rounded bg-cream border border-champagne/40 text-espresso">
+                        {active ? 'Live' : post.published ? 'Expired' : 'Draft'}
+                      </span>
+                    </div>
+                    <div className="font-bold text-sm text-espresso">{post.title}</div>
+                    <p className="text-xs text-slate mt-0.5">{post.summary}</p>
+                  </div>
+
+                  {post.imageUrl && (
+                    <img
+                      src={post.imageUrl}
+                      alt={post.title}
+                      className="w-16 h-12 rounded-lg object-cover border border-champagne/35 shrink-0"
+                    />
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-champagne/20 text-[11px]">
+                  <span className="text-slate">
+                    CTA: <strong className="text-espresso">{post.ctaLabel}</strong>
+                    {post.expiresAt ? ` · Ends ${post.expiresAt.slice(0, 10)}` : ''}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => startEdit(post)}
+                      className="px-2.5 min-h-[30px] rounded-lg bg-cream border border-champagne/45 text-xs font-bold text-espresso inline-flex items-center gap-1 hover:border-champagne"
+                    >
+                      <Edit3 className="w-3 h-3 text-champagne" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onDeleteUpdate(post.brandSlug, post.id)}
+                      className="px-2.5 min-h-[30px] rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-slate hover:text-espresso inline-flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { ArrowUpRight, Lock, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Lock, ShieldCheck } from 'lucide-react';
 import { BUSINESS_CATEGORIES } from '../data/i18n';
+import { isFirebaseConfigPlaceholder } from '../services/firebaseClient';
 import {
   buildPrivateWorkspaceUrl,
   buildPublicBrandUrl,
@@ -56,6 +57,7 @@ export function WorkspaceAuthGate({
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
 
+  const showPlaceholderWarning = isFirebaseConfigPlaceholder();
   const isReg = mode === 'register';
   const slugPreview = bizBrand || routeSlug;
   const usingGoogleForBizReg =
@@ -138,9 +140,19 @@ export function WorkspaceAuthGate({
   };
 
   return (
-    <main className="flex-1 w-full max-w-xl mx-auto px-4 sm:px-6 pt-8 pb-14 space-y-5">
-      <div className="bg-white rounded-3xl border-2 border-champagne p-6 space-y-5">
-        {/* Lock Header */}
+    <main className="flex-1 w-full max-w-lg mx-auto px-4 sm:px-6 pt-8 pb-14 flex flex-col justify-center">
+      {showPlaceholderWarning && (
+        <div className="mb-4 rounded-2xl bg-sunburst/30 border border-champagne p-3.5 text-xs text-espresso flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-champagne shrink-0 mt-0.5" />
+          <div>
+            <strong>Firebase Config Notice:</strong> Update{' '}
+            <span className="font-mono">firebase-applet-config.json</span> with your live Firebase
+            credentials before publishing.
+          </div>
+        </div>
+      )}
+
+      <div className="bg-white rounded-3xl border-2 border-champagne/80 p-5 sm:p-7 space-y-5 shadow-xs">
         <div className="flex items-start gap-3.5">
           <div className="w-11 h-11 rounded-2xl bg-cream border border-champagne/60 flex items-center justify-center text-espresso shrink-0">
             <Lock className="w-5 h-5 text-champagne" />
@@ -150,12 +162,12 @@ export function WorkspaceAuthGate({
               {buildPrivateWorkspaceUrl(routeSlug)}
             </div>
             <h1 className="text-xl font-bold text-espresso mt-0.5">
-              Private Owner Workspace: {matchedBrand ? matchedBrand.businessName : routeSlug}
+              Private Workspace: {matchedBrand ? matchedBrand.businessName : routeSlug}
             </h1>
             <p className="text-xs text-slate mt-1 leading-relaxed">
               Sign in as the verified owner of{' '}
-              <span className="font-mono font-semibold text-espresso">{routeSlug}</span> to unlock
-              bookings, guest contacts, chat threads, and settings.
+              <span className="font-mono font-semibold text-espresso">{routeSlug}</span> or Main
+              Admin to access bookings, live chats, updates, and R2 media.
             </p>
           </div>
         </div>
@@ -163,8 +175,8 @@ export function WorkspaceAuthGate({
         {isGuestSignedIn && (
           <div className="bg-sunburst/25 border border-champagne rounded-xl px-4 py-3 text-xs text-espresso space-y-2.5">
             <div>
-              <strong>Business Owners Only:</strong> You are signed in as a Guest Member. Please use
-              the public storefront to book or sign out to sign in as a Business Owner.
+              <strong>Business Owners Only:</strong> You are signed in as a Guest Member. Use the
+              public storefront to book or sign out to access owner settings.
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -188,7 +200,6 @@ export function WorkspaceAuthGate({
           </div>
         )}
 
-        {/* Segmented Mode Switch (Owner Sign In / Register New Business) */}
         <div className="grid grid-cols-2 bg-cream border border-champagne/40 rounded-xl p-1 gap-1 text-xs">
           <button
             type="button"
@@ -216,7 +227,7 @@ export function WorkspaceAuthGate({
                 : 'font-semibold text-slate hover:text-espresso'
             }`}
           >
-            {matchedBrand ? 'Register New Shop' : 'Create Workspace'}
+            {matchedBrand ? 'Request New Brand' : 'Reserve Subdomain'}
           </button>
         </div>
 
@@ -247,13 +258,13 @@ export function WorkspaceAuthGate({
                   value={bizName}
                   onChange={(e) => setBizName(e.target.value)}
                   placeholder="e.g., Saigon Botanical Spa"
-                  className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+                  className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
                 />
               </div>
 
               <div>
                 <label htmlFor="ws-biz-slug" className="text-xs font-bold text-espresso block mb-1">
-                  Unique Username / Brand Slug <span className="text-champagne">*</span>
+                  Requested Subdomain Slug <span className="text-champagne">*</span>
                 </label>
                 <input
                   id="ws-biz-slug"
@@ -262,7 +273,7 @@ export function WorkspaceAuthGate({
                   onChange={(e) => setBizBrand(sanitizeSlug(e.target.value, false))}
                   onBlur={() => setBizBrand((prev) => sanitizeSlug(prev, true))}
                   placeholder="unique-brand-slug"
-                  className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm font-mono text-espresso focus:outline-none focus:border-champagne"
+                  className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm font-mono text-espresso focus:outline-none focus:border-champagne"
                 />
                 {slugTaken && (
                   <p className="text-xs font-semibold text-espresso bg-sunburst/35 border border-champagne rounded-lg px-2.5 py-1.5 mt-1.5">
@@ -293,7 +304,7 @@ export function WorkspaceAuthGate({
                     id="ws-biz-cat"
                     value={bizCategory}
                     onChange={(e) => setBizCategory(e.target.value as BusinessCategory)}
-                    className="w-full h-11 px-3 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+                    className="w-full h-11 px-3 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
                   >
                     {BUSINESS_CATEGORIES.map((cat) => (
                       <option key={cat} value={cat}>
@@ -304,15 +315,15 @@ export function WorkspaceAuthGate({
                 </div>
                 <div>
                   <label htmlFor="ws-biz-wa" className="text-xs font-bold text-espresso block mb-1">
-                    WhatsApp / Zalo <span className="text-champagne">*</span>
+                    WhatsApp / Phone <span className="text-champagne">*</span>
                   </label>
                   <input
                     id="ws-biz-wa"
                     type="tel"
                     value={bizWa}
                     onChange={(e) => setBizWa(e.target.value)}
-                    placeholder="+84 899 945 679"
-                    className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+                    placeholder="+84 826 66 22 33"
+                    className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
                   />
                 </div>
               </div>
@@ -327,7 +338,7 @@ export function WorkspaceAuthGate({
                   value={bizEmail}
                   onChange={(e) => setBizEmail(e.target.value)}
                   placeholder="owner@yourbrand.com"
-                  className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+                  className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
                 />
               </div>
             </>
@@ -342,7 +353,7 @@ export function WorkspaceAuthGate({
                 value={bizIdentifier}
                 onChange={(e) => setBizIdentifier(e.target.value)}
                 placeholder="owner@yourbrand.com"
-                className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+                className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
               />
             </div>
           )}
@@ -371,7 +382,7 @@ export function WorkspaceAuthGate({
                 value={bizPass}
                 onChange={(e) => setBizPass(e.target.value)}
                 placeholder="••••••••"
-                className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+                className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
               />
             </div>
           )}
@@ -400,7 +411,7 @@ export function WorkspaceAuthGate({
               : isReg
                 ? usingGoogleForBizReg
                   ? `Complete Google Workspace Setup (${slugPreview})`
-                  : `Create Workspace & Open app.hvslot.com/${slugPreview}`
+                  : `Reserve Subdomain & Open app.hvslot.com/${slugPreview}`
                 : 'Unlock Private Workspace'}
           </button>
         </form>

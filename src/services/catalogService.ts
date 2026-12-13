@@ -1,0 +1,582 @@
+import { sanitizeBrandSlug } from '../utils/resolveBrand';
+import type {
+  BrandDocument,
+  BrandUpdatePost,
+  BusinessProfile,
+} from '../types/hvslot';
+
+export const HVSLOT_THEME_TOKENS = {
+  primaryHex: '#4A3525',
+  accentHex: '#C89D44',
+  ctaHex: '#F4C430',
+  creamHex: '#FAF8F5',
+  slateHex: '#6E737B',
+} as const;
+
+export const ROSIE_HERO_IMAGE = '/src/assets/images/rosie_spa_hero_1797164821647.jpg';
+export const ROSIE_HEAD_SPA_IMAGE = '/src/assets/images/rosie_head_spa_1797164822005.jpg';
+export const HENRY_COFFEE_IMAGE = '/src/assets/images/henry_coffee_bag_1797164820947.jpg';
+export const HENRY_RIBEYE_IMAGE = '/src/assets/images/henry_ribeye_cut_1797164820945.jpg';
+export const HENRY_PANTRY_IMAGE = '/src/assets/images/henry_pantry_box_1797164821456.jpg';
+
+export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
+  brandSlug: 'rosiewellnessspa',
+  businessName: 'Rosie Wellness Spa',
+  category: 'Spa & Wellness',
+  templateId: 'rosiewellnessspa',
+  status: 'active',
+  subdomainStatus: 'active',
+  enabledModes: ['booking', 'inquiry'],
+  themeTokens: { ...HVSLOT_THEME_TOKENS },
+  businessInfo: {
+    tagline:
+      'Coastal recovery & botanical bodywork steps from My Khe Beach — enclosed private rooms until 02:00 AM.',
+    location: '01 An Thuong 4 Street, Ngu Hanh Son, Da Nang',
+    districtOrArea: 'Steps from My Khe Beach · An Thuong Quarter',
+    hours: '09:00 AM – 02:00 AM Daily',
+    highlightBadge: 'Late-Night Flight Recovery Open Until 02:00 AM',
+    whatsapp: '+84 826 66 22 33',
+    zalo: '+84 826 66 22 33',
+    phone: '+84 826 66 22 33',
+    email: 'hello@rosiewellnessspa.com',
+    seoDescription:
+      'Book private wellness massages, herbal head spa, and late-night flight recovery at Rosie Wellness Spa, 01 An Thuong 4, Da Nang. Zero deposit for groups under 5; tips included.',
+    trustPillars: [
+      'Enclosed Private Rooms',
+      'Cold-Pressed Coconut Oil & Natural Scrubs',
+      'Tips Included (Zero Hard-Selling)',
+      'Zero Deposit for Groups Under 5',
+    ],
+    faqs: [
+      {
+        q: 'Do you accept late-night walk-ins or post-flight bookings?',
+        a: 'Yes! We are open daily from 09:00 AM until 02:00 AM (last booking slot 01:00 AM) specifically for late-night flight recovery near My Khe Beach.',
+      },
+      {
+        q: 'Is any upfront deposit or credit card required?',
+        a: 'Zero upfront deposit is required for individuals and groups under 5 guests. Pay directly at the spa after your treatment.',
+      },
+      {
+        q: 'Are therapist tips or hidden charges added at checkout?',
+        a: 'Never. All listed VND prices already include tips, herbal welcome tea, and cold-pressed coconut oil with zero hard-selling.',
+      },
+      {
+        q: 'Do you offer enclosed private rooms for couples or solo guests?',
+        a: 'Yes, all treatments take place in quiet, enclosed private rooms with gentle lighting and customizable room temperature.',
+      },
+    ],
+  },
+  services: [
+    // 1. Signature Spa Packages
+    {
+      id: 'rosie-four-hands',
+      category: 'Signature Spa Packages',
+      name: 'Four Hands Sanctuary',
+      description:
+        'Synchronized two-therapist full-body rhythm to release deep travel fatigue.',
+      durationMins: 60,
+      priceVnd: 1150000,
+      badge: 'Signature',
+      imageUrl: ROSIE_HERO_IMAGE,
+      variants: [
+        { label: '60 min', durationMins: 60, priceVnd: 1150000 },
+        { label: '90 min', durationMins: 90, priceVnd: 1490000 },
+      ],
+      isActive: true,
+    },
+    {
+      id: 'rosie-vietnamese-coconut',
+      category: 'Signature Spa Packages',
+      name: 'Vietnamese Herbal & Coconut Oil Massage',
+      description:
+        'Steamed Vietnamese herbal compress paired with warm cold-pressed coconut oil.',
+      durationMins: 60,
+      priceVnd: 620000,
+      badge: 'Most Popular',
+      imageUrl: ROSIE_HEAD_SPA_IMAGE,
+      variants: [
+        { label: '60 min', durationMins: 60, priceVnd: 620000 },
+        { label: '90 min', durationMins: 90, priceVnd: 790000 },
+      ],
+      isActive: true,
+    },
+    {
+      id: 'rosie-hot-stone',
+      category: 'Signature Spa Packages',
+      name: 'Hot Stone Harmony',
+      description:
+        'Heated volcanic basalt stones gliding along spine and calves to melt tension.',
+      durationMins: 60,
+      priceVnd: 660000,
+      variants: [
+        { label: '60 min', durationMins: 60, priceVnd: 660000 },
+        { label: '90 min', durationMins: 90, priceVnd: 840000 },
+      ],
+      isActive: true,
+    },
+    {
+      id: 'rosie-deep-tissue',
+      category: 'Signature Spa Packages',
+      name: 'Deep Tissue Relief',
+      description:
+        'Focused slow-pressure myofascial release for athletic soreness and stiffness.',
+      durationMins: 60,
+      priceVnd: 680000,
+      variants: [
+        { label: '60 min', durationMins: 60, priceVnd: 680000 },
+        { label: '90 min', durationMins: 90, priceVnd: 860000 },
+      ],
+      isActive: true,
+    },
+    // 2. Body & Focus Therapy
+    {
+      id: 'rosie-thai-stretch',
+      category: 'Body & Focus Therapy',
+      name: 'Thai Traditional Stretching',
+      description:
+        'Oil-free assisted yoga stretches and acupressure on a cushioned floor mat.',
+      durationMins: 60,
+      priceVnd: 640000,
+      variants: [
+        { label: '60 min', durationMins: 60, priceVnd: 640000 },
+        { label: '90 min', durationMins: 90, priceVnd: 810000 },
+      ],
+      isActive: true,
+    },
+    {
+      id: 'rosie-warm-candle',
+      category: 'Body & Focus Therapy',
+      name: 'Warm Candle Aroma Therapy',
+      description:
+        'Nourishing soy-butter massage candle poured warm for deeply hydrated skin.',
+      durationMins: 60,
+      priceVnd: 650000,
+      variants: [
+        { label: '60 min', durationMins: 60, priceVnd: 650000 },
+        { label: '90 min', durationMins: 90, priceVnd: 830000 },
+      ],
+      isActive: true,
+    },
+    {
+      id: 'rosie-neck-back-express',
+      category: 'Body & Focus Therapy',
+      name: 'Neck, Shoulder & Back Express',
+      description:
+        'Targeted upper-body rescue for laptop posture or long-haul flight stiffness.',
+      durationMins: 30,
+      priceVnd: 390000,
+      variants: [
+        { label: '30 min', durationMins: 30, priceVnd: 390000 },
+        { label: '45 min', durationMins: 45, priceVnd: 490000 },
+      ],
+      isActive: true,
+    },
+    {
+      id: 'rosie-foot-reflexology',
+      category: 'Body & Focus Therapy',
+      name: 'My Khe Beach Foot Reflexology',
+      description:
+        'Herbal lime sea-salt foot soak followed by reflexology & lower-leg release.',
+      durationMins: 45,
+      priceVnd: 460000,
+      variants: [
+        { label: '45 min', durationMins: 45, priceVnd: 460000 },
+        { label: '60 min', durationMins: 60, priceVnd: 560000 },
+      ],
+      isActive: true,
+    },
+    // 3. Scalp & Beauty Care
+    {
+      id: 'rosie-herbal-head-spa',
+      category: 'Scalp & Beauty Care',
+      name: 'Nourishing Herbal Head Spa & Shampoo',
+      description:
+        'Warm lemongrass-pomelo peel rinse, acupressure scalp massage, and neck steam.',
+      durationMins: 45,
+      priceVnd: 450000,
+      badge: 'Guest Favorite',
+      imageUrl: ROSIE_HEAD_SPA_IMAGE,
+      variants: [
+        { label: '45 min', durationMins: 45, priceVnd: 450000 },
+        { label: '60 min', durationMins: 60, priceVnd: 590000 },
+      ],
+      isActive: true,
+    },
+    {
+      id: 'rosie-botanical-facial',
+      category: 'Scalp & Beauty Care',
+      name: 'Botanical Radiance Facial',
+      description:
+        'Gentle sun-recovery cleanse, jade lymphatic drainage, and botanical mask.',
+      durationMins: 60,
+      priceVnd: 690000,
+      variants: [{ label: '60 min', durationMins: 60, priceVnd: 690000 }],
+      isActive: true,
+    },
+    {
+      id: 'rosie-body-scrub',
+      category: 'Scalp & Beauty Care',
+      name: 'Natural Sea Salt / Coffee / Coconut Body Scrub',
+      description:
+        'Exfoliating natural polish to refresh sun-kissed skin before or after the beach.',
+      durationMins: 45,
+      priceVnd: 540000,
+      variants: [{ label: '45 min', durationMins: 45, priceVnd: 540000 }],
+      isActive: true,
+    },
+  ],
+  products: [],
+  media: {
+    heroUrl: ROSIE_HERO_IMAGE,
+    galleryUrls: [ROSIE_HERO_IMAGE, ROSIE_HEAD_SPA_IMAGE],
+  },
+  reviewMode: 'builtin',
+  googleMapsReviewUrl: 'https://search.google.com/local/writereview?placeid=HVSLOT_ROSIE',
+};
+
+export const HENRY_SEED_BRAND_DOC: BrandDocument = {
+  brandSlug: 'henryvoselects',
+  businessName: 'HenryVoSelects',
+  category: 'Physical Goods / Pre-Order',
+  templateId: 'henryvoselects',
+  status: 'active',
+  subdomainStatus: 'active',
+  enabledModes: ['preorder', 'inquiry'],
+  themeTokens: { ...HVSLOT_THEME_TOKENS },
+  businessInfo: {
+    tagline:
+      'Hand-picked curated goods by Henry Vo — acting directly as sales agent for trusted partner workshops & personally verifying every batch.',
+    location: 'Ho Chi Minh City, Vietnam (Domestic COD & Cross-Border Fulfillment)',
+    districtOrArea: 'Curated Partner Goods · Batch Verified by Henry Vo',
+    hours: '09:00 AM – 08:30 PM Daily (Pre-Order Dispatch & Inquiries)',
+    highlightBadge: 'Personally Verified by Henry Vo · Partner Direct',
+    whatsapp: '+84 899 945 679',
+    zalo: '+84 899 945 679',
+    phone: '+84 899 945 679',
+    email: 'sales@henryvoselects.com',
+    website: 'https://www.henryvoselects.com',
+    contactPageUrl: 'https://www.henryvoselects.com/contact',
+    seoDescription:
+      'Pre-order curated specialty coffee, cold-chain cuts, and artisanal pantry boxes personally verified by HenryVoSelects. Vietnam COD pickup or direct cross-border inquiry.',
+    trustPillars: [
+      'Personally Verified by Henry Vo',
+      'Direct Partner Shop Allocation',
+      'Vietnam Domestic Cash on Delivery / Pickup',
+      'Cross-Border Custom Sourcing Inquiries',
+    ],
+    howToSteps: [
+      'Choose a curated item below & tap to copy its Product Ref Code (e.g. HVS-P01).',
+      'Select your pack/weight option, delivery window, and preferred WhatsApp/Phone reconfirmation.',
+      'Receive your HVS-XXXXXX batch confirmation — pay Cash on Delivery in Vietnam or coordinate cross-border shipping directly.',
+    ],
+    shippingPolicyNote:
+      'Vietnam Domestic Orders: Cash on Delivery (COD) or pickup available with zero deposit. Cross-Border / International Shipping: Submit an Inquiry below or message +84 899 945 679 / sales@henryvoselects.com before payment.',
+    faqs: [
+      {
+        q: 'How do Vietnam domestic pre-orders work?',
+        a: 'Pick your curated item and pack weight, choose Domestic Delivery (COD) or Pickup Counter, and submit with zero upfront payment. Henry personally verifies your batch and reconfirms via WhatsApp or phone.',
+      },
+      {
+        q: 'Can I order outside Vietnam or request custom partner sourcing?',
+        a: 'Yes! Switch to the "Product / Global Inquiry" tab or contact +84 899 945 679 / sales@henryvoselects.com (or henryvoselects.com/contact) with the Product Ref Code (e.g., HVS-P01) for international freight quotes.',
+      },
+      {
+        q: 'Does HenryVoSelects offer in-person spa or table service bookings?',
+        a: 'No — HenryVoSelects specializes strictly in curated physical goods pre-orders and partner-sourced merchandise.',
+      },
+    ],
+  },
+  services: [],
+  products: [
+    {
+      id: 'hvs-coffee-reserve',
+      refCode: 'HVS-P01',
+      category: 'Specialty Coffee',
+      partnerOrigin: 'Cau Dat Highland Roastery · Lam Dong',
+      name: 'Da Lat Arabica Reserve',
+      description:
+        'Single-origin washed Bourbon & Catimor micro-lot roasted to order every Tuesday & Friday.',
+      basePriceVnd: 195000,
+      spec1Label: 'Grind Profile',
+      spec1Opts: ['Whole Bean', 'Phin / Filter', 'Espresso Fine'],
+      defaultSpec1: 'Whole Bean',
+      spec2Label: 'Pack Weight',
+      spec2Opts: [
+        { label: '250g Bag', deltaPriceVnd: 0 },
+        { label: '500g Bag', deltaPriceVnd: 175000 },
+        { label: '1kg Bag', deltaPriceVnd: 520000 },
+      ],
+      badge: 'Batch Verified',
+      imageUrl: HENRY_COFFEE_IMAGE,
+      isActive: true,
+    },
+    {
+      id: 'hvs-grain-ribeye',
+      refCode: 'HVS-P02',
+      category: 'Cold-Chain Butcher Cuts',
+      partnerOrigin: 'Saigon Cold-Chain Butcher Partner · District 2',
+      name: 'Prime Grain-Fed Ribeye Pack',
+      description:
+        'Chilled (never frozen) marbled ribeye hand-trimmed to exact thickness and vacuum-sealed with cold packs.',
+      basePriceVnd: 320000,
+      spec1Label: 'Cut Thickness',
+      spec1Opts: ['2.5cm Steak', 'Shabu Thin', 'Whole Block'],
+      defaultSpec1: '2.5cm Steak',
+      spec2Label: 'Pack Size',
+      spec2Opts: [
+        { label: '500g Pack', deltaPriceVnd: 0 },
+        { label: '1kg Pack', deltaPriceVnd: 300000 },
+      ],
+      badge: 'Vietnam Cold-Chain',
+      imageUrl: HENRY_RIBEYE_IMAGE,
+      isActive: true,
+    },
+    {
+      id: 'hvs-pantry-box',
+      refCode: 'HVS-P03',
+      category: 'Curated Gift & Pantry Boxes',
+      partnerOrigin: 'HenryVoSelects Artisan Collective · HCMC',
+      name: 'Artisanal Pastry & Pantry Box',
+      description:
+        'Morning-baked flaky croissants, nut financiers, and seasonal preserves curated in a ribbon presentation box.',
+      basePriceVnd: 260000,
+      spec1Label: 'Assortment',
+      spec1Opts: ['Classic Mix', 'Less Sugar', 'Savory Selection'],
+      defaultSpec1: 'Classic Mix',
+      spec2Label: 'Box Size',
+      spec2Opts: [
+        { label: 'Box of 6', deltaPriceVnd: 0 },
+        { label: 'Box of 12', deltaPriceVnd: 240000 },
+      ],
+      badge: 'Gift Ready',
+      imageUrl: HENRY_PANTRY_IMAGE,
+      isActive: true,
+    },
+  ],
+  media: {
+    heroUrl: HENRY_COFFEE_IMAGE,
+    galleryUrls: [HENRY_COFFEE_IMAGE, HENRY_RIBEYE_IMAGE, HENRY_PANTRY_IMAGE],
+  },
+  reviewMode: 'builtin',
+  googleMapsReviewUrl: 'https://search.google.com/local/writereview?placeid=HVSLOT_DEMO',
+};
+
+export const SEED_BRAND_DOCUMENTS: Record<string, BrandDocument> = {
+  rosiewellnessspa: ROSIE_SEED_BRAND_DOC,
+  henryvoselects: HENRY_SEED_BRAND_DOC,
+};
+
+export const SEED_UPDATES: BrandUpdatePost[] = [
+  {
+    id: 'rosie_late_night_2026',
+    brandSlug: 'rosiewellnessspa',
+    title: 'Open Until 02:00 AM · Late-Night Flight Recovery Ready',
+    summary:
+      'Landed late in Da Nang? Book enclosed private rooms up to 01:00 AM with zero deposit & complimentary ginger tea.',
+    body:
+      'Whether your flight arrives past midnight or you just finished dinner near My Khe Beach, our therapists keep private rooms warm until 02:00 AM daily. Tips are always included—no hidden add-ons.',
+    ctaType: 'booking',
+    ctaLabel: 'Book Late-Night Slot',
+    linkedItemId: 'rosie-vietnamese-coconut',
+    imageUrl: ROSIE_HERO_IMAGE,
+    pinned: true,
+    published: true,
+    expiresAt: '',
+    createdAt: '2026-12-01T09:00:00.000Z',
+    updatedAt: '2026-12-01T09:00:00.000Z',
+  },
+  {
+    id: 'rosie_head_spa_offer',
+    brandSlug: 'rosiewellnessspa',
+    title: 'Herbal Head Spa & Pomelo Steam — Fresh Harvest Batch',
+    summary:
+      '45–60 min nourishing herbal shampoo & acupressure neck relief using fresh lemongrass and pomelo peel.',
+    body:
+      'Step out of the coastal humidity into an enclosed sanctuary. Includes scalp acupressure, warm herbal steam, and shoulder release with zero hard-selling.',
+    ctaType: 'booking',
+    ctaLabel: 'Reserve Head Spa',
+    linkedItemId: 'rosie-herbal-head-spa',
+    imageUrl: ROSIE_HEAD_SPA_IMAGE,
+    pinned: false,
+    published: true,
+    expiresAt: '',
+    createdAt: '2026-12-05T09:00:00.000Z',
+    updatedAt: '2026-12-05T09:00:00.000Z',
+  },
+  {
+    id: 'henry_december_roast',
+    brandSlug: 'henryvoselects',
+    title: 'December Cau Dat Arabica Roast Allocation Open (Ref: HVS-P01)',
+    summary:
+      'Fresh Tuesday & Friday highland roast batches ready for Vietnam COD or direct cross-border quote.',
+    body:
+      'Henry personally inspects every roast batch directly with our partner workshop in Lam Dong before dispatch. Select your grind and bag size, or use Global Inquiry for overseas shipping.',
+    ctaType: 'preorder',
+    ctaLabel: 'Pre-Order Batch',
+    linkedItemId: 'hvs-coffee-reserve',
+    imageUrl: HENRY_COFFEE_IMAGE,
+    pinned: true,
+    published: true,
+    expiresAt: '',
+    createdAt: '2026-12-02T09:00:00.000Z',
+    updatedAt: '2026-12-02T09:00:00.000Z',
+  },
+  {
+    id: 'henry_cross_border_guide',
+    brandSlug: 'henryvoselects',
+    title: 'Cross-Border Curated Sourcing & Corporate Gift Boxes',
+    summary:
+      'Ordering outside Vietnam or requesting custom multi-item partner shipments? Submit an inquiry directly with Henry.',
+    body:
+      'Use the Product / Global Inquiry tab or WhatsApp +84 899 945 679 (sales@henryvoselects.com) with your item Ref Code for express courier rates and partner availability.',
+    ctaType: 'inquiry',
+    ctaLabel: 'Send Global Inquiry',
+    linkedItemId: 'hvs-pantry-box',
+    imageUrl: HENRY_PANTRY_IMAGE,
+    pinned: false,
+    published: true,
+    expiresAt: '',
+    createdAt: '2026-12-06T09:00:00.000Z',
+    updatedAt: '2026-12-06T09:00:00.000Z',
+  },
+];
+
+export function buildDefaultBrandDocument(profile: BusinessProfile): BrandDocument {
+  const cleanSlug = sanitizeBrandSlug(profile.brand, true) || 'partner';
+  const seed = SEED_BRAND_DOCUMENTS[cleanSlug];
+
+  if (profile.brandDocument) {
+    return {
+      ...profile.brandDocument,
+      brandSlug: cleanSlug,
+      businessName: profile.businessName || profile.brandDocument.businessName,
+      category: profile.category || profile.brandDocument.category,
+      ownerUid: profile.uid || profile.brandDocument.ownerUid,
+      reviewMode: profile.reviewMode || profile.brandDocument.reviewMode || 'builtin',
+      googleMapsReviewUrl:
+        profile.gmapsUrl ||
+        profile.brandDocument.googleMapsReviewUrl ||
+        'https://maps.google.com',
+      media: {
+        ...profile.brandDocument.media,
+        logoUrl:
+          profile.logoAttachment?.fileUrl ||
+          profile.logoUrl ||
+          profile.brandDocument.media.logoUrl,
+        catalogMedia:
+          profile.catalogMedia || profile.brandDocument.media.catalogMedia,
+      },
+    };
+  }
+
+  if (seed) {
+    return {
+      ...seed,
+      ownerUid: profile.uid || seed.ownerUid,
+      businessName: profile.businessName || seed.businessName,
+      category: profile.category || seed.category,
+      templateId: profile.templateId || seed.templateId,
+      status: profile.status || seed.status,
+      subdomainStatus: profile.subdomainStatus || seed.subdomainStatus,
+      enabledModes: profile.enabledModes || seed.enabledModes,
+      reviewMode: profile.reviewMode || seed.reviewMode,
+      googleMapsReviewUrl: profile.gmapsUrl || seed.googleMapsReviewUrl,
+      businessInfo: {
+        ...seed.businessInfo,
+        whatsapp: profile.whatsapp || seed.businessInfo.whatsapp,
+        email: profile.email || seed.businessInfo.email,
+      },
+      media: {
+        ...seed.media,
+        logoUrl: profile.logoAttachment?.fileUrl || profile.logoUrl || seed.media.logoUrl,
+        catalogMedia: profile.catalogMedia || seed.media.catalogMedia,
+      },
+    };
+  }
+
+  const isPhysicalGoods = profile.category === 'Physical Goods / Pre-Order';
+  const enabledModes: BrandDocument['enabledModes'] =
+    profile.enabledModes ||
+    (isPhysicalGoods ? ['preorder', 'inquiry'] : ['booking', 'preorder', 'inquiry']);
+
+  return {
+    brandSlug: cleanSlug,
+    ownerUid: profile.uid,
+    businessName: profile.businessName || cleanSlug,
+    category: profile.category || 'Other Service',
+    templateId: profile.templateId || 'default',
+    status: profile.status || 'active',
+    subdomainStatus: profile.subdomainStatus || 'active',
+    enabledModes,
+    themeTokens: { ...HVSLOT_THEME_TOKENS },
+    businessInfo: {
+      tagline: `Simple online booking and direct inquiries for ${profile.businessName || cleanSlug} — zero deposit required.`,
+      location: 'Vietnam & Direct Partner Fulfillment',
+      hours: '09:00 AM – 09:00 PM Daily',
+      whatsapp: profile.whatsapp || '+84 899 945 679',
+      phone: profile.whatsapp || '+84 899 945 679',
+      email: profile.email || 'hello@hvslot.com',
+      trustPillars: [
+        'Zero Upfront Deposit',
+        'Direct Owner Reconfirmation',
+        'Pay Upon Arrival / Cash on Delivery',
+        'No Guest Account Required',
+      ],
+      faqs: [
+        {
+          q: 'Do I need to pay online or create an account?',
+          a: 'No account or upfront deposit is required. Submit your booking or inquiry in seconds and reconfirm directly.',
+        },
+        {
+          q: 'How will my booking be reconfirmed?',
+          a: 'Pick WhatsApp Text, WhatsApp Call, or Phone Call in the booking form and receive an instant HVS-XXXXXX reference.',
+        },
+      ],
+    },
+    services: isPhysicalGoods
+      ? []
+      : [
+          {
+            id: `${cleanSlug}-standard-session`,
+            category: profile.category || 'Featured Services',
+            name: `${profile.businessName || 'Featured'} Standard Session`,
+            description: 'Zero-deposit reservation confirmed directly with our team.',
+            durationMins: 60,
+            priceVnd: 450000,
+            variants: [
+              { label: '60 min', durationMins: 60, priceVnd: 450000 },
+              { label: '90 min', durationMins: 90, priceVnd: 650000 },
+            ],
+            isActive: true,
+          },
+        ],
+    products: isPhysicalGoods
+      ? [
+          {
+            id: `${cleanSlug}-signature-item`,
+            refCode: 'HVS-001',
+            category: 'Curated Goods',
+            partnerOrigin: profile.businessName || cleanSlug,
+            name: `${profile.businessName || 'Partner'} Signature Pack`,
+            description: 'Freshly prepared to order. Pay Cash on Delivery or pickup.',
+            basePriceVnd: 250000,
+            spec1Label: 'Option',
+            spec1Opts: ['Standard', 'Gift Packed'],
+            defaultSpec1: 'Standard',
+            spec2Label: 'Quantity',
+            spec2Opts: [
+              { label: '1 Unit', deltaPriceVnd: 0 },
+              { label: '2 Units', deltaPriceVnd: 230000 },
+            ],
+            isActive: true,
+          },
+        ]
+      : [],
+    media: {
+      logoUrl: profile.logoAttachment?.fileUrl || profile.logoUrl,
+      catalogMedia: profile.catalogMedia,
+    },
+    reviewMode: profile.reviewMode || 'builtin',
+    googleMapsReviewUrl: profile.gmapsUrl || 'https://maps.google.com',
+  };
+}

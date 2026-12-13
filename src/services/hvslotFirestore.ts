@@ -1,6 +1,7 @@
 import type { User } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   deleteField,
   doc,
   getDoc,
@@ -23,15 +24,72 @@ import {
   OperationType,
 } from './firebaseClient';
 import type {
+  AdminInviteRecord,
+  AdminProfile,
   AuthSession,
   BookingRecord,
+  BrandDocument,
   BrandMediaRecord,
+  BrandPublishStatus,
+  BrandTemplateId,
   BusinessProfile,
+  GuestProfile,
   GuestReview,
   MediaAttachment,
   MediaFolder,
   MemberFollowUpRecord,
+  SubdomainStatus,
 } from '../types/hvslot';
+import { buildDefaultBrandDocument } from './catalogService';
+
+export const PLATFORM_ADMIN_EMAIL = 'vothanhnien@gmail.com';
+
+export function emailToAdminInviteKey(email: string): string {
+  return email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
+}
+
+export async function checkAdminAccessFromFirebase(
+  fbUser: User | null
+): Promise<{ isAdmin: boolean; isPrimary: boolean }> {
+  if (!fbUser || !fbUser.emailVerified) {
+    return { isAdmin: false, isPrimary: false };
+  }
+  const emailLower = (fbUser.email || '').trim().toLowerCase();
+  if (emailLower === PLATFORM_ADMIN_EMAIL) {
+    return { isAdmin: true, isPrimary: true };
+  }
+  try {
+    const adminSnap = await getDoc(doc(db, 'admins', fbUser.uid));
+    if (adminSnap.exists()) {
+      return { isAdmin: true, isPrimary: false };
+    }
+    if (emailLower) {
+      const inviteKey = emailToAdminInviteKey(emailLower);
+      const inviteSnap = await getDoc(doc(db, 'adminInvites', inviteKey));
+      if (inviteSnap.exists()) {
+        const inv = inviteSnap.data() as Record<string, unknown>;
+        await setDoc(doc(db, 'admins', fbUser.uid), {
+          uid: fbUser.uid,
+          email: emailLower.slice(0, 160),
+          name: String(inv.name || fbUser.displayName || emailLower.split('@')[0] || 'Co-Admin').slice(
+            0,
+            100
+          ),
+          addedBy: String(inv.addedBy || PLATFORM_ADMIN_EMAIL).slice(0, 160),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await deleteDoc(doc(db, 'adminInvites', inviteKey)).catch(() => undefined);
+        return { isAdmin: true, isPrimary: false };
+      }
+    }
+  } catch (err) {
+    if (!isOfflineFirestoreError(err)) {
+      console.warn('Admin status lookup skipped:', err);
+    }
+  }
+  return { isAdmin: false, isPrimary: false };
+}
 
 function omitUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -73,12 +131,122 @@ function sanitizeAttachmentsList(list?: MediaAttachment[]): MediaAttachment[] | 
   return cleaned.length > 0 ? cleaned : undefined;
 }
 
+function hydrateBrandProfileFromFirestoreData(
+  slug: string,
+  d: Record<string, unknown>,
+  extraWhatsapp = '',
+  extraEmail = ''
+): BusinessProfile {
+  const logoUrl = typeof d.logoUrl === 'string' ? d.logoUrl : '';
+  const storedLogo = d.logoAttachment as BusinessProfile['logoAttachment'];
+  const resolvedLogo =
+    storedLogo ||
+    (logoUrl
+      ? {
+          fileName: `${slug}-logo`,
+          fileUrl: logoUrl,
+          folder: 'logos' as const,
+          brandSlug: slug,
+          uploadedAt: new Date().toISOString(),
+        }
+      : undefined);
+
+  const templateId = (d.templateId as BrandTemplateId) || undefined;
+  const status = (d.status as BrandPublishStatus) || 'active';
+  const subdomainStatus =
+    (d.subdomainStatus as SubdomainStatus) || (status === 'pending_setup' ? 'pending' : 'active');
+
+  const baseProfile: BusinessProfile = {
+    uid: String(d.ownerUid || ''),
+    businessName: String(d.businessName || slug),
+    brand: String(d.brand || slug),
+    category: (d.category || 'Spa & Wellness') as BusinessProfile['category'],
+    whatsapp: extraWhatsapp,
+    email: extraEmail,
+    templateId,
+    status,
+    subdomainStatus,
+    enabledModes: Array.isArray(d.enabledModes)
+      ? (d.enabledModes as BusinessProfile['enabledModes'])
+      : undefined,
+    reviewMode: (d.reviewMode as BusinessProfile['reviewMode']) || 'builtin',
+    gmapsUrl:
+      (d.googleMapsReviewUrl as string) ||
+      (d.gmapsUrl as string) ||
+      'https://search.google.com/local/writereview?placeid=HVSLOT_DEMO',
+    logoUrl: logoUrl || resolvedLogo?.fileUrl,
+    logoAttachment: resolvedLogo,
+    catalogMedia: d.catalogMedia as BusinessProfile['catalogMedia'],
+  };
+
+  const hasExtendedDoc = Boolean(
+    d.businessInfo || d.services || d.products || d.templateId || d.themeTokens
+  );
+  if (hasExtendedDoc) {
+    const defaultDoc = buildDefaultBrandDocument(baseProfile);
+    baseProfile.brandDocument = {
+      ...defaultDoc,
+      brandSlug: slug,
+      ownerUid: baseProfile.uid || defaultDoc.ownerUid,
+      businessName: baseProfile.businessName,
+      category: baseProfile.category,
+      templateId: templateId || defaultDoc.templateId,
+      status,
+      subdomainStatus,
+      enabledModes: baseProfile.enabledModes || defaultDoc.enabledModes,
+      themeTokens: (d.themeTokens as BrandDocument['themeTokens']) || defaultDoc.themeTokens,
+      businessInfo: d.businessInfo
+        ? { ...defaultDoc.businessInfo, ...(d.businessInfo as BrandDocument['businessInfo']) }
+        : defaultDoc.businessInfo,
+      services: Array.isArray(d.services)
+        ? (d.services as BrandDocument['services'])
+        : defaultDoc.services,
+      products: Array.isArray(d.products)
+        ? (d.products as BrandDocument['products'])
+        : defaultDoc.products,
+      media: d.media
+        ? { ...defaultDoc.media, ...(d.media as BrandDocument['media']), catalogMedia: baseProfile.catalogMedia }
+        : defaultDoc.media,
+      reviewMode: baseProfile.reviewMode || 'builtin',
+      googleMapsReviewUrl: baseProfile.gmapsUrl || defaultDoc.googleMapsReviewUrl,
+    };
+  }
+
+  return baseProfile;
+}
+
 export async function fetchUserSessionFromFirebase(fbUser: User): Promise<AuthSession | null> {
+  if (fbUser.isAnonymous) {
+    return null;
+  }
   const userPath = `users/${fbUser.uid}`;
   try {
     const userSnap = await getDoc(doc(db, 'users', fbUser.uid));
-    if (!userSnap.exists()) return null;
+    if (!userSnap.exists()) {
+      const adminStatus = await checkAdminAccessFromFirebase(fbUser);
+      if (adminStatus.isAdmin) {
+        return {
+          role: 'admin',
+          uid: fbUser.uid,
+          email: (fbUser.email || '').toLowerCase(),
+          name: fbUser.displayName || 'Platform Admin',
+          isPrimary: adminStatus.isPrimary,
+        };
+      }
+      return null;
+    }
     const data = userSnap.data() as Record<string, unknown>;
+
+    if (data.role === 'admin') {
+      const email = String(data.email || fbUser.email || '').toLowerCase();
+      return {
+        role: 'admin',
+        uid: fbUser.uid,
+        email,
+        name: String(data.name || fbUser.displayName || 'Platform Admin'),
+        isPrimary: email === PLATFORM_ADMIN_EMAIL && fbUser.emailVerified,
+      };
+    }
 
     if (data.role === 'business') {
       const brandSlug = String(data.brandSlug || '');
@@ -89,36 +257,22 @@ export async function fetchUserSessionFromFirebase(fbUser: User): Promise<AuthSe
           brandExtra = brandSnap.data() as Record<string, unknown>;
         }
       }
-      const logoUrl = typeof brandExtra.logoUrl === 'string' ? brandExtra.logoUrl : '';
-      const storedLogo =
-        (brandExtra.logoAttachment as BusinessProfile['logoAttachment']) ||
-        (data.logoAttachment as BusinessProfile['logoAttachment']);
-      const resolvedLogo =
-        storedLogo ||
-        (logoUrl
-          ? {
-              fileName: `${brandSlug}-logo`,
-              fileUrl: logoUrl,
-              folder: 'logos' as const,
-              brandSlug,
-              uploadedAt: new Date().toISOString(),
-            }
-          : undefined);
+      const hydrated = hydrateBrandProfileFromFirestoreData(
+        brandSlug,
+        {
+          ownerUid: fbUser.uid,
+          businessName: data.businessName,
+          category: data.category,
+          logoAttachment: data.logoAttachment,
+          ...brandExtra,
+        },
+        String(data.whatsapp || ''),
+        String(data.email || fbUser.email || '')
+      );
       return {
         role: 'business',
+        ...hydrated,
         uid: fbUser.uid,
-        businessName: String(brandExtra.businessName || data.businessName || 'My Business'),
-        brand: brandSlug,
-        category: (brandExtra.category || data.category || 'Spa & Wellness') as BusinessProfile['category'],
-        whatsapp: String(data.whatsapp || ''),
-        email: String(data.email || fbUser.email || ''),
-        reviewMode: (brandExtra.reviewMode as BusinessProfile['reviewMode']) || 'builtin',
-        gmapsUrl:
-          (brandExtra.gmapsUrl as string) ||
-          'https://search.google.com/local/writereview?placeid=HVSLOT_DEMO',
-        logoUrl: logoUrl || resolvedLogo?.fileUrl,
-        logoAttachment: resolvedLogo,
-        catalogMedia: brandExtra.catalogMedia as BusinessProfile['catalogMedia'],
       };
     }
 
@@ -152,33 +306,7 @@ export async function fetchPublicBrandFromFirebase(
       snap = await readBrandSnap();
     }
     if (!snap.exists()) return null;
-    const d = snap.data() as Record<string, unknown>;
-    const logoUrl = typeof d.logoUrl === 'string' ? d.logoUrl : '';
-    const storedLogo = d.logoAttachment as BusinessProfile['logoAttachment'];
-    const resolvedLogo =
-      storedLogo ||
-      (logoUrl
-        ? {
-            fileName: `${brandSlug}-logo`,
-            fileUrl: logoUrl,
-            folder: 'logos' as const,
-            brandSlug,
-            uploadedAt: new Date().toISOString(),
-          }
-        : undefined);
-    return {
-      uid: String(d.ownerUid || ''),
-      businessName: String(d.businessName || brandSlug),
-      brand: String(d.brand || brandSlug),
-      category: (d.category || 'Spa & Wellness') as BusinessProfile['category'],
-      whatsapp: '',
-      email: '',
-      reviewMode: (d.reviewMode as BusinessProfile['reviewMode']) || 'builtin',
-      gmapsUrl: (d.gmapsUrl as string) || 'https://search.google.com/local/writereview?placeid=HVSLOT_DEMO',
-      logoUrl: logoUrl || resolvedLogo?.fileUrl,
-      logoAttachment: resolvedLogo,
-      catalogMedia: d.catalogMedia as BusinessProfile['catalogMedia'],
-    };
+    return hydrateBrandProfileFromFirestoreData(brandSlug, snap.data() as Record<string, unknown>);
   } catch (error) {
     if (isOfflineFirestoreError(error)) {
       return null;
@@ -192,39 +320,13 @@ export async function fetchPublicBrandsListFromFirebase(): Promise<BusinessProfi
     const q = query(
       collection(db, 'brands'),
       where('reviewMode', 'in', ['builtin', 'google']),
-      limit(40)
+      limit(60)
     );
     const snap = await getDocs(q);
     return snap.docs.map((docSnap) => {
       const d = docSnap.data() as Record<string, unknown>;
       const slug = String(d.brand || docSnap.id);
-      const logoUrl = typeof d.logoUrl === 'string' ? d.logoUrl : '';
-      const storedLogo = d.logoAttachment as BusinessProfile['logoAttachment'];
-      const resolvedLogo =
-        storedLogo ||
-        (logoUrl
-          ? {
-              fileName: `${slug}-logo`,
-              fileUrl: logoUrl,
-              folder: 'logos' as const,
-              brandSlug: slug,
-              uploadedAt: new Date().toISOString(),
-            }
-          : undefined);
-      return {
-        uid: String(d.ownerUid || ''),
-        businessName: String(d.businessName || slug),
-        brand: slug,
-        category: (d.category || 'Spa & Wellness') as BusinessProfile['category'],
-        whatsapp: '',
-        email: '',
-        reviewMode: (d.reviewMode as BusinessProfile['reviewMode']) || 'builtin',
-        gmapsUrl:
-          (d.gmapsUrl as string) || 'https://search.google.com/local/writereview?placeid=HVSLOT_DEMO',
-        logoUrl: logoUrl || resolvedLogo?.fileUrl,
-        logoAttachment: resolvedLogo,
-        catalogMedia: d.catalogMedia as BusinessProfile['catalogMedia'],
-      };
+      return hydrateBrandProfileFromFirestoreData(slug, d);
     });
   } catch (error) {
     if (isOfflineFirestoreError(error)) {
@@ -385,13 +487,18 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
   const path = `bookings/${record.code}`;
   try {
     const brandSnap = await getDoc(doc(db, 'brands', record.brandSlug));
-    const resolvedOwnerUid = brandSnap.exists()
-      ? String(brandSnap.data().ownerUid || '') || undefined
-      : undefined;
+    const brandOwnerRaw = brandSnap.exists() ? brandSnap.data().ownerUid : undefined;
+    const resolvedOwnerUid =
+      brandOwnerRaw !== undefined && brandOwnerRaw !== null ? String(brandOwnerRaw) : undefined;
 
     const currentUid = auth.currentUser?.uid;
     const resolvedGuestUid =
-      currentUid && record.guestUid === currentUid ? currentUid : undefined;
+      currentUid && !auth.currentUser?.isAnonymous && record.guestUid === currentUid
+        ? currentUid
+        : undefined;
+    const resolvedGuestSessionUid =
+      record.guestSessionUid ||
+      (currentUid && auth.currentUser?.isAnonymous ? currentUid : undefined);
 
     const cleanMessages = (record.messages || []).slice(-100).map((m) => ({
       sender: m.sender === 'staff' ? 'staff' : 'guest',
@@ -401,21 +508,45 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
 
     const payload = omitUndefined({
       code: String(record.code).slice(0, 24),
+      refCode: String(record.refCode || record.code).slice(0, 24),
       brandSlug: String(record.brandSlug).slice(0, 64),
       ownerUid: resolvedOwnerUid,
       guestUid: resolvedGuestUid,
+      guestSessionUid: resolvedGuestSessionUid,
       guestName: String(record.guestName || 'Guest').slice(0, 100),
       contact: String(record.contact || '').slice(0, 80),
+      countryCode: record.countryCode ? String(record.countryCode).slice(0, 16) : undefined,
       channel: record.channel,
+      reconfirmChannel: record.reconfirmChannel,
+      mode: record.mode,
       type: record.type,
       item: String(record.item || 'Booking').slice(0, 400),
+      productRefCode: record.productRefCode
+        ? String(record.productRefCode).slice(0, 40)
+        : undefined,
       options: record.options !== undefined ? String(record.options).slice(0, 300) : undefined,
+      guestCount:
+        typeof record.guestCount === 'number'
+          ? Math.min(50, Math.max(1, record.guestCount))
+          : undefined,
+      preferences:
+        record.preferences !== undefined ? String(record.preferences).slice(0, 400) : undefined,
       datetime: String(record.datetime || '').slice(0, 80),
       address: record.address !== undefined ? String(record.address).slice(0, 240) : undefined,
       total: String(record.total || '0₫').slice(0, 40),
       status: record.status,
       visits: Math.min(10000, Math.max(1, Number(record.visits) || 1)),
       staffNote: String(record.staffNote || '').slice(0, 500),
+      assignedStaff: record.assignedStaff
+        ? String(record.assignedStaff).slice(0, 100)
+        : undefined,
+      assignedStationOrTable: record.assignedStationOrTable
+        ? String(record.assignedStationOrTable).slice(0, 100)
+        : undefined,
+      confirmedTimeWindow: record.confirmedTimeWindow
+        ? String(record.confirmedTimeWindow).slice(0, 100)
+        : undefined,
+      changeNotes: Array.isArray(record.changeNotes) ? record.changeNotes.slice(0, 30) : undefined,
       unreadForStaff: Boolean(record.unreadForStaff),
       messages: cleanMessages,
       attachments: sanitizeAttachmentsList(record.attachments),
@@ -440,6 +571,19 @@ export async function updateBookingInFirebase(
     if (patch.status !== undefined) cleanPatch.status = patch.status;
     if (patch.staffNote !== undefined) cleanPatch.staffNote = String(patch.staffNote).slice(0, 500);
     if (patch.unreadForStaff !== undefined) cleanPatch.unreadForStaff = Boolean(patch.unreadForStaff);
+    if (patch.datetime !== undefined) cleanPatch.datetime = String(patch.datetime).slice(0, 80);
+    if (patch.assignedStaff !== undefined) {
+      cleanPatch.assignedStaff = String(patch.assignedStaff).slice(0, 100);
+    }
+    if (patch.assignedStationOrTable !== undefined) {
+      cleanPatch.assignedStationOrTable = String(patch.assignedStationOrTable).slice(0, 100);
+    }
+    if (patch.confirmedTimeWindow !== undefined) {
+      cleanPatch.confirmedTimeWindow = String(patch.confirmedTimeWindow).slice(0, 100);
+    }
+    if (patch.changeNotes !== undefined) {
+      cleanPatch.changeNotes = patch.changeNotes.slice(0, 30);
+    }
     if (patch.messages !== undefined) {
       cleanPatch.messages = patch.messages.slice(-100).map((m) => ({
         sender: m.sender === 'staff' ? 'staff' : 'guest',
@@ -463,9 +607,9 @@ export async function saveReviewToFirebase(review: GuestReview): Promise<void> {
   const path = `reviews/${review.id}`;
   try {
     const brandSnap = await getDoc(doc(db, 'brands', review.brandSlug));
-    const resolvedOwnerUid = brandSnap.exists()
-      ? String(brandSnap.data().ownerUid || '') || undefined
-      : undefined;
+    const brandOwnerRaw = brandSnap.exists() ? brandSnap.data().ownerUid : undefined;
+    const resolvedOwnerUid =
+      brandOwnerRaw !== undefined && brandOwnerRaw !== null ? String(brandOwnerRaw) : undefined;
     await setDoc(
       doc(db, 'reviews', String(review.id)),
       omitUndefined({
@@ -490,16 +634,22 @@ export async function saveReviewToFirebase(review: GuestReview): Promise<void> {
 
 export async function updateReviewApprovalInFirebase(
   id: number,
-  approved: boolean
+  approved: boolean,
+  ownerReply?: string
 ): Promise<void> {
   const path = `reviews/${id}`;
   try {
     const snap = await getDoc(doc(db, 'reviews', String(id)));
     if (!snap.exists()) return;
-    await updateDoc(doc(db, 'reviews', String(id)), {
+    const payload: Record<string, unknown> = {
       approved,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (ownerReply !== undefined) {
+      payload.ownerReply = ownerReply.trim().slice(0, 600);
+      payload.ownerRepliedAt = new Date().toISOString();
+    }
+    await updateDoc(doc(db, 'reviews', String(id)), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -534,10 +684,11 @@ export async function upsertMemberFollowUpToFirebase(
     }
 
     let resolvedOwnerUid = record.ownerUid;
-    if (!resolvedOwnerUid) {
+    if (resolvedOwnerUid === undefined) {
       const brandSnap = await getDoc(doc(db, 'brands', record.brandSlug));
       if (brandSnap.exists()) {
-        resolvedOwnerUid = String(brandSnap.data().ownerUid || '') || undefined;
+        const rawOwner = brandSnap.data().ownerUid;
+        resolvedOwnerUid = rawOwner !== undefined && rawOwner !== null ? String(rawOwner) : undefined;
       }
     }
 
@@ -591,7 +742,8 @@ export async function registerGuestMemberFollowUpInFirebase(params: {
     let resolvedOwnerUid: string | undefined;
     const brandSnap = await getDoc(doc(db, 'brands', params.brandSlug));
     if (brandSnap.exists()) {
-      resolvedOwnerUid = String(brandSnap.data().ownerUid || '') || undefined;
+      const rawOwner = brandSnap.data().ownerUid;
+      resolvedOwnerUid = rawOwner !== undefined && rawOwner !== null ? String(rawOwner) : undefined;
     }
 
     await setDoc(
@@ -638,6 +790,12 @@ export async function updateBrandStorefrontInFirebase(
         : patch.logoAttachment
           ? sanitizeAttachment(patch.logoAttachment) ?? undefined
           : undefined;
+    const sanitizedLogoUrl =
+      patch.logoAttachment === null
+        ? deleteField()
+        : patch.logoAttachment && typeof sanitizedLogo === 'object' && 'fileUrl' in sanitizedLogo
+          ? sanitizedLogo.fileUrl
+          : undefined;
     let sanitizedCatalog: Record<string, MediaAttachment> | undefined;
     if (patch.catalogMedia) {
       sanitizedCatalog = {};
@@ -653,6 +811,7 @@ export async function updateBrandStorefrontInFirebase(
         category: patch.category,
         reviewMode: patch.reviewMode,
         gmapsUrl: patch.gmapsUrl,
+        logoUrl: sanitizedLogoUrl,
         logoAttachment: sanitizedLogo,
         catalogMedia: sanitizedCatalog,
         updatedAt: serverTimestamp(),
@@ -680,5 +839,177 @@ export async function updateUserLogoInFirebase(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function fetchAllUsersForAdminFromFirebase(): Promise<{
+  businesses: BusinessProfile[];
+  guests: GuestProfile[];
+  admins: AdminProfile[];
+}> {
+  try {
+    const snap = await getDocs(query(collection(db, 'users'), limit(200)));
+    const businesses: BusinessProfile[] = [];
+    const guests: GuestProfile[] = [];
+    const admins: AdminProfile[] = [];
+
+    snap.docs.forEach((docSnap) => {
+      const d = docSnap.data() as Record<string, unknown>;
+      const role = String(d.role || '');
+      const uid = String(d.uid || docSnap.id);
+      if (role === 'business') {
+        const brandSlug = String(d.brandSlug || '');
+        if (!brandSlug) return;
+        businesses.push({
+          uid,
+          businessName: String(d.businessName || brandSlug),
+          brand: brandSlug,
+          category: (d.category || 'Spa & Wellness') as BusinessProfile['category'],
+          whatsapp: String(d.whatsapp || ''),
+          email: String(d.email || ''),
+          logoAttachment: d.logoAttachment as BusinessProfile['logoAttachment'],
+        });
+      } else if (role === 'guest') {
+        guests.push({
+          uid,
+          name: String(d.name || 'Guest Member'),
+          email: String(d.email || ''),
+          contact: String(d.contact || d.email || ''),
+        });
+      } else if (role === 'admin') {
+        const email = String(d.email || '').toLowerCase();
+        admins.push({
+          uid,
+          email,
+          name: String(d.name || email || 'Platform Admin'),
+          isPrimary: email === PLATFORM_ADMIN_EMAIL,
+        });
+      }
+    });
+
+    return { businesses, guests, admins };
+  } catch (error) {
+    if (isOfflineFirestoreError(error)) {
+      return { businesses: [], guests: [], admins: [] };
+    }
+    handleFirestoreError(error, OperationType.LIST, 'users');
+  }
+}
+
+export async function fetchPlatformAdminsFromFirebase(): Promise<{
+  admins: AdminProfile[];
+  invites: AdminInviteRecord[];
+}> {
+  try {
+    const [adminSnap, inviteSnap] = await Promise.all([
+      getDocs(query(collection(db, 'admins'), limit(50))),
+      getDocs(query(collection(db, 'adminInvites'), limit(50))),
+    ]);
+    const admins: AdminProfile[] = adminSnap.docs.map((docSnap) => {
+      const d = docSnap.data() as Record<string, unknown>;
+      const rawTs = d.createdAt;
+      return {
+        uid: String(d.uid || docSnap.id),
+        email: String(d.email || ''),
+        name: String(d.name || 'Co-Admin'),
+        addedBy: String(d.addedBy || PLATFORM_ADMIN_EMAIL),
+        isPrimary: String(d.email || '').toLowerCase() === PLATFORM_ADMIN_EMAIL,
+        createdAt: rawTs instanceof Timestamp ? rawTs.toDate().toISOString() : undefined,
+      };
+    });
+    const invites: AdminInviteRecord[] = inviteSnap.docs.map((docSnap) => {
+      const d = docSnap.data() as Record<string, unknown>;
+      const rawTs = d.createdAt;
+      return {
+        id: String(d.id || docSnap.id),
+        email: String(d.email || ''),
+        name: String(d.name || 'Invited Admin'),
+        addedBy: String(d.addedBy || PLATFORM_ADMIN_EMAIL),
+        createdAt: rawTs instanceof Timestamp ? rawTs.toDate().toISOString() : undefined,
+      };
+    });
+    return { admins, invites };
+  } catch (error) {
+    if (isOfflineFirestoreError(error)) {
+      return { admins: [], invites: [] };
+    }
+    handleFirestoreError(error, OperationType.LIST, 'admins');
+  }
+}
+
+export async function grantCoAdminAccessInFirebase(params: {
+  uid?: string;
+  email: string;
+  name: string;
+  addedBy: string;
+}): Promise<{ ok: boolean; mode: 'direct' | 'invite'; message: string }> {
+  const email = params.email.trim().toLowerCase();
+  const name = (params.name || email.split('@')[0] || 'Main Admin').trim().slice(0, 100);
+  const addedBy = params.addedBy.trim().toLowerCase().slice(0, 160);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { ok: false, mode: 'invite', message: 'Please enter a valid email address.' };
+  }
+  if (email === PLATFORM_ADMIN_EMAIL) {
+    return { ok: false, mode: 'direct', message: `${PLATFORM_ADMIN_EMAIL} is already the Primary Admin.` };
+  }
+
+  if (params.uid) {
+    const path = `admins/${params.uid}`;
+    try {
+      await setDoc(doc(db, 'admins', params.uid), {
+        uid: params.uid,
+        email: email.slice(0, 160),
+        name,
+        addedBy,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return { ok: true, mode: 'direct', message: `Granted Main Admin access to ${email} ✓` };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  const inviteKey = emailToAdminInviteKey(email);
+  const path = `adminInvites/${inviteKey}`;
+  try {
+    await setDoc(doc(db, 'adminInvites', inviteKey), {
+      id: inviteKey,
+      email: email.slice(0, 160),
+      name,
+      addedBy,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      ok: true,
+      mode: 'invite',
+      message: `Added ${email} as Main Admin invite. They get full Admin Console access as soon as they sign in with Google or verified email ✓`,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function revokeCoAdminAccessInFirebase(params: {
+  uid?: string;
+  inviteId?: string;
+}): Promise<void> {
+  if (params.uid) {
+    const path = `admins/${params.uid}`;
+    try {
+      await deleteDoc(doc(db, 'admins', params.uid));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+    return;
+  }
+  if (params.inviteId) {
+    const path = `adminInvites/${params.inviteId}`;
+    try {
+      await deleteDoc(doc(db, 'adminInvites', params.inviteId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
   }
 }

@@ -6,7 +6,9 @@ import {
 import { auth, formatFirebaseAuthError } from './firebaseClient';
 import type { BookingRecord } from '../types/hvslot';
 
-export const GOOGLE_DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
+import { GOOGLE_DRIVE_AND_SHEETS_SCOPES } from './googleWorkspaceAuth';
+
+export const GOOGLE_DRIVE_SCOPES = GOOGLE_DRIVE_AND_SHEETS_SCOPES;
 
 const MONTH_TOKENS = [
   { token: 'Jan', label: 'January (Jan)' },

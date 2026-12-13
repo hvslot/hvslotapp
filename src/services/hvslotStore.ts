@@ -7,17 +7,32 @@ import {
   signOut,
 } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { auth, db as firestoreDb, formatFirebaseAuthError } from './firebaseClient';
 import {
+  buildDefaultBrandDocument,
+  SEED_BRAND_DOCUMENTS,
+  SEED_UPDATES,
+} from './catalogService';
+import { auth, db as firestoreDb, formatFirebaseAuthError } from './firebaseClient';
+import { clearWorkspaceAccessToken } from './googleWorkspaceAuth';
+import {
+  checkAdminAccessFromFirebase,
   fetchUserSessionFromFirebase,
+  PLATFORM_ADMIN_EMAIL,
   registerGuestMemberFollowUpInFirebase,
 } from './hvslotFirestore';
+import {
+  RESERVED_APP_ROUTES,
+  RESERVED_SUBDOMAINS,
+  resolveBrand,
+  sanitizeBrandSlug,
+} from '../utils/resolveBrand';
 import type {
   AuthAction,
   AuthResult,
   AuthRole,
   AuthSession,
   BookingRecord,
+  BrandDocument,
   BusinessCategory,
   BusinessProfile,
   GuestReview,
@@ -30,43 +45,66 @@ const DB_KEY = 'hvslot_app_v2_db';
 const SESSION_KEY = 'hvslot_app_v2_session';
 const GUEST_PREFILL_KEY = 'hvslot_guest_prefill_v1';
 
-const RESERVED_SLUGS = new Set(['app', 'www', 'api', 'admin', 'portal', 'static', 'assets']);
+const RESERVED_SLUGS = new Set([
+  ...Array.from(RESERVED_SUBDOMAINS),
+  ...Array.from(RESERVED_APP_ROUTES),
+  'portal',
+  'static',
+  'assets',
+]);
 
 const ROSIE_BOOKINGS: BookingRecord[] = [
   {
     code: 'HVS-918240',
+    refCode: 'HVS-918240',
     brandSlug: 'rosiewellnessspa',
     guestName: 'Mai Pham',
     contact: '+84 93 701 4410',
-    channel: 'Zalo',
+    countryCode: '+84',
+    channel: 'WhatsApp',
+    reconfirmChannel: 'whatsapp_text',
+    mode: 'booking',
     type: 'Service',
-    item: 'Deep Tissue Renewal (75 min)',
-    options: 'Female Specialist, Private Room',
-    datetime: 'Sat 12 Dec · 16:00',
-    total: '580,000₫',
+    item: 'Vietnamese Herbal & Coconut Oil Massage (90 min)',
+    options: '90 min · Female Specialist · Medium Pressure',
+    guestCount: 2,
+    preferences: 'Female therapist, medium pressure, EN receipt',
+    datetime: 'Sat 12 Dec · 23:30',
+    total: '1,580,000₫',
     status: 'Confirmed',
     visits: 3,
-    staffNote: 'Rosie Wellness Spa VIP · Warm ginger tea after session.',
+    staffNote: 'Rosie Wellness Spa VIP · Late-night private couple room + warm ginger tea.',
+    assignedStaff: 'Linh & Vy',
+    assignedStationOrTable: 'Private Suite 03',
+    confirmedTimeWindow: '23:30 – 01:00 AM',
     unreadForStaff: true,
     messages: [
-      { sender: 'guest', text: 'Hi Rosie Wellness Spa! Confirming my 16:00 appointment today.', time: '11:05' },
+      {
+        sender: 'guest',
+        text: 'Hi Rosie Wellness Spa! Our flight lands at 22:30, confirming 23:30 slot for 2 guests.',
+        time: '11:05',
+      },
     ],
   },
   {
     code: 'HVS-920411',
+    refCode: 'HVS-920411',
     brandSlug: 'rosiewellnessspa',
     guestName: 'Hannah Kim',
     contact: '+82 10 9912 4031',
+    countryCode: '+82',
     channel: 'WhatsApp',
-    type: 'Pre-Order',
-    item: '1× Botanical Essential Oil Trio',
-    options: 'Store Pickup',
-    datetime: 'Sun 13 Dec · 10:00–13:00',
-    address: 'Rosie Wellness Spa Counter',
-    total: '420,000₫',
+    reconfirmChannel: 'whatsapp_text',
+    mode: 'booking',
+    type: 'Service',
+    item: 'Nourishing Herbal Head Spa & Shampoo (60 min)',
+    options: '60 min · Gentle Pressure',
+    guestCount: 1,
+    datetime: 'Sun 13 Dec · 15:00',
+    total: '590,000₫',
     status: 'Pending',
     visits: 1,
-    staffNote: 'Gift wrap requested.',
+    staffNote: 'Waiting on WhatsApp reconfirmation · Korean guest near My Khe Beach.',
     unreadForStaff: false,
     messages: [],
   },
@@ -80,9 +118,12 @@ const ROSIE_REVIEWS: GuestReview[] = [
     ref: 'HVS-918240',
     type: 'Service',
     rating: 5,
-    comment: 'Peaceful atmosphere at Rosie Wellness Spa and easy zero-deposit booking.',
+    comment:
+      'Enclosed private rooms, cold-pressed coconut oil, and open until 02:00 AM after our late flight. Zero hard-selling and tips truly included!',
     date: 'Dec 10',
     approved: true,
+    ownerReply: 'Thank you Mai! Glad we could help you unwind right after landing near My Khe Beach.',
+    ownerRepliedAt: 'Dec 10',
   },
 ];
 
@@ -90,47 +131,76 @@ const ROSIE_BUSINESS: BusinessProfile = {
   businessName: 'Rosie Wellness Spa',
   brand: 'rosiewellnessspa',
   category: 'Spa & Wellness',
-  whatsapp: '+84 90 555 0199',
+  whatsapp: '+84 826 66 22 33',
   email: 'hello@rosiewellnessspa.com',
   pass: 'rosie2026',
+  templateId: 'rosiewellnessspa',
+  status: 'active',
+  subdomainStatus: 'active',
+  enabledModes: ['booking', 'inquiry'],
   reviewMode: 'builtin',
   gmapsUrl: 'https://search.google.com/local/writereview?placeid=HVSLOT_ROSIE',
+  brandDocument: SEED_BRAND_DOCUMENTS.rosiewellnessspa,
 };
 
 export const SEED_DATABASE: HvslotDatabase = {
   reviewMode: 'builtin',
   gmapsUrl: 'https://search.google.com/local/writereview?placeid=HVSLOT_DEMO',
   activeBrandSlug: 'henryvoselects',
+  brandDocuments: SEED_BRAND_DOCUMENTS,
+  updates: SEED_UPDATES,
+  chatThreads: [],
   bookings: [
     {
       code: 'HVS-849201',
+      refCode: 'HVS-849201',
       brandSlug: 'henryvoselects',
       guestName: 'Linh Nguyen',
       contact: '+84 90 412 8821',
+      countryCode: '+84',
       channel: 'WhatsApp',
-      type: 'Service',
-      item: 'Signature Aroma Therapy (60 min)',
-      options: 'Any Available',
-      datetime: 'Sat 12 Dec · 14:30',
-      total: '450,000₫',
+      reconfirmChannel: 'whatsapp_text',
+      mode: 'preorder',
+      type: 'Pre-Order',
+      item: '1× Da Lat Arabica Reserve (Whole Bean · 500g Bag)',
+      productRefCode: 'HVS-P01',
+      options: 'Whole Bean · 500g Bag · Vietnam Domestic Delivery (COD)',
+      datetime: 'Sat 12 Dec · 14:00–17:00',
+      address: 'District 1, Ho Chi Minh City (COD)',
+      total: '370,000₫',
       status: 'Confirmed',
       visits: 4,
-      staffNote: 'Prefers lavender oil & quiet room.',
+      staffNote: 'Personally verified Tuesday highland roast batch · Include brew guide card.',
+      assignedStaff: 'Henry Vo',
+      confirmedTimeWindow: '14:00 – 16:30 Vietnam Dispatch',
       unreadForStaff: false,
       messages: [
-        { sender: 'staff', text: 'Hi Linh! Your 14:30 slot is confirmed. Pay upon arrival.', time: '10:15' },
-        { sender: 'guest', text: 'Thank you! Is scooter parking available in front?', time: '10:22' },
-        { sender: 'staff', text: 'Yes, free shaded parking right by our main gate!', time: '10:24' },
+        {
+          sender: 'staff',
+          text: 'Hi Linh! Roast batch Ref HVS-P01 is packed and ready. Cash on Delivery upon arrival.',
+          time: '10:15',
+        },
+        {
+          sender: 'guest',
+          text: 'Awesome! Please call when the rider reaches Nguyen Hue.',
+          time: '10:22',
+        },
       ],
     },
     {
       code: 'HVS-739104',
+      refCode: 'HVS-739104',
       brandSlug: 'henryvoselects',
       guestName: 'Minh Tran',
       contact: '+84 91 883 0192',
-      channel: 'Zalo',
+      countryCode: '+84',
+      channel: 'WhatsApp',
+      reconfirmChannel: 'whatsapp_call',
+      mode: 'preorder',
       type: 'Pre-Order',
-      item: '1× Prime Grain-Fed Ribeye (2.5cm Steak, 1kg pack)',
+      item: '1× Prime Grain-Fed Ribeye Pack (2.5cm Steak · 1kg Pack)',
+      productRefCode: 'HVS-P02',
+      options: '2.5cm Steak · 1kg Pack · Local Cold-Chain Delivery (COD)',
       datetime: 'Sat 12 Dec · 13:30–17:00',
       address: 'Landmark 4, Vinhomes Central Park',
       total: '620,000₫',
@@ -139,42 +209,60 @@ export const SEED_DATABASE: HvslotDatabase = {
       staffNote: 'Local Delivery (COD) · Include extra ice pack for Landmark 4.',
       unreadForStaff: true,
       messages: [
-        { sender: 'guest', text: 'Please call before arriving at Landmark 4.', time: '22:40' },
+        { sender: 'guest', text: 'Please call on WhatsApp before arriving at Landmark 4.', time: '22:40' },
       ],
     },
     {
       code: 'HVS-610388',
+      refCode: 'HVS-610388',
       brandSlug: 'henryvoselects',
       guestName: 'Jisoo Park',
       contact: '+82 10 3829 1120',
+      countryCode: '+82',
       channel: 'WhatsApp',
-      type: 'Service',
-      item: 'Chef’s Table & Dining Reservation (90 min)',
-      options: '4 Guests, Window Table',
-      datetime: 'Fri 11 Dec · 19:00',
-      total: 'Free Hold',
-      status: 'Completed',
-      visits: 6,
-      staffNote: 'VIP regular · Window table preference, no cilantro.',
-      unreadForStaff: false,
+      reconfirmChannel: 'whatsapp_text',
+      mode: 'inquiry',
+      type: 'Pre-Order',
+      item: 'Cross-Border Inquiry: Da Lat Arabica Reserve & Pantry Boxes (Ref: HVS-P01 / HVS-P03)',
+      productRefCode: 'HVS-P01',
+      options: 'Cross-Border Air Freight Quote · Seoul, South Korea',
+      datetime: 'Cross-Border Freight Inquiry',
+      address: 'Gangnam-gu, Seoul, South Korea (International Quote Requested)',
+      total: 'Custom Quote',
+      status: 'lead',
+      visits: 3,
+      staffNote: 'Cross-border quote sent for 6× 500g Arabica bags + 2× Pantry Boxes.',
+      assignedStaff: 'Henry Vo',
+      unreadForStaff: true,
       messages: [
-        { sender: 'staff', text: 'Thank you for dining with us tonight, Jisoo!', time: '21:15' },
+        {
+          sender: 'guest',
+          text: 'Hi Henry, looking to ship 6 coffee bags (HVS-P01) to Seoul. Could you share express shipping options?',
+          time: '09:15',
+        },
       ],
     },
     {
       code: 'HVS-502917',
+      refCode: 'HVS-502917',
       brandSlug: 'henryvoselects',
       guestName: 'Kenji Sato',
       contact: '+84 98 221 7740',
+      countryCode: '+84',
       channel: 'Phone',
+      reconfirmChannel: 'phone_call',
+      mode: 'preorder',
       type: 'Pre-Order',
-      item: '1× Artisanal Pastry & Pantry Box (Classic Mix, Box of 12)',
+      item: '1× Artisanal Pastry & Pantry Box (Classic Mix · Box of 12)',
+      productRefCode: 'HVS-P03',
+      options: 'Classic Mix · Box of 12 · Store Pickup',
       datetime: 'Sun 13 Dec · 09:00–12:00',
-      address: 'Store Pickup Counter',
+      address: 'HCMC Pickup Counter',
       total: '500,000₫',
-      status: 'Cancelled',
+      status: 'Reconfirmed',
       visits: 1,
-      staffNote: 'Flight rescheduled; asked to rebook next week.',
+      staffNote: 'Reconfirmed by phone for morning pickup.',
+      assignedStaff: 'Henry Vo',
       unreadForStaff: false,
       messages: [],
     },
@@ -186,11 +274,14 @@ export const SEED_DATABASE: HvslotDatabase = {
       brandSlug: 'henryvoselects',
       author: 'Jisoo Park',
       ref: 'HVS-610388',
-      type: 'Service',
+      type: 'Pre-Order',
       rating: 5,
-      comment: 'Zero hassle booking and our window table was ready right on time.',
+      comment:
+        'Henry personally checked our coffee batch before international dispatch and replied immediately on WhatsApp.',
       date: 'Dec 11',
       approved: true,
+      ownerReply: 'Thank you Jisoo! Always glad to source fresh Cau Dat batches for Seoul.',
+      ownerRepliedAt: 'Dec 11',
     },
     {
       id: 2,
@@ -208,9 +299,9 @@ export const SEED_DATABASE: HvslotDatabase = {
       brandSlug: 'henryvoselects',
       author: 'Anh Le',
       ref: 'HVS-390112',
-      type: 'Service',
+      type: 'Pre-Order',
       rating: 4,
-      comment: 'Super clean space and appreciated not having to put down a card upfront.',
+      comment: 'Fresh Da Lat beans (HVS-P01) and zero upfront deposit made pre-ordering simple.',
       date: 'Dec 05',
       approved: false,
     },
@@ -229,13 +320,13 @@ export const SEED_DATABASE: HvslotDatabase = {
       preferredChannel: 'WhatsApp',
       nextFollowUpDate: '2026-12-13',
       lastFollowedUpAt: 'Dec 11 · 10:24',
-      followUpNote: 'Repeat spa & pantry member · Prefers lavender oil and shaded scooter parking.',
+      followUpNote: 'Repeat specialty coffee subscriber (HVS-P01) · Prefers Whole Bean 500g bags.',
       followUpHistory: [
         {
           time: 'Dec 11 · 10:24',
           channel: 'WhatsApp',
           status: 'Scheduled',
-          note: 'Confirmed 14:30 Aroma Therapy + shaded parking pass.',
+          note: 'Confirmed Saturday HVS-P01 roast batch COD delivery.',
           staff: 'Owner',
         },
       ],
@@ -248,10 +339,10 @@ export const SEED_DATABASE: HvslotDatabase = {
       isRegisteredMember: false,
       followUpStatus: 'To Follow Up',
       priority: 'Urgent',
-      preferredChannel: 'Zalo',
+      preferredChannel: 'WhatsApp',
       nextFollowUpDate: '2026-12-12',
       lastFollowedUpAt: '',
-      followUpNote: 'Pre-ordered Ribeye for Landmark 4 · Confirm gate call & extra ice pack before 13:30.',
+      followUpNote: 'Pre-ordered Ribeye (HVS-P02) for Landmark 4 · Confirm gate call & extra ice pack.',
       followUpHistory: [],
     },
     {
@@ -260,18 +351,18 @@ export const SEED_DATABASE: HvslotDatabase = {
       memberName: 'Jisoo Park',
       memberContact: '+82 10 3829 1120',
       isRegisteredMember: false,
-      followUpStatus: 'Completed',
+      followUpStatus: 'Contacted',
       priority: 'VIP',
       preferredChannel: 'WhatsApp',
-      nextFollowUpDate: '',
+      nextFollowUpDate: '2026-12-14',
       lastFollowedUpAt: 'Dec 11 · 21:20',
-      followUpNote: '6× visits · Thanked for 5-star Chef Table review; offered complimentary Welcome Tea next visit.',
+      followUpNote: 'Cross-border freight inquiry to Seoul · Follow up on air courier confirmation.',
       followUpHistory: [
         {
           time: 'Dec 11 · 21:20',
           channel: 'WhatsApp',
-          status: 'Completed',
-          note: 'Sent post-dinner thank you & VIP loyalty perk note.',
+          status: 'Contacted',
+          note: 'Sent Seoul parcel rate breakdown for HVS-P01 & HVS-P03.',
           staff: 'Owner',
         },
       ],
@@ -284,24 +375,29 @@ export const SEED_DATABASE: HvslotDatabase = {
       isRegisteredMember: false,
       followUpStatus: 'To Follow Up',
       priority: 'VIP',
-      preferredChannel: 'Zalo',
+      preferredChannel: 'WhatsApp',
       nextFollowUpDate: '2026-12-12',
       lastFollowedUpAt: '',
-      followUpNote: 'Prepare warm ginger tea for 16:00 Deep Tissue session.',
+      followUpNote: 'Prepare late-night private suite & warm ginger tea for 23:30 landing recovery.',
       followUpHistory: [],
     },
   ],
   users: {
     businesses: [
       {
-        businessName: 'HenryVoSelects Studio & Pantry',
+        businessName: 'HenryVoSelects',
         brand: 'henryvoselects',
-        category: 'Spa & Wellness',
+        category: 'Physical Goods / Pre-Order',
         whatsapp: '+84 899 945 679',
         email: 'sales@henryvoselects.com',
         pass: 'hvslot2026',
+        templateId: 'henryvoselects',
+        status: 'active',
+        subdomainStatus: 'active',
+        enabledModes: ['preorder', 'inquiry'],
         reviewMode: 'builtin',
         gmapsUrl: 'https://search.google.com/local/writereview?placeid=HVSLOT_DEMO',
+        brandDocument: SEED_BRAND_DOCUMENTS.henryvoselects,
       },
       ROSIE_BUSINESS,
     ],
@@ -317,10 +413,7 @@ export const SEED_DATABASE: HvslotDatabase = {
 };
 
 export function sanitizeSlug(raw: string, trimEdges = false): string {
-  let s = (raw || '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/-{2,}/g, '-');
-  if (trimEdges) s = s.replace(/^-+|-+$/g, '');
-  else s = s.replace(/^-+/, '');
-  return s;
+  return sanitizeBrandSlug(raw, trimEdges);
 }
 
 export function buildFollowUpDocId(brandSlug: string, memberKey: string): string {
@@ -336,41 +429,10 @@ export function buildFollowUpDocId(brandSlug: string, memberKey: string): string
 /**
  * detectHostContext()
  * -------------------------------------------------------------------------
- * Strictly separates:
- * 1) Public Storefront: https://[brand].hvslot.com (or ?previewHost=[brand].hvslot.com / ?brand=[brand])
- * 2) Private Owner Workspace: https://app.hvslot.com/[brand] (or ?previewHost=app.hvslot.com&previewPath=/[brand])
- * 3) Portal Root: https://app.hvslot.com (or root preview without path/subdomain)
+ * Delegates cleanly to resolveBrand() (src/utils/resolveBrand.ts).
  */
 export function detectHostContext(): HostContext {
-  if (typeof window === 'undefined') return { mode: 'portal_root', previewParams: false };
-
-  const params = new URLSearchParams(window.location.search);
-  const previewHost = (params.get('previewHost') || '').trim().toLowerCase();
-  const previewPath = (params.get('previewPath') || '').trim();
-  const legacyBrand = sanitizeSlug(params.get('brand') || '', true);
-
-  const usingPreviewParams = Boolean(previewHost || previewPath || legacyBrand);
-  const effectiveHost = previewHost || window.location.hostname.toLowerCase();
-  const effectivePath = previewHost || previewPath ? previewPath : window.location.pathname;
-
-  if (!previewHost && !previewPath && legacyBrand && !RESERVED_SLUGS.has(legacyBrand)) {
-    return { mode: 'brand', brandSlug: legacyBrand, previewParams: true };
-  }
-
-  if (effectiveHost.endsWith('.hvslot.com')) {
-    const sub = sanitizeSlug(effectiveHost.slice(0, -'.hvslot.com'.length), true);
-    if (sub && !RESERVED_SLUGS.has(sub)) {
-      return { mode: 'brand', brandSlug: sub, previewParams: usingPreviewParams };
-    }
-  }
-
-  const firstSegRaw = effectivePath.replace(/^\/+|\/+$/g, '').split('/')[0] || '';
-  const pathSlug = sanitizeSlug(firstSegRaw, true);
-  if (pathSlug && pathSlug !== 'index-html' && !RESERVED_SLUGS.has(pathSlug)) {
-    return { mode: 'portal_workspace', routeSlug: pathSlug, previewParams: usingPreviewParams };
-  }
-
-  return { mode: 'portal_root', previewParams: usingPreviewParams };
+  return resolveBrand().context;
 }
 
 export function buildPublicBrandUrl(brandSlug: string): string {
@@ -388,6 +450,24 @@ export function resolveBrandProfile(db: HvslotDatabase, brandSlug: string): Busi
   const found = db.users.businesses.find((b) => b.brand === clean);
   if (found) return found;
 
+  const docSeed = db.brandDocuments?.[clean] || SEED_BRAND_DOCUMENTS[clean];
+  if (docSeed) {
+    return {
+      businessName: docSeed.businessName,
+      brand: docSeed.brandSlug,
+      category: docSeed.category,
+      whatsapp: docSeed.businessInfo.whatsapp,
+      email: docSeed.businessInfo.email,
+      templateId: docSeed.templateId,
+      status: docSeed.status,
+      subdomainStatus: docSeed.subdomainStatus,
+      enabledModes: docSeed.enabledModes,
+      reviewMode: docSeed.reviewMode,
+      gmapsUrl: docSeed.googleMapsReviewUrl,
+      brandDocument: docSeed,
+    };
+  }
+
   const formattedTitle = clean
     .split('-')
     .filter(Boolean)
@@ -400,6 +480,10 @@ export function resolveBrandProfile(db: HvslotDatabase, brandSlug: string): Busi
     category: 'Spa & Wellness',
     whatsapp: '+84 899 945 679',
     email: 'hello@hvslot.com',
+    templateId: 'default',
+    status: 'active',
+    subdomainStatus: 'active',
+    enabledModes: ['booking', 'preorder', 'inquiry'],
     reviewMode: db.reviewMode,
     gmapsUrl: db.gmapsUrl,
   };
@@ -422,7 +506,6 @@ export function loadDatabase(): HvslotDatabase {
     const raw = localStorage.getItem(DB_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as HvslotDatabase;
-      // Backfill brandSlug on older stored records and migrate legacy rosiespa sample
       const bookings: BookingRecord[] = (parsed.bookings || []).map((b) => ({
         ...b,
         brandSlug: b.brandSlug === 'rosiespa' ? 'rosiewellnessspa' : b.brandSlug || 'henryvoselects',
@@ -433,16 +516,31 @@ export function loadDatabase(): HvslotDatabase {
         ...r,
         brandSlug: r.brandSlug === 'rosiespa' ? 'rosiewellnessspa' : r.brandSlug || 'henryvoselects',
       }));
-      const businesses = (parsed.users?.businesses || []).map((b) =>
+      const businesses: BusinessProfile[] = (parsed.users?.businesses || []).map((b) =>
         b.brand === 'rosiespa'
           ? {
               ...b,
               businessName:
                 b.businessName === 'Rosie Botanical Spa' ? 'Rosie Wellness Spa' : b.businessName,
               brand: 'rosiewellnessspa',
+              whatsapp: b.whatsapp || '+84 826 66 22 33',
               email: b.email === 'hello@rosiespa.com' ? 'hello@rosiewellnessspa.com' : b.email,
+              templateId: b.templateId || 'rosiewellnessspa',
+              status: b.status || 'active',
+              subdomainStatus: b.subdomainStatus || 'active',
+              enabledModes: b.enabledModes || ['booking', 'inquiry'],
             }
-          : b
+          : b.brand === 'henryvoselects'
+            ? {
+                ...b,
+                businessName: 'HenryVoSelects',
+                category: 'Physical Goods / Pre-Order' as BusinessCategory,
+                templateId: b.templateId || 'henryvoselects',
+                status: b.status || 'active',
+                subdomainStatus: b.subdomainStatus || 'active',
+                enabledModes: ['preorder', 'inquiry'],
+              }
+            : b
       );
       const hasRosie = businesses.some((b) => b.brand === 'rosiewellnessspa');
       if (!hasRosie) {
@@ -463,6 +561,10 @@ export function loadDatabase(): HvslotDatabase {
             }
           : f
       );
+      const mergedBrandDocuments: Record<string, BrandDocument> = {
+        ...SEED_BRAND_DOCUMENTS,
+        ...(parsed.brandDocuments || {}),
+      };
       return {
         ...parsed,
         activeBrandSlug:
@@ -470,6 +572,9 @@ export function loadDatabase(): HvslotDatabase {
         bookings,
         reviews,
         followUps,
+        brandDocuments: mergedBrandDocuments,
+        updates: parsed.updates?.length ? parsed.updates : SEED_UPDATES,
+        chatThreads: parsed.chatThreads || [],
         users: {
           businesses,
           guests: parsed.users?.guests || [],
@@ -585,6 +690,7 @@ export function dispatchHvslotEvent(
  * signInWithEmailAndPassword, signOut) + Firestore (/users/{uid}, /brands/{brand}).
  */
 export async function hvslotSignOut(): Promise<void> {
+  clearWorkspaceAccessToken();
   try {
     await signOut(auth);
   } catch {
@@ -639,15 +745,18 @@ export async function onHvslotAuth(
           return {
             ok: false,
             message:
-              'This Google account belongs to a Business Owner. Please sign in at https://app.hvslot.com instead.',
+              'This Google account belongs to a Business Owner or Admin. Please sign in at https://app.hvslot.com instead.',
           };
+        }
+        if (role === 'business' && existingSession.role === 'admin') {
+          return { ok: true, session: existingSession };
         }
         if (role === 'business' && existingSession.role !== 'business') {
           await signOut(auth);
           return {
             ok: false,
             message:
-              'This Google account is a Guest Member account. app.hvslot.com is for Business Owners only — guests can book at your shop’s [brand].hvslot.com link.',
+              'This Google account is a Guest Member account. app.hvslot.com is for Business Owners & Admins only — guests book at your shop’s [brand].hvslot.com link.',
           };
         }
 
@@ -663,7 +772,7 @@ export async function onHvslotAuth(
               ],
             },
           });
-        } else {
+        } else if (existingSession.role === 'guest') {
           const targetBrand =
             sanitizeSlug(payload.brandSlug || db.activeBrandSlug || 'henryvoselects', true) ||
             'henryvoselects';
@@ -784,6 +893,33 @@ export async function onHvslotAuth(
       }
 
       // Role is 'business' and no user profile exists yet:
+      // If verified Primary Admin or Co-Admin without business onboarding fields, sign directly into Platform Admin Console.
+      const adminStatus = await checkAdminAccessFromFirebase(fbUser);
+      if (adminStatus.isAdmin && !payload.businessName?.trim() && !payload.brand?.trim()) {
+        const displayName = (fbUser.displayName || email.split('@')[0] || 'Platform Admin').slice(
+          0,
+          100
+        );
+        await setDoc(doc(firestoreDb, 'users', uid), {
+          uid,
+          role: 'admin',
+          email: email.slice(0, 160),
+          name: displayName,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return {
+          ok: true,
+          session: {
+            role: 'admin',
+            uid,
+            email,
+            name: displayName,
+            isPrimary: adminStatus.isPrimary,
+          },
+        };
+      }
+
       const brand = sanitizeSlug(payload.brand || '', true);
       if (
         payload.businessName?.trim() &&
@@ -796,6 +932,29 @@ export async function onHvslotAuth(
         const existingBrandSnap = await getDoc(doc(firestoreDb, 'brands', brand));
         if (!existingBrandSnap.exists()) {
           const defaultGmaps = 'https://search.google.com/local/writereview?placeid=HVSLOT_DEMO';
+          const isCreatorAdmin = email === PLATFORM_ADMIN_EMAIL;
+          const initialStatus = isCreatorAdmin ? 'active' : 'pending_setup';
+          const initialSubStatus = isCreatorAdmin ? 'active' : 'pending';
+          const draftBiz: BusinessProfile = {
+            uid,
+            businessName: payload.businessName.trim(),
+            brand,
+            category: payload.category,
+            whatsapp: payload.whatsapp.trim(),
+            email,
+            templateId: 'default',
+            status: initialStatus,
+            subdomainStatus: initialSubStatus,
+            reviewMode: 'builtin',
+            gmapsUrl: defaultGmaps,
+          };
+          const defaultDoc = buildDefaultBrandDocument(draftBiz);
+          const newBiz: BusinessProfile = {
+            ...draftBiz,
+            enabledModes: defaultDoc.enabledModes,
+            brandDocument: defaultDoc,
+          };
+
           await setDoc(doc(firestoreDb, 'users', uid), {
             uid,
             role: 'business',
@@ -809,27 +968,31 @@ export async function onHvslotAuth(
           });
           await setDoc(doc(firestoreDb, 'brands', brand), {
             brand,
+            brandSlug: brand,
             ownerUid: uid,
             businessName: payload.businessName.trim(),
             category: payload.category,
+            templateId: 'default',
+            status: initialStatus,
+            subdomainStatus: initialSubStatus,
+            enabledModes: defaultDoc.enabledModes,
+            themeTokens: defaultDoc.themeTokens,
+            businessInfo: defaultDoc.businessInfo,
+            services: defaultDoc.services,
+            products: defaultDoc.products,
             reviewMode: 'builtin',
             gmapsUrl: defaultGmaps,
+            googleMapsReviewUrl: defaultGmaps,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
-          const newBiz: BusinessProfile = {
-            uid,
-            businessName: payload.businessName.trim(),
-            brand,
-            category: payload.category,
-            whatsapp: payload.whatsapp.trim(),
-            email,
-            reviewMode: 'builtin',
-            gmapsUrl: defaultGmaps,
-          };
           onDbUpdate({
             ...db,
             activeBrandSlug: brand,
+            brandDocuments: {
+              ...(db.brandDocuments || {}),
+              [brand]: defaultDoc,
+            },
             users: {
               ...db.users,
               businesses: [...db.users.businesses.filter((b) => b.brand !== brand), newBiz],
@@ -898,6 +1061,28 @@ export async function onHvslotAuth(
           ? auth.currentUser!.uid
           : (await createUserWithEmailAndPassword(auth, email, password)).user.uid;
         const defaultGmaps = 'https://search.google.com/local/writereview?placeid=HVSLOT_DEMO';
+        const isCreatorAdmin = email === PLATFORM_ADMIN_EMAIL;
+        const initialStatus = isCreatorAdmin ? 'active' : 'pending_setup';
+        const initialSubStatus = isCreatorAdmin ? 'active' : 'pending';
+        const draftBiz: BusinessProfile = {
+          uid,
+          businessName: payload.businessName.trim(),
+          brand,
+          category: payload.category,
+          whatsapp: payload.whatsapp.trim(),
+          email,
+          templateId: 'default',
+          status: initialStatus,
+          subdomainStatus: initialSubStatus,
+          reviewMode: 'builtin',
+          gmapsUrl: defaultGmaps,
+        };
+        const defaultDoc = buildDefaultBrandDocument(draftBiz);
+        const newBiz: BusinessProfile = {
+          ...draftBiz,
+          enabledModes: defaultDoc.enabledModes,
+          brandDocument: defaultDoc,
+        };
 
         await setDoc(doc(firestoreDb, 'users', uid), {
           uid,
@@ -913,28 +1098,32 @@ export async function onHvslotAuth(
 
         await setDoc(doc(firestoreDb, 'brands', brand), {
           brand,
+          brandSlug: brand,
           ownerUid: uid,
           businessName: payload.businessName.trim(),
           category: payload.category,
+          templateId: 'default',
+          status: initialStatus,
+          subdomainStatus: initialSubStatus,
+          enabledModes: defaultDoc.enabledModes,
+          themeTokens: defaultDoc.themeTokens,
+          businessInfo: defaultDoc.businessInfo,
+          services: defaultDoc.services,
+          products: defaultDoc.products,
           reviewMode: 'builtin',
           gmapsUrl: defaultGmaps,
+          googleMapsReviewUrl: defaultGmaps,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
 
-        const newBiz: BusinessProfile = {
-          uid,
-          businessName: payload.businessName.trim(),
-          brand,
-          category: payload.category,
-          whatsapp: payload.whatsapp.trim(),
-          email,
-          reviewMode: 'builtin',
-          gmapsUrl: defaultGmaps,
-        };
         const nextDb: HvslotDatabase = {
           ...db,
           activeBrandSlug: brand,
+          brandDocuments: {
+            ...(db.brandDocuments || {}),
+            [brand]: defaultDoc,
+          },
           users: {
             ...db.users,
             businesses: [...db.users.businesses.filter((b) => b.brand !== brand), newBiz],
@@ -972,15 +1161,18 @@ export async function onHvslotAuth(
         if (!loadedSession) {
           return {
             ok: false,
-            message: 'Signed in, but no HVSlot business profile was found for this account.',
+            message: 'Signed in, but no HVSlot business or admin profile was found for this account.',
           };
+        }
+        if (loadedSession.role === 'admin') {
+          return { ok: true, session: loadedSession };
         }
         if (loadedSession.role !== 'business') {
           await signOut(auth);
           return {
             ok: false,
             message:
-              'This email belongs to a Guest Member account. app.hvslot.com is for Business Owners only.',
+              'This email belongs to a Guest Member account. app.hvslot.com is for Business Owners & Admins only.',
           };
         }
 
@@ -1037,18 +1229,33 @@ export async function onHvslotAuth(
                 message: `Brand slug "${newBrand}" is already claimed by another business.`,
               };
             }
-            await setDoc(doc(firestoreDb, 'brands', newBrand), {
-              brand: newBrand,
-              ownerUid: uid,
-              businessName: payload.businessName.trim(),
-              category: payload.category || existing?.category || 'Spa & Wellness',
-              reviewMode: existing?.reviewMode || db.reviewMode,
-              gmapsUrl: existing?.gmapsUrl || db.gmapsUrl,
-              ...(existing?.logoAttachment ? { logoAttachment: existing.logoAttachment } : {}),
-              ...(existing?.catalogMedia ? { catalogMedia: existing.catalogMedia } : {}),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
+            if (targetSnap.exists()) {
+              await updateDoc(doc(firestoreDb, 'brands', newBrand), {
+                brandSlug: newBrand,
+                businessName: payload.businessName.trim(),
+                category: payload.category || existing?.category || 'Spa & Wellness',
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              const isCreatorAdmin =
+                Boolean(auth.currentUser.emailVerified) &&
+                (auth.currentUser.email || '').toLowerCase() === PLATFORM_ADMIN_EMAIL;
+              await setDoc(doc(firestoreDb, 'brands', newBrand), {
+                brand: newBrand,
+                brandSlug: newBrand,
+                ownerUid: uid,
+                businessName: payload.businessName.trim(),
+                category: payload.category || existing?.category || 'Spa & Wellness',
+                templateId: 'default',
+                status: isCreatorAdmin ? 'active' : 'pending_setup',
+                subdomainStatus: isCreatorAdmin ? 'active' : 'pending',
+                reviewMode: existing?.reviewMode || db.reviewMode,
+                gmapsUrl: existing?.gmapsUrl || db.gmapsUrl,
+                googleMapsReviewUrl: existing?.gmapsUrl || db.gmapsUrl,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
           } else {
             const brandSnap = await getDoc(doc(firestoreDb, 'brands', newBrand));
             if (brandSnap.exists()) {
@@ -1100,9 +1307,26 @@ export async function onHvslotAuth(
           ? db.reviews.map((r) => (r.brandSlug === prevBrand ? { ...r, brandSlug: newBrand } : r))
           : db.reviews;
 
+      const prevDoc = db.brandDocuments?.[prevBrand];
+      const nextBrandDocuments = { ...(db.brandDocuments || {}) };
+      if (prevDoc) {
+        nextBrandDocuments[newBrand] = {
+          ...prevDoc,
+          brandSlug: newBrand,
+          businessName: updated.businessName,
+          category: updated.category,
+          businessInfo: {
+            ...prevDoc.businessInfo,
+            whatsapp: updated.whatsapp,
+            email: updated.email,
+          },
+        };
+      }
+
       const nextDb: HvslotDatabase = {
         ...db,
         activeBrandSlug: newBrand,
+        brandDocuments: nextBrandDocuments,
         bookings: nextBookings,
         reviews: nextReviews,
         users: { ...db.users, businesses: nextBusinesses },

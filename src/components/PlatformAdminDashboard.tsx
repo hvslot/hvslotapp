@@ -1,0 +1,1279 @@
+import { useMemo, useState } from 'react';
+import {
+  ArrowUpRight,
+  Building2,
+  Check,
+  FileSpreadsheet,
+  Lock,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Star,
+  UserCheck,
+  UserMinus,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import { buildAdminPlatformSheetRows, buildBookingSheetRows } from '../services/googleSheets';
+import { buildPrivateWorkspaceUrl, buildPublicBrandUrl } from '../services/hvslotStore';
+import type {
+  AdminInviteRecord,
+  AdminProfile,
+  BookingRecord,
+  BookingStatus,
+  BrandPublishStatus,
+  BrandTemplateId,
+  BusinessProfile,
+  GuestProfile,
+  GuestReview,
+  MemberFollowUpRecord,
+  SubdomainStatus,
+} from '../types/hvslot';
+import {
+  GoogleContactConfirmModal,
+  GoogleContactsImportModal,
+} from './GoogleContactsSyncModal';
+import type { PendingGoogleContactDraft } from './GoogleContactsSyncModal';
+import { GoogleSheetsSyncModal } from './GoogleSheetsSyncPanel';
+import type { GoogleContactItem } from '../services/googleContacts';
+
+interface PlatformAdminDashboardProps {
+  adminEmail: string;
+  adminName: string;
+  isPrimaryAdmin: boolean;
+  businesses: BusinessProfile[];
+  guests: GuestProfile[];
+  bookings: BookingRecord[];
+  reviews: GuestReview[];
+  followUps: MemberFollowUpRecord[];
+  coAdmins: AdminProfile[];
+  adminInvites: AdminInviteRecord[];
+  refreshing?: boolean;
+  onRefreshAll: () => void;
+  onPreviewBrandPage: (brandSlug: string) => void;
+  onOpenBrandWorkspace: (brandSlug: string) => void;
+  onSwitchToOwnBusiness?: () => void;
+  onUpdateBookingStatus: (code: string, status: BookingStatus, brandSlug?: string) => void;
+  onToggleReviewApproval: (id: number, brandSlug?: string) => void;
+  onAdminUpdateBrandConfig?: (params: {
+    brandSlug: string;
+    status?: BrandPublishStatus;
+    subdomainStatus?: SubdomainStatus;
+    templateId?: BrandTemplateId;
+  }) => Promise<void>;
+  onGrantCoAdmin: (params: {
+    uid?: string;
+    email: string;
+    name: string;
+  }) => Promise<{ ok: boolean; message: string }>;
+  onRevokeCoAdmin: (params: { uid?: string; inviteId?: string; email: string }) => Promise<void>;
+  onImportContactToCrm?: (contact: GoogleContactItem, brandSlug: string) => void;
+  onSignOut: () => void;
+}
+
+const STATUS_OPTIONS: BookingStatus[] = [
+  'Pending',
+  'Reconfirmed',
+  'Confirmed',
+  'Completed',
+  'Cancelled',
+  'lead',
+];
+
+export function PlatformAdminDashboard({
+  adminEmail,
+  adminName,
+  isPrimaryAdmin,
+  businesses,
+  guests,
+  bookings,
+  reviews,
+  followUps,
+  coAdmins,
+  adminInvites,
+  refreshing = false,
+  onRefreshAll,
+  onPreviewBrandPage,
+  onOpenBrandWorkspace,
+  onSwitchToOwnBusiness,
+  onUpdateBookingStatus,
+  onToggleReviewApproval,
+  onAdminUpdateBrandConfig,
+  onGrantCoAdmin,
+  onRevokeCoAdmin,
+  onImportContactToCrm,
+  onSignOut,
+}: PlatformAdminDashboardProps) {
+  const [tab, setTab] = useState<
+    'overview' | 'owners' | 'guests' | 'bookings' | 'reviews' | 'admins'
+  >('overview');
+  const [brandSavingSlug, setBrandSavingSlug] = useState<string | null>(null);
+  const [ownerSearch, setOwnerSearch] = useState('');
+  const [guestSearch, setGuestSearch] = useState('');
+  const [bookingSearch, setBookingSearch] = useState('');
+  const [bookingBrandFilter, setBookingBrandFilter] = useState('ALL');
+  const [bookingStatusFilter, setBookingStatusFilter] = useState<'ALL' | BookingStatus>('ALL');
+  const [reviewFilter, setReviewFilter] = useState<'ALL' | 'PENDING' | 'APPROVED'>('ALL');
+
+  // Co-Admin management state
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteName, setInviteName] = useState('');
+  const [adminSaving, setAdminSaving] = useState(false);
+  const [adminFeedback, setAdminFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pendingRevoke, setPendingRevoke] = useState<{
+    uid?: string;
+    inviteId?: string;
+    email: string;
+  } | null>(null);
+
+  // Google Contacts & Sheets modals
+  const [contactsImportOpen, setContactsImportOpen] = useState(false);
+  const [pendingContactDraft, setPendingContactDraft] =
+    useState<PendingGoogleContactDraft | null>(null);
+  const [contactToast, setContactToast] = useState('');
+  const [sheetsMode, setSheetsMode] = useState<'directory' | 'bookings' | null>(null);
+
+  const uniqueGuestRows = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        uid?: string;
+        name: string;
+        email: string;
+        contact: string;
+        isRegistered: boolean;
+        brands: Set<string>;
+        bookingCount: number;
+      }
+    >();
+
+    guests.forEach((g) => {
+      const key = (g.uid || g.email || g.contact || g.name).toLowerCase();
+      map.set(key, {
+        uid: g.uid,
+        name: g.name,
+        email: g.email || '',
+        contact: g.contact || g.email || '',
+        isRegistered: true,
+        brands: new Set<string>(),
+        bookingCount: 0,
+      });
+    });
+
+    bookings.forEach((b) => {
+      const key = (b.guestUid || b.contact || b.guestName).toLowerCase();
+      let matched = map.get(key);
+      if (!matched && b.contact) {
+        for (const item of map.values()) {
+          if (
+            item.contact.toLowerCase() === b.contact.toLowerCase() ||
+            (item.email && item.email.toLowerCase() === b.contact.toLowerCase())
+          ) {
+            matched = item;
+            break;
+          }
+        }
+      }
+      if (matched) {
+        matched.brands.add(b.brandSlug);
+        matched.bookingCount += 1;
+      } else {
+        map.set(key, {
+          uid: b.guestUid,
+          name: b.guestName,
+          email: b.contact.includes('@') ? b.contact : '',
+          contact: b.contact,
+          isRegistered: Boolean(b.guestUid),
+          brands: new Set([b.brandSlug]),
+          bookingCount: 1,
+        });
+      }
+    });
+
+    followUps.forEach((f) => {
+      const key = (f.memberUid || f.memberEmail || f.memberContact || f.memberName).toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, {
+          uid: f.memberUid,
+          name: f.memberName,
+          email: f.memberEmail || '',
+          contact: f.memberContact,
+          isRegistered: f.isRegisteredMember,
+          brands: new Set([f.brandSlug]),
+          bookingCount: 0,
+        });
+      } else {
+        map.get(key)!.brands.add(f.brandSlug);
+      }
+    });
+
+    return Array.from(map.values());
+  }, [guests, bookings, followUps]);
+
+  const filteredOwners = useMemo(() => {
+    const q = ownerSearch.trim().toLowerCase();
+    if (!q) return businesses;
+    return businesses.filter(
+      (b) =>
+        b.businessName.toLowerCase().includes(q) ||
+        b.brand.toLowerCase().includes(q) ||
+        (b.email || '').toLowerCase().includes(q) ||
+        b.category.toLowerCase().includes(q) ||
+        (b.whatsapp || '').toLowerCase().includes(q)
+    );
+  }, [businesses, ownerSearch]);
+
+  const filteredGuests = useMemo(() => {
+    const q = guestSearch.trim().toLowerCase();
+    if (!q) return uniqueGuestRows;
+    return uniqueGuestRows.filter(
+      (g) =>
+        g.name.toLowerCase().includes(q) ||
+        g.email.toLowerCase().includes(q) ||
+        g.contact.toLowerCase().includes(q) ||
+        Array.from(g.brands).some((br) => br.toLowerCase().includes(q))
+    );
+  }, [uniqueGuestRows, guestSearch]);
+
+  const filteredBookings = useMemo(() => {
+    const q = bookingSearch.trim().toLowerCase();
+    return bookings.filter((b) => {
+      if (bookingBrandFilter !== 'ALL' && b.brandSlug !== bookingBrandFilter) return false;
+      if (bookingStatusFilter !== 'ALL' && b.status !== bookingStatusFilter) return false;
+      if (!q) return true;
+      return (
+        b.code.toLowerCase().includes(q) ||
+        b.guestName.toLowerCase().includes(q) ||
+        b.contact.toLowerCase().includes(q) ||
+        b.brandSlug.toLowerCase().includes(q) ||
+        b.item.toLowerCase().includes(q)
+      );
+    });
+  }, [bookings, bookingBrandFilter, bookingStatusFilter, bookingSearch]);
+
+  const filteredReviews = useMemo(() => {
+    return reviews.filter((r) => {
+      if (reviewFilter === 'PENDING') return !r.approved;
+      if (reviewFilter === 'APPROVED') return r.approved;
+      return true;
+    });
+  }, [reviews, reviewFilter]);
+
+  const pendingReviewsCount = reviews.filter((r) => !r.approved).length;
+  const activeAdminsTotal = 1 + coAdmins.filter((a) => !a.isPrimary).length;
+
+  const handleAddCoAdminSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminFeedback(null);
+    setAdminSaving(true);
+    try {
+      const matchedBiz = businesses.find(
+        (b) => b.email && b.email.toLowerCase() === inviteEmail.trim().toLowerCase()
+      );
+      const matchedGuest = guests.find(
+        (g) => g.email && g.email.toLowerCase() === inviteEmail.trim().toLowerCase()
+      );
+      const matchedUid = matchedBiz?.uid || matchedGuest?.uid;
+      const res = await onGrantCoAdmin({
+        uid: matchedUid,
+        email: inviteEmail,
+        name: inviteName || matchedBiz?.businessName || matchedGuest?.name || '',
+      });
+      setAdminFeedback({ ok: res.ok, text: res.message });
+      if (res.ok) {
+        setInviteEmail('');
+        setInviteName('');
+      }
+    } finally {
+      setAdminSaving(false);
+    }
+  };
+
+  const handleConfirmRevoke = async () => {
+    if (!pendingRevoke) return;
+    setAdminSaving(true);
+    try {
+      await onRevokeCoAdmin(pendingRevoke);
+      setAdminFeedback({ ok: true, text: `Revoked Main Admin access for ${pendingRevoke.email}.` });
+      setPendingRevoke(null);
+    } finally {
+      setAdminSaving(false);
+    }
+  };
+
+  const sheetRows =
+    sheetsMode === 'bookings'
+      ? buildBookingSheetRows(filteredBookings)
+      : buildAdminPlatformSheetRows({
+          businesses,
+          guests,
+          bookings,
+        });
+
+  return (
+    <section className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-12 space-y-5">
+      {/* Top Admin Header */}
+      <div className="bg-white rounded-2xl border border-champagne/70 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate">
+            <span className="font-bold text-champagne">
+              app.hvslot.com · {isPrimaryAdmin ? 'Primary Admin Console' : 'Main Admin Console'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono text-espresso">{adminEmail}</span>
+          </div>
+          <h1 className="text-xl font-bold text-espresso">
+            HVSlot Platform Control — {adminName}
+          </h1>
+          <p className="text-xs text-slate">
+            Platform-wide visibility across all Business Owners, Loyalty Guests, Bookings, Reviews, and Main Admins.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onRefreshAll}
+            disabled={refreshing}
+            className="px-3.5 min-h-[40px] rounded-xl bg-cream border border-champagne/55 hover:border-champagne text-xs font-bold text-espresso inline-flex items-center gap-1.5 transition"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-champagne ${refreshing ? 'animate-spin' : ''}`} />
+            <span>{refreshing ? 'Refreshing...' : 'Refresh Data'}</span>
+          </button>
+
+          {onSwitchToOwnBusiness && (
+            <button
+              type="button"
+              onClick={onSwitchToOwnBusiness}
+              className="px-3.5 min-h-[40px] rounded-xl bg-white border border-champagne text-xs font-bold text-espresso hover:bg-cream transition"
+            >
+              My Brand CRM
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="px-4 min-h-[40px] rounded-xl bg-sunburst hover:brightness-95 text-xs font-bold text-espresso transition"
+          >
+            Sign Out
+          </button>
+        </div>
+      </div>
+
+      {/* Navigation Tabs */}
+      <div className="inline-flex bg-white border border-champagne/45 rounded-2xl p-1 gap-1 overflow-x-auto max-w-full">
+        {[
+          { id: 'overview', label: 'Overview & Privacy' },
+          { id: 'owners', label: `Business Owners (${businesses.length})` },
+          { id: 'guests', label: `Guests & Contacts (${uniqueGuestRows.length})` },
+          { id: 'bookings', label: `All Bookings (${bookings.length})` },
+          {
+            id: 'reviews',
+            label: `Reviews${pendingReviewsCount > 0 ? ` (${pendingReviewsCount} Pending)` : ''}`,
+          },
+          { id: 'admins', label: `Main Admins (${activeAdminsTotal})` },
+        ].map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setTab(item.id as typeof tab)}
+            className={`min-h-[38px] px-3.5 rounded-xl text-xs whitespace-nowrap shrink-0 transition ${
+              tab === item.id
+                ? 'bg-sunburst font-bold text-espresso'
+                : 'font-semibold text-slate hover:text-espresso'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {contactToast && (
+        <div className="bg-white rounded-xl border border-champagne px-3.5 py-2.5 text-xs font-semibold text-espresso flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5">
+            <Check className="w-4 h-4 text-champagne shrink-0" />
+            <span>{contactToast}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setContactToast('')}
+            className="text-slate hover:text-espresso"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* TAB 1: OVERVIEW & PRIVACY */}
+      {tab === 'overview' && (
+        <div className="space-y-5">
+          {/* Platform KPI Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {[
+              { label: 'Business Owners', value: businesses.length, sub: 'Active brand storefronts' },
+              { label: 'Guests & Members', value: uniqueGuestRows.length, sub: `${guests.length} registered accounts` },
+              { label: 'Total Bookings', value: bookings.length, sub: 'Service & Pre-Order records' },
+              { label: 'Pending Reviews', value: pendingReviewsCount, sub: `${reviews.length} total reviews` },
+            ].map((stat) => (
+              <div
+                key={stat.label}
+                className="bg-white rounded-2xl border border-champagne/55 px-4 py-3.5 space-y-1"
+              >
+                <div className="text-[11px] font-bold text-slate">{stat.label}</div>
+                <div className="text-2xl font-bold text-espresso tabular-nums leading-tight">
+                  {stat.value}
+                </div>
+                <div className="text-[11px] text-slate">{stat.sub}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* 2-Column Setup Guide & Member Privacy Architecture */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="bg-white rounded-2xl border border-champagne/55 p-5 space-y-3">
+              <div className="flex items-center gap-2 text-sm font-bold text-espresso">
+                <ShieldCheck className="w-4 h-4 text-champagne shrink-0" />
+                <span>Admin Setup &amp; Quick Start Guide</span>
+              </div>
+              <div className="text-xs text-slate space-y-2 leading-relaxed">
+                <p>
+                  <strong className="text-espresso">1. Primary Admin Sign-In:</strong> Sign in at{' '}
+                  <span className="font-mono text-espresso">https://app.hvslot.com</span> using Google
+                  Sign-In with <span className="font-mono text-espresso">vothanhnien@gmail.com</span>.
+                  You automatically unlock full visibility across every Business Owner, Guest, Booking,
+                  Review, and Main Admin setting.
+                </p>
+                <p>
+                  <strong className="text-espresso">2. Adding Other Main Admins:</strong> Open the{' '}
+                  <button
+                    type="button"
+                    onClick={() => setTab('admins')}
+                    className="font-bold text-champagne hover:underline"
+                  >
+                    Main Admins
+                  </button>{' '}
+                  tab to promote any existing owner/guest or invite a co-admin by verified email.
+                </p>
+                <p>
+                  <strong className="text-espresso">3. Google Sheets &amp; Contacts Sync:</strong> Use the
+                  buttons below or inside the Owners, Guests, and Bookings tabs to sync records directly
+                  to Google Sheets or Google Contacts (with explicit confirmation before every write).
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSheetsMode('directory')}
+                  className="px-3.5 min-h-[38px] rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Sync Platform Directory to Sheets</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setContactsImportOpen(true)}
+                  className="px-3.5 min-h-[38px] rounded-xl bg-cream border border-champagne/60 hover:border-champagne text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition"
+                >
+                  <Users className="w-3.5 h-3.5 text-champagne" />
+                  <span>Browse Google Contacts</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-champagne/55 p-5 space-y-3">
+              <div className="flex items-center gap-2 text-sm font-bold text-espresso">
+                <Lock className="w-4 h-4 text-champagne shrink-0" />
+                <span>Member Privacy &amp; Security Controls</span>
+              </div>
+              <ul className="text-xs text-slate space-y-2 leading-relaxed">
+                <li>
+                  <strong className="text-espresso">Strict Guest Lock:</strong> Guests book with zero
+                  login on <span className="font-mono text-espresso">[brand].hvslot.com</span> and cannot
+                  access <span className="font-mono text-espresso">app.hvslot.com</span> owner dashboards
+                  or other guests&apos; bookings.
+                </li>
+                <li>
+                  <strong className="text-espresso">Owner Brand Isolation:</strong> Each business owner can
+                  only read and manage bookings, follow-ups, reviews, and media matching their own{' '}
+                  <span className="font-mono text-espresso">ownerUid</span> and{' '}
+                  <span className="font-mono text-espresso">brandSlug</span>.
+                </li>
+                <li>
+                  <strong className="text-espresso">Zero-PII Public Directory:</strong> Public brand
+                  storefronts never expose owner emails, WhatsApp numbers, or guest lists in public queries.
+                </li>
+                <li>
+                  <strong className="text-espresso">Verified Admin &amp; Workspace Tokens:</strong> Admin
+                  privileges require verified Firebase email authentication; Google Sheets, Drive, Calendar,
+                  and Contacts tokens stay strictly in browser memory and clear automatically on sign-out.
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: BUSINESS OWNERS */}
+      {tab === 'owners' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-champagne/45 rounded-2xl p-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={ownerSearch}
+                onChange={(e) => setOwnerSearch(e.target.value)}
+                placeholder="Search business name, brand slug, owner email, WhatsApp, or category..."
+                className="w-full h-10 pl-9 pr-3 rounded-xl bg-cream border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setSheetsMode('directory')}
+              className="px-3.5 min-h-[40px] rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5 shrink-0"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Export to Google Sheets</span>
+            </button>
+          </div>
+
+          {filteredOwners.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-champagne/45 p-8 text-center text-xs text-slate">
+              No business owners match your search.
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl border border-champagne/55 overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead className="bg-cream border-b border-champagne/35 text-[11px] font-bold uppercase tracking-wider text-slate">
+                    <tr>
+                      <th className="py-3 px-4">Business &amp; Slug</th>
+                      <th className="py-3 px-3">Owner Contact</th>
+                      <th className="py-3 px-3">Activity</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-champagne/20 text-xs">
+                    {filteredOwners.map((biz) => {
+                      const bizBookings = bookings.filter((b) => b.brandSlug === biz.brand).length;
+                      const bizReviews = reviews.filter((r) => r.brandSlug === biz.brand).length;
+                      const bizStatus: BrandPublishStatus = biz.status || 'active';
+                      const bizTemplate: BrandTemplateId =
+                        biz.templateId ||
+                        (biz.brand === 'rosiewellnessspa'
+                          ? 'rosiewellnessspa'
+                          : biz.brand === 'henryvoselects'
+                            ? 'henryvoselects'
+                            : 'default');
+                      const isSavingBrand = brandSavingSlug === biz.brand;
+                      const alreadyCoAdmin =
+                        biz.email?.toLowerCase() === 'vothanhnien@gmail.com' ||
+                        coAdmins.some(
+                          (a) =>
+                            (biz.uid && a.uid === biz.uid) ||
+                            (biz.email && a.email.toLowerCase() === biz.email.toLowerCase())
+                        );
+                      return (
+                        <tr key={biz.brand} className="hover:bg-cream/55 transition-colors">
+                          <td className="py-3.5 px-4">
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-espresso">{biz.businessName}</span>
+                              <span
+                                className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border ${
+                                  bizStatus === 'active'
+                                    ? 'bg-cream text-espresso border-champagne/50'
+                                    : 'bg-sunburst/35 text-espresso border-champagne'
+                                }`}
+                              >
+                                {bizStatus === 'active' ? 'Live' : 'Pending Setup'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate mt-0.5">
+                              <span className="font-mono text-champagne font-semibold">
+                                {biz.brand}.hvslot.com
+                              </span>{' '}
+                              · {biz.category}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-3">
+                            <div className="text-espresso font-medium">
+                              {biz.email || 'Public storefront only'}
+                            </div>
+                            <div className="text-[11px] text-slate">{biz.whatsapp || '—'}</div>
+                          </td>
+                          <td className="py-3.5 px-3 tabular-nums">
+                            <div className="font-bold text-espresso">{bizBookings} bookings</div>
+                            <div className="text-[11px] text-slate">{bizReviews} reviews</div>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                              {isPrimaryAdmin && onAdminUpdateBrandConfig && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={isSavingBrand}
+                                    onClick={() => {
+                                      const nextStatus: BrandPublishStatus =
+                                        bizStatus === 'active' ? 'pending_setup' : 'active';
+                                      setBrandSavingSlug(biz.brand);
+                                      void onAdminUpdateBrandConfig({
+                                        brandSlug: biz.brand,
+                                        status: nextStatus,
+                                        subdomainStatus:
+                                          nextStatus === 'active' ? 'active' : 'pending',
+                                      }).finally(() => setBrandSavingSlug(null));
+                                    }}
+                                    className={`px-2.5 min-h-[34px] rounded-xl text-xs font-bold transition disabled:opacity-50 ${
+                                      bizStatus === 'active'
+                                        ? 'bg-white border border-champagne/55 text-espresso hover:bg-cream'
+                                        : 'bg-sunburst text-espresso hover:brightness-95'
+                                    }`}
+                                  >
+                                    {bizStatus === 'active'
+                                      ? 'Set Pending'
+                                      : 'Activate Subdomain'}
+                                  </button>
+
+                                  <select
+                                    aria-label={`Template for ${biz.brand}`}
+                                    value={bizTemplate}
+                                    disabled={isSavingBrand}
+                                    onChange={(e) => {
+                                      setBrandSavingSlug(biz.brand);
+                                      void onAdminUpdateBrandConfig({
+                                        brandSlug: biz.brand,
+                                        templateId: e.target.value as BrandTemplateId,
+                                      }).finally(() => setBrandSavingSlug(null));
+                                    }}
+                                    className="h-[34px] px-2 rounded-xl bg-cream border border-champagne/45 text-[11px] font-bold text-espresso"
+                                  >
+                                    <option value="default">Template: default</option>
+                                    <option value="rosiewellnessspa">
+                                      Template: rosiewellnessspa
+                                    </option>
+                                    <option value="henryvoselects">
+                                      Template: henryvoselects
+                                    </option>
+                                  </select>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => onPreviewBrandPage(biz.brand)}
+                                className="px-2.5 min-h-[34px] rounded-xl bg-cream border border-champagne/50 text-xs font-bold text-espresso inline-flex items-center gap-1 hover:bg-sunburst/35"
+                              >
+                                <span>Storefront</span>
+                                <ArrowUpRight className="w-3 h-3 text-champagne" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onOpenBrandWorkspace(biz.brand)}
+                                title={buildPrivateWorkspaceUrl(biz.brand)}
+                                className="px-2.5 min-h-[34px] rounded-xl bg-white border border-champagne/50 text-xs font-bold text-espresso hover:border-champagne"
+                              >
+                                Workspace
+                              </button>
+                              {(biz.email || biz.whatsapp) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPendingContactDraft({
+                                      name: biz.businessName,
+                                      email: biz.email,
+                                      phone: biz.whatsapp,
+                                      organization: `${biz.businessName} (${biz.brand}.hvslot.com)`,
+                                      note: `HVSlot Business Owner · ${biz.category} · ${buildPublicBrandUrl(
+                                        biz.brand
+                                      )}`,
+                                    })
+                                  }
+                                  className="px-2.5 min-h-[34px] rounded-xl bg-white border border-champagne/50 text-xs font-semibold text-espresso hover:bg-cream"
+                                >
+                                  Save Contact
+                                </button>
+                              )}
+                              {isPrimaryAdmin && biz.email && !alreadyCoAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void onGrantCoAdmin({
+                                      uid: biz.uid,
+                                      email: biz.email,
+                                      name: biz.businessName,
+                                    }).then((res) =>
+                                      setAdminFeedback({ ok: res.ok, text: res.message })
+                                    );
+                                    setTab('admins');
+                                  }}
+                                  className="px-2.5 min-h-[34px] rounded-xl bg-sunburst text-xs font-bold text-espresso hover:brightness-95"
+                                >
+                                  Make Co-Admin
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: GUESTS & CONTACTS */}
+      {tab === 'guests' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-champagne/45 rounded-2xl p-3 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={guestSearch}
+                onChange={(e) => setGuestSearch(e.target.value)}
+                placeholder="Search guest name, email, phone, or brand slug..."
+                className="w-full h-10 pl-9 pr-3 rounded-xl bg-cream border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setContactsImportOpen(true)}
+                className="px-3.5 min-h-[40px] rounded-xl bg-cream border border-champagne/60 hover:border-champagne text-espresso font-bold text-xs inline-flex items-center gap-1.5"
+              >
+                <Users className="w-3.5 h-3.5 text-champagne" />
+                <span>Browse / Import Google Contacts</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSheetsMode('directory')}
+                className="px-3.5 min-h-[40px] rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center gap-1.5"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Sync Directory to Sheets</span>
+              </button>
+            </div>
+          </div>
+
+          {filteredGuests.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-champagne/45 p-8 text-center text-xs text-slate">
+              No guest accounts or booking contacts match your search.
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl border border-champagne/55 overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead className="bg-cream border-b border-champagne/35 text-[11px] font-bold uppercase tracking-wider text-slate">
+                    <tr>
+                      <th className="py-3 px-4">Guest Name</th>
+                      <th className="py-3 px-3">Email &amp; Phone</th>
+                      <th className="py-3 px-3">Brands &amp; Bookings</th>
+                      <th className="py-3 px-4 text-right">Google Contacts</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-champagne/20 text-xs">
+                    {filteredGuests.map((g, idx) => (
+                      <tr
+                        key={`${g.uid || g.contact || g.name}-${idx}`}
+                        className="hover:bg-cream/55 transition-colors"
+                      >
+                        <td className="py-3.5 px-4">
+                          <div className="font-bold text-espresso">{g.name}</div>
+                          <div className="text-[11px] text-slate mt-0.5">
+                            {g.isRegistered ? 'Registered Loyalty Member' : 'Direct Guest'}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <div className="text-espresso font-medium">{g.contact || '—'}</div>
+                          {g.email && g.email !== g.contact && (
+                            <div className="text-[11px] text-slate">{g.email}</div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-3 tabular-nums">
+                          <div className="font-bold text-espresso">
+                            {g.bookingCount} booking{g.bookingCount !== 1 ? 's' : ''}
+                          </div>
+                          <div className="text-[11px] text-slate font-mono">
+                            {Array.from(g.brands).join(', ') || 'Registered profile'}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPendingContactDraft({
+                                name: g.name,
+                                email: g.email || (g.contact.includes('@') ? g.contact : ''),
+                                phone: g.contact && !g.contact.includes('@') ? g.contact : '',
+                                note: `HVSlot Guest (${Array.from(g.brands).join(', ') || 'Portal'}) · ${
+                                  g.bookingCount
+                                } booking(s)`,
+                              })
+                            }
+                            className="px-3 min-h-[34px] rounded-xl bg-cream border border-champagne/55 hover:bg-sunburst/35 text-xs font-bold text-espresso inline-flex items-center gap-1.5"
+                          >
+                            <UserPlus className="w-3.5 h-3.5 text-champagne" />
+                            <span>Save to Contacts</span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: ALL BOOKINGS ACROSS ALL BRANDS */}
+      {tab === 'bookings' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-champagne/45 rounded-2xl p-3 flex flex-col lg:flex-row gap-2.5">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={bookingSearch}
+                onChange={(e) => setBookingSearch(e.target.value)}
+                placeholder="Search booking code, guest, contact, brand, or service..."
+                className="w-full h-10 pl-9 pr-3 rounded-xl bg-cream border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Filter bookings by brand"
+                value={bookingBrandFilter}
+                onChange={(e) => setBookingBrandFilter(e.target.value)}
+                className="h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none"
+              >
+                <option value="ALL">All Brands ({businesses.length})</option>
+                {businesses.map((b) => (
+                  <option key={b.brand} value={b.brand}>
+                    {b.businessName} ({b.brand})
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter bookings by status"
+                value={bookingStatusFilter}
+                onChange={(e) =>
+                  setBookingStatusFilter(e.target.value as 'ALL' | BookingStatus)
+                }
+                className="h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none"
+              >
+                <option value="ALL">All Statuses</option>
+                {STATUS_OPTIONS.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => setSheetsMode('bookings')}
+                disabled={filteredBookings.length === 0}
+                className="px-3.5 min-h-[40px] rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Sync to Google Sheets</span>
+              </button>
+            </div>
+          </div>
+
+          {filteredBookings.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-champagne/45 p-8 text-center text-xs text-slate">
+              No bookings match your filters.
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl border border-champagne/55 overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead className="bg-cream border-b border-champagne/35 text-[11px] font-bold uppercase tracking-wider text-slate">
+                    <tr>
+                      <th className="py-3 px-4">Code &amp; Brand</th>
+                      <th className="py-3 px-3">Guest &amp; Contact</th>
+                      <th className="py-3 px-3">Item &amp; Time</th>
+                      <th className="py-3 px-3">Status</th>
+                      <th className="py-3 px-4 text-right">Contacts</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-champagne/20 text-xs">
+                    {filteredBookings.map((b) => (
+                      <tr key={b.code} className="hover:bg-cream/55 transition-colors">
+                        <td className="py-3.5 px-4">
+                          <div className="font-mono font-bold text-espresso">{b.code}</div>
+                          <div className="text-[11px] font-mono text-champagne mt-0.5">
+                            {b.brandSlug} · {b.type}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <div className="font-bold text-espresso">{b.guestName}</div>
+                          <div className="text-[11px] text-slate">{b.contact}</div>
+                        </td>
+                        <td className="py-3.5 px-3 max-w-xs">
+                          <div className="font-semibold text-espresso truncate">{b.item}</div>
+                          <div className="text-[11px] text-slate tabular-nums">
+                            {b.datetime} · {b.total}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <select
+                            aria-label={`Admin status for ${b.code}`}
+                            value={b.status}
+                            onChange={(e) =>
+                              onUpdateBookingStatus(
+                                b.code,
+                                e.target.value as BookingStatus,
+                                b.brandSlug
+                              )
+                            }
+                            className="text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-cream border border-champagne/60 text-espresso focus:outline-none"
+                          >
+                            {STATUS_OPTIONS.map((s) => (
+                              <option key={s} value={s}>
+                                {s}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-3.5 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPendingContactDraft({
+                                name: b.guestName,
+                                email: b.contact.includes('@') ? b.contact : '',
+                                phone: !b.contact.includes('@') ? b.contact : '',
+                                note: `Booking ${b.code} (${b.brandSlug}): ${b.item} · ${b.datetime}`,
+                              })
+                            }
+                            className="px-3 min-h-[34px] rounded-xl bg-cream border border-champagne/55 hover:bg-sunburst/35 text-xs font-bold text-espresso"
+                          >
+                            Save Contact
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 5: ALL REVIEWS */}
+      {tab === 'reviews' && (
+        <div className="space-y-4">
+          <div className="flex items-center gap-1.5 bg-white border border-champagne/45 rounded-2xl p-2 w-fit">
+            {[
+              { id: 'ALL', label: `All (${reviews.length})` },
+              { id: 'PENDING', label: `Pending (${pendingReviewsCount})` },
+              { id: 'APPROVED', label: `Approved (${reviews.length - pendingReviewsCount})` },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setReviewFilter(f.id as typeof reviewFilter)}
+                className={`px-3 min-h-[34px] rounded-xl text-xs transition ${
+                  reviewFilter === f.id
+                    ? 'bg-sunburst font-bold text-espresso'
+                    : 'font-semibold text-slate hover:text-espresso'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {filteredReviews.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-champagne/45 p-8 text-center text-xs text-slate">
+              No reviews in this filter.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {filteredReviews.map((rev) => (
+                <div
+                  key={rev.id}
+                  className="bg-white rounded-2xl border border-champagne/55 p-4 flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="font-bold text-espresso">
+                        {rev.author}{' '}
+                        <span className="font-mono font-semibold text-champagne">
+                          · {rev.brandSlug}
+                        </span>
+                      </div>
+                      <span className="inline-flex items-center gap-1 font-bold text-espresso tabular-nums">
+                        <Star className="w-3.5 h-3.5 text-champagne fill-champagne" />
+                        {rev.rating}.0
+                      </span>
+                    </div>
+                    <p className="text-xs text-espresso/90 leading-relaxed">{rev.comment}</p>
+                    <div className="text-[11px] text-slate">
+                      {rev.type} {rev.ref ? `· ${rev.ref}` : ''} · {rev.date}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-champagne/20">
+                    <span className="text-[11px] font-bold text-slate">
+                      {rev.approved ? 'Visible on Public Storefront' : 'Hidden · Pending Approval'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onToggleReviewApproval(rev.id, rev.brandSlug)}
+                      className={`px-3 min-h-[34px] rounded-xl text-xs font-bold transition ${
+                        rev.approved
+                          ? 'bg-cream border border-champagne/55 text-espresso hover:bg-white'
+                          : 'bg-sunburst text-espresso hover:brightness-95'
+                      }`}
+                    >
+                      {rev.approved ? 'Hide Review' : 'Approve & Publish'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 6: MAIN ADMINS GOVERNANCE */}
+      {tab === 'admins' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div className="lg:col-span-7 bg-white rounded-2xl border border-champagne/60 p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-champagne/25">
+              <div className="inline-flex items-center gap-2 text-sm font-bold text-espresso">
+                <ShieldCheck className="w-4 h-4 text-champagne" />
+                <span>Authorized Main Admins</span>
+              </div>
+              <span className="text-xs text-slate tabular-nums">{activeAdminsTotal} active</span>
+            </div>
+
+            {adminFeedback && (
+              <div className="rounded-xl bg-cream border border-champagne px-3.5 py-2.5 text-xs font-semibold text-espresso">
+                {adminFeedback.text}
+              </div>
+            )}
+
+            {/* Primary Admin Root Row */}
+            <div className="bg-cream rounded-2xl border border-champagne/60 p-4 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-espresso">Primary Platform Owner</div>
+                <div className="text-xs font-mono text-champagne font-semibold mt-0.5">
+                  vothanhnien@gmail.com
+                </div>
+                <div className="text-[11px] text-slate mt-1">
+                  Immutable root administrator · Full access to all owners, guests, bookings, and admin permissions.
+                </div>
+              </div>
+              <span className="text-[11px] font-bold text-espresso shrink-0">Root Admin</span>
+            </div>
+
+            {/* Co-Admins List */}
+            <div className="space-y-2.5">
+              <div className="text-xs font-bold text-espresso">
+                Additional Main Admins ({coAdmins.filter((a) => !a.isPrimary).length})
+              </div>
+              {coAdmins.filter((a) => !a.isPrimary).length === 0 ? (
+                <div className="bg-cream/60 rounded-xl border border-champagne/30 p-4 text-xs text-slate">
+                  No additional co-admins added yet. Use the form on the right to grant Main Admin access to another team member.
+                </div>
+              ) : (
+                coAdmins
+                  .filter((a) => !a.isPrimary)
+                  .map((adm) => (
+                    <div
+                      key={adm.uid}
+                      className="bg-cream rounded-xl border border-champagne/40 p-3.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-xs text-espresso truncate">{adm.name}</div>
+                        <div className="text-xs font-mono text-slate truncate">{adm.email}</div>
+                        {adm.addedBy && (
+                          <div className="text-[10px] text-slate mt-0.5">
+                            Added by {adm.addedBy}
+                          </div>
+                        )}
+                      </div>
+                      {isPrimaryAdmin && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPendingRevoke({ uid: adm.uid, email: adm.email })
+                          }
+                          className="shrink-0 px-3 min-h-[34px] rounded-xl bg-white border border-champagne/60 text-xs font-bold text-espresso hover:bg-sunburst/25 inline-flex items-center gap-1"
+                        >
+                          <UserMinus className="w-3.5 h-3.5 text-champagne" />
+                          <span>Revoke</span>
+                        </button>
+                      )}
+                    </div>
+                  ))
+              )}
+            </div>
+
+            {/* Pending Admin Email Invites */}
+            {adminInvites.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-champagne/25">
+                <div className="text-xs font-bold text-espresso">
+                  Pending Co-Admin Email Invites ({adminInvites.length})
+                </div>
+                {adminInvites.map((inv) => (
+                  <div
+                    key={inv.id}
+                    className="bg-cream/70 rounded-xl border border-champagne/35 p-3 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-espresso truncate">{inv.name}</div>
+                      <div className="font-mono text-slate truncate">{inv.email}</div>
+                      <div className="text-[10px] text-slate mt-0.5">
+                        Activates automatically on first verified sign-in
+                      </div>
+                    </div>
+                    {isPrimaryAdmin && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingRevoke({ inviteId: inv.id, email: inv.email })
+                        }
+                        className="shrink-0 px-3 min-h-[34px] rounded-xl bg-white border border-champagne/50 text-xs font-bold text-espresso"
+                      >
+                        Remove Invite
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {pendingRevoke && (
+              <div className="bg-sunburst/25 border border-champagne rounded-2xl p-4 space-y-2.5">
+                <div className="text-xs font-bold text-espresso">
+                  Confirm Revoking Main Admin Access
+                </div>
+                <p className="text-xs text-espresso/90">
+                  Remove platform-wide admin access for{' '}
+                  <strong className="font-mono">{pendingRevoke.email}</strong>? They will no
+                  longer see cross-brand owner and guest data.
+                </p>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={adminSaving}
+                    onClick={() => setPendingRevoke(null)}
+                    className="px-3.5 min-h-[36px] rounded-xl bg-white border border-champagne/50 text-xs font-bold text-espresso"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={adminSaving}
+                    onClick={() => void handleConfirmRevoke()}
+                    className="px-4 min-h-[36px] rounded-xl bg-sunburst text-xs font-bold text-espresso"
+                  >
+                    {adminSaving ? 'Removing...' : 'Confirm Revoke'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Add Main Admin Form */}
+          <div className="lg:col-span-5 bg-white rounded-2xl border border-champagne/60 p-5 space-y-4">
+            <div className="inline-flex items-center gap-2 text-sm font-bold text-espresso">
+              <Building2 className="w-4 h-4 text-champagne" />
+              <span>Add Another Main Admin</span>
+            </div>
+
+            {!isPrimaryAdmin ? (
+              <p className="text-xs text-slate leading-relaxed">
+                Only Primary Admin <span className="font-mono text-espresso">vothanhnien@gmail.com</span>{' '}
+                can add or remove Co-Admins.
+              </p>
+            ) : (
+              <form onSubmit={handleAddCoAdminSubmit} className="space-y-3">
+                <div>
+                  <label className="text-xs font-bold text-espresso block mb-1">
+                    Admin Google / Verified Email <span className="text-champagne">*</span>
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={inviteEmail}
+                    onChange={(e) => setInviteEmail(e.target.value)}
+                    placeholder="coadmin@hvslot.com"
+                    className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-espresso block mb-1">
+                    Display Name
+                  </label>
+                  <input
+                    type="text"
+                    value={inviteName}
+                    onChange={(e) => setInviteName(e.target.value)}
+                    placeholder="e.g., Operations Lead"
+                    className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+                  />
+                </div>
+                <p className="text-[11px] text-slate leading-relaxed">
+                  If the user already has an HVSlot account, they receive immediate Co-Admin access.
+                  Otherwise, an invite is saved and activates automatically when they sign in with Google.
+                </p>
+                <button
+                  type="submit"
+                  disabled={adminSaving || !inviteEmail.trim()}
+                  className="w-full h-11 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5 disabled:opacity-60 transition"
+                >
+                  <UserCheck className="w-4 h-4" />
+                  <span>{adminSaving ? 'Granting Access...' : 'Grant Main Admin Access'}</span>
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Google Contacts & Google Sheets Modals */}
+      <GoogleContactsImportModal
+        isOpen={contactsImportOpen}
+        onClose={() => setContactsImportOpen(false)}
+        onImportContact={(c) => {
+          const defaultBrand = businesses[0]?.brand || 'henryvoselects';
+          onImportContactToCrm?.(c, defaultBrand);
+          setContactToast(`Imported ${c.name} into HVSlot CRM (${defaultBrand}) ✓`);
+        }}
+      />
+
+      <GoogleContactConfirmModal
+        draft={pendingContactDraft}
+        onClose={() => setPendingContactDraft(null)}
+        onSuccess={(msg) => setContactToast(msg)}
+      />
+
+      <GoogleSheetsSyncModal
+        isOpen={sheetsMode !== null}
+        defaultTitle={
+          sheetsMode === 'bookings'
+            ? 'HVSlot Platform Bookings Export'
+            : 'HVSlot Platform Owners & Guests Directory'
+        }
+        defaultTabName={sheetsMode === 'bookings' ? 'All Bookings' : 'Owners & Guests'}
+        rows={sheetRows}
+        datasetLabel={sheetsMode === 'bookings' ? 'Platform Bookings' : 'Platform Directory'}
+        onClose={() => setSheetsMode(null)}
+      />
+    </section>
+  );
+}
