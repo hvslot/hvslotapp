@@ -1366,19 +1366,21 @@ export function BusinessDashboard({
 
       {/* Persistent Floating Bottom-Right Live Chat Drawer Toggle */}
       {activeTab !== 'chat' && !chatDrawerOpen && (
-        <button
-          type="button"
-          onClick={() => setChatDrawerOpen(true)}
-          className="no-print fixed bottom-20 lg:bottom-5 right-5 z-40 px-4 min-h-[44px] rounded-2xl bg-espresso text-sunburst border border-champagne shadow-xl font-bold text-xs inline-flex items-center gap-2 hover:brightness-110 transition"
-        >
-          <MessageCircle className="w-4 h-4" />
-          <span>Live Chat</span>
-          {unreadChatThreadsCount > 0 && (
-            <span className="px-1.5 py-0.5 rounded bg-sunburst text-espresso text-[10px] font-bold tabular-nums">
-              {unreadChatThreadsCount}
-            </span>
-          )}
-        </button>
+        <div className="no-print fixed bottom-5 right-4 z-40 pb-[env(safe-area-inset-bottom)]">
+          <button
+            type="button"
+            onClick={() => setChatDrawerOpen(true)}
+            className="px-4 min-h-[44px] rounded-2xl bg-espresso text-sunburst border border-champagne shadow-xl font-bold text-xs inline-flex items-center gap-2 hover:brightness-110 transition"
+          >
+            <MessageCircle className="w-4 h-4" />
+            <span>Live Chat</span>
+            {unreadChatThreadsCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-sunburst text-espresso text-[10px] font-bold tabular-nums">
+                {unreadChatThreadsCount}
+              </span>
+            )}
+          </button>
+        </div>
       )}
 
       {chatDrawerOpen && (
