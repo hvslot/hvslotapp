@@ -598,3 +598,59 @@ export async function adminRevokeUserFromBrand(params: {
     handleFirestoreError(error, OperationType.UPDATE, `users/${targetUser.uid}`);
   }
 }
+
+export async function adminSetUserAsGuestFromBrand(params: {
+  targetUser: RegisteredUserSummary;
+  brandSlug?: string;
+}): Promise<void> {
+  if (!auth.currentUser) return;
+  const cleanSlug = params.brandSlug ? sanitizeBrandSlug(params.brandSlug, true) : '';
+  const { targetUser } = params;
+
+  if (targetUser.uid === auth.currentUser.uid) {
+    throw new Error('Cannot demote the active Primary Admin account.');
+  }
+
+  try {
+    if (cleanSlug) {
+      const brandRef = doc(db, 'brands', cleanSlug);
+      const brandSnap = await getDoc(brandRef);
+      if (brandSnap.exists()) {
+        const d = brandSnap.data() as Record<string, unknown>;
+        if (d.ownerUid === targetUser.uid) {
+          throw new Error(
+            `Assign another Primary Owner to ${cleanSlug} before revoking ${targetUser.email} to Guest.`
+          );
+        }
+        await updateDoc(brandRef, {
+          adminUids: arrayRemove(targetUser.uid),
+          [`teamMembers.${targetUser.uid}`]: deleteField(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    const userRef = doc(db, 'users', targetUser.uid);
+    const userSnap = await getDoc(userRef);
+    if (userSnap.exists()) {
+      const uData = userSnap.data() as Record<string, unknown>;
+      const existingSlugs = Array.isArray(uData.brandSlugs)
+        ? uData.brandSlugs.map((s) => String(s))
+        : [];
+      const remainingSlugs = cleanSlug
+        ? existingSlugs.filter((s) => s !== cleanSlug)
+        : [];
+
+      const userPatch: Record<string, unknown> = {
+        role: 'guest',
+        brandSlugs: remainingSlugs,
+        brandSlug: remainingSlugs.length > 0 ? remainingSlugs[0] : deleteField(),
+        updatedAt: serverTimestamp(),
+      };
+      await updateDoc(userRef, userPatch);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${targetUser.uid}`);
+  }
+}
+

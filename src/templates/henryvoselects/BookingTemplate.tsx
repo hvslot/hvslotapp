@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -6,60 +6,161 @@ import {
   Copy,
   ExternalLink,
   Globe,
-  HelpCircle,
+  Link2,
   Mail,
   MessageCircle,
   PackageCheck,
   Phone,
+  Plus,
   ShieldCheck,
   Truck,
 } from 'lucide-react';
+import {
+  CatalogSearchFilterBar,
+  type CatalogModeFilter,
+} from '../../components/storefront/CatalogSearchFilterBar';
 import { FourBlockBookingForm } from '../../components/storefront/FourBlockBookingForm';
 import { GuestChatDrawer } from '../../components/storefront/GuestChatDrawer';
 import { PendingSetupScreen } from '../../components/storefront/PendingSetupScreen';
 import { PublicStorefrontShell } from '../../components/storefront/PublicStorefrontShell';
+import { QuickOverviewAndFaq } from '../../components/storefront/QuickOverviewAndFaq';
 import { ReviewsSection } from '../../components/storefront/ReviewsSection';
 import { PinnedAnnouncementBar, UpdatesShowcase } from '../../components/storefront/UpdatesShowcase';
+import { useLanguage } from '../../i18n/LanguageContext';
+import {
+  getLocalizedBusinessInfoText,
+  getLocalizedItemText,
+} from '../../i18n/translations';
 import { buildTelUrl, buildWhatsAppReconfirmUrl } from '../../services/bookingService';
 import { HENRY_COFFEE_IMAGE } from '../../services/catalogService';
-import { formatVND } from '../../services/hvslotStore';
+import { isUpdateActive } from '../../services/updateService';
 import type { BrandTemplateProps } from '../registry';
-import type { BookingIntentMode, BrandUpdatePost } from '../../types/hvslot';
+import type {
+  BookingCartItem,
+  BookingIntentMode,
+  BrandProductItem,
+  BrandUpdatePost,
+} from '../../types/hvslot';
+import {
+  buildBrandItemUrl,
+  findBrandItemByRefCode,
+  formatCatalogPrice,
+  getProductRefCode,
+  isCatalogItemVisible,
+  sortCatalogItems,
+} from '../../utils/seo';
 
 export function HenryVoSelectsTemplate({
   brandDoc,
-  lang,
+  lang: propLang,
   onChangeLang,
   bookings,
   reviews,
   updates,
-  guestSession,
   initialMode,
+  initialItemCode,
   initialUpdateId,
   initialReviewCode,
   initialLookupCode,
   onCreateBooking,
-  onSignUpAndBook,
   onSendBookingMessage,
   onAddAttachment,
   onLookupRemoteCode,
   onSubmitReview,
 }: BrandTemplateProps) {
-  // HenryVoSelects is strictly physical goods Pre-Order & Cross-Border Inquiry only (NO Service Booking)
+  const { lang: contextLang, t } = useLanguage();
+  const activeLang = propLang || contextLang;
+  const localizedInfo = getLocalizedBusinessInfoText(brandDoc.businessInfo, activeLang);
+
+  const activeProducts = useMemo(
+    () =>
+      sortCatalogItems(brandDoc.products.filter(isCatalogItemVisible)).map((prod, idx) => ({
+        prod,
+        refCode: getProductRefCode(prod, idx),
+      })),
+    [brandDoc.products]
+  );
+
+  // HenryVoSelects is physical goods Pre-Order & Cross-Border Inquiry only
   const defaultMode: BookingIntentMode =
     initialMode === 'inquiry' ? 'inquiry' : 'preorder';
 
   const [activeMode, setActiveMode] = useState<BookingIntentMode>(defaultMode);
   const [selectedProductId, setSelectedProductId] = useState(
-    brandDoc.products[0]?.id || ''
+    activeProducts[0]?.prod.id || ''
   );
+  const [cartItems, setCartItems] = useState<BookingCartItem[]>(() => {
+    const first = activeProducts.find((x) => x.prod.stockStatus !== 'sold_out');
+    if (!first) return [];
+    const { prod, refCode } = first;
+    const spec1 = prod.defaultSpec1 || prod.spec1Opts[0] || 'Standard';
+    const spec2 = prod.spec2Opts[0] || { label: 'Standard', deltaPriceVnd: 0 };
+    const label =
+      prod.variants?.[0]?.label || (spec1 === spec2.label ? spec1 : `${spec1} · ${spec2.label}`);
+    const price = prod.variants?.[0]?.priceVnd ?? prod.basePriceVnd + (spec2.deltaPriceVnd || 0);
+    return [
+      {
+        id: prod.id,
+        kind: 'product',
+        refCode,
+        name: getLocalizedItemText(prod, activeLang).name,
+        variantLabel: label,
+        unitPrice: price,
+        quantity: 1,
+        lineTotal: price,
+      },
+    ];
+  });
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [modeFilter, setModeFilter] = useState<CatalogModeFilter>('all');
+  const [selectedCategory, setSelectedCategory] = useState('All');
+  const [highlightedRefCode, setHighlightedRefCode] = useState('');
   const [copiedRefCode, setCopiedRefCode] = useState<string>('');
-  const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
+  const [copiedLinkRef, setCopiedLinkRef] = useState<string>('');
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [chatDrawerOpen, setChatDrawerOpen] = useState(Boolean(initialLookupCode));
   const [chatInitialTab, setChatInitialTab] = useState<'chat' | 'lookup'>(
     initialLookupCode ? 'lookup' : 'chat'
   );
   const [chatBookingCode, setChatBookingCode] = useState(initialLookupCode || '');
+
+  const addProductToCart = (prod: BrandProductItem, refCode: string) => {
+    if (prod.stockStatus === 'sold_out') return;
+    const spec1 = prod.defaultSpec1 || prod.spec1Opts[0] || 'Standard';
+    const spec2 = prod.spec2Opts[0] || { label: 'Standard', deltaPriceVnd: 0 };
+    const label =
+      prod.variants?.[0]?.label || (spec1 === spec2.label ? spec1 : `${spec1} · ${spec2.label}`);
+    const price = prod.variants?.[0]?.priceVnd ?? prod.basePriceVnd + (spec2.deltaPriceVnd || 0);
+    const locName = getLocalizedItemText(prod, activeLang).name;
+
+    setSelectedProductId(prod.id);
+    setActiveMode('preorder');
+    setHighlightedRefCode(refCode);
+
+    setCartItems((prev) => {
+      const idx = prev.findIndex((i) => i.kind === 'product' && i.id === prod.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        const qty = Math.min(50, next[idx].quantity + 1);
+        next[idx] = { ...next[idx], quantity: qty, lineTotal: qty * next[idx].unitPrice };
+        return next;
+      }
+      return [
+        ...prev,
+        {
+          id: prod.id,
+          kind: 'product',
+          refCode,
+          name: locName,
+          variantLabel: label,
+          unitPrice: price,
+          quantity: 1,
+          lineTotal: price,
+        },
+      ];
+    });
+  };
 
   useEffect(() => {
     if (initialLookupCode) {
@@ -68,6 +169,46 @@ export function HenryVoSelectsTemplate({
       setChatDrawerOpen(true);
     }
   }, [initialLookupCode]);
+
+  useEffect(() => {
+    if (!initialItemCode) return;
+    const match = findBrandItemByRefCode(brandDoc, initialItemCode);
+    if (!match || match.kind !== 'product') return;
+    setSearchQuery('');
+    setModeFilter('all');
+    setSelectedCategory('All');
+    addProductToCart(match.product, match.refCode);
+    const timer = window.setTimeout(() => {
+      document
+        .getElementById(`item-${match.refCode}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 120);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialItemCode, brandDoc]);
+
+  const categories = useMemo(
+    () => Array.from(new Set(activeProducts.map((x) => x.prod.category))).filter(Boolean),
+    [activeProducts]
+  );
+
+  const needle = searchQuery.trim().toLowerCase();
+  const filteredProducts = useMemo(() => {
+    if (modeFilter === 'services') return [];
+    return activeProducts.filter(({ prod, refCode }) => {
+      if (selectedCategory !== 'All' && prod.category !== selectedCategory) return false;
+      if (!needle) return true;
+      const loc = getLocalizedItemText(prod, activeLang);
+      return (
+        loc.name.toLowerCase().includes(needle) ||
+        prod.name.toLowerCase().includes(needle) ||
+        prod.category.toLowerCase().includes(needle) ||
+        loc.description.toLowerCase().includes(needle) ||
+        prod.partnerOrigin.toLowerCase().includes(needle) ||
+        refCode.toLowerCase().includes(needle)
+      );
+    });
+  }, [activeProducts, modeFilter, selectedCategory, needle, activeLang]);
 
   if (brandDoc.status === 'pending_setup' || brandDoc.subdomainStatus === 'pending') {
     return <PendingSetupScreen brandDoc={brandDoc} />;
@@ -79,7 +220,10 @@ export function HenryVoSelectsTemplate({
 
   const handleTriggerOffer = (post: BrandUpdatePost) => {
     setActiveMode(post.ctaType === 'inquiry' ? 'inquiry' : 'preorder');
-    if (post.linkedItemId) setSelectedProductId(post.linkedItemId);
+    if (post.linkedItemId) {
+      const match = activeProducts.find((x) => x.prod.id === post.linkedItemId);
+      if (match) addProductToCart(match.prod, match.refCode);
+    }
     scrollToForm();
   };
 
@@ -93,22 +237,44 @@ export function HenryVoSelectsTemplate({
     }
   };
 
+  const handleCopyItemLink = async (refCode: string) => {
+    const shareUrl = buildBrandItemUrl(brandDoc.brandSlug, refCode, 'preorder', true);
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLinkRef(refCode);
+      setTimeout(() => setCopiedLinkRef(''), 2000);
+    } catch {
+      // Ignore blocked clipboard
+    }
+  };
+
   const openDrawer = (tab: 'chat' | 'lookup' = 'chat', bookingCode?: string) => {
     setChatInitialTab(tab);
     if (bookingCode) setChatBookingCode(bookingCode);
     setChatDrawerOpen(true);
   };
 
-  const activeProducts = brandDoc.products.filter((p) => p.isActive !== false);
   const whatsappUrl = buildWhatsAppReconfirmUrl(
     brandDoc.businessInfo.whatsapp || '+84 899 945 679',
     'Hi HenryVoSelects! I have a question regarding curated pre-orders or cross-border shipping.'
   );
 
+  const cartSummary = {
+    count: cartItems.reduce((s, i) => s + i.quantity, 0),
+    totalLabel: formatCatalogPrice(
+      cartItems.reduce((s, i) => s + i.lineTotal, 0),
+      activeProducts[0]?.prod.currency || 'VND',
+      t.common.freeInquiry
+    ),
+  };
+
   const leftContent = (
     <div className="space-y-10">
       {/* Partner-Direct Curated Goods Hero */}
-      <section className="bg-white border border-champagne/40 rounded-2xl overflow-hidden shadow-xs">
+      <section
+        id="home"
+        className="scroll-mt-32 bg-white border border-champagne/40 rounded-2xl overflow-hidden shadow-xs"
+      >
         <div className="grid grid-cols-1 md:grid-cols-12">
           <div className="md:col-span-7 p-6 sm:p-8 flex flex-col justify-between space-y-5">
             <div className="space-y-3">
@@ -117,10 +283,10 @@ export function HenryVoSelectsTemplate({
                   'Personally Verified by Henry Vo · Partner Direct'}
               </div>
               <h1 className="text-2xl sm:text-4xl font-bold text-espresso tracking-tight leading-[1.15]">
-                HenryVoSelects — Curated Goods &amp; Pre-Order Desk
+                {brandDoc.businessName}
               </h1>
               <p className="text-sm sm:text-base text-slate leading-relaxed">
-                {brandDoc.businessInfo.tagline}
+                {localizedInfo.tagline}
               </p>
             </div>
 
@@ -182,137 +348,275 @@ export function HenryVoSelectsTemplate({
         </div>
       </section>
 
-      {/* Curated Physical Goods Catalog with Copyable Product Ref Codes */}
-      <section className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-champagne/25 pb-3">
-          <div>
-            <div className="text-[11px] font-bold uppercase tracking-wider text-champagne">
-              Physical Goods Pre-Order Catalog
+      {/* Catalog Anchor + Search & Curated Physical Goods Catalog */}
+      <div id="catalog" className="scroll-mt-32 space-y-6">
+        <CatalogSearchFilterBar
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          modeFilter={modeFilter}
+          onModeFilterChange={setModeFilter}
+          hasServices={false}
+          hasProducts={activeProducts.length > 0}
+          categories={categories}
+          selectedCategory={selectedCategory}
+          onSelectCategory={setSelectedCategory}
+          totalMatchingCount={filteredProducts.length}
+        />
+
+        <section aria-label={t.nav.products} className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-champagne/25 pb-3">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-champagne">
+                {t.common.payCod}
+              </div>
+              <h2 className="text-xl font-bold text-espresso tracking-tight mt-0.5">
+                {t.nav.products}
+              </h2>
             </div>
-            <h2 className="text-xl font-bold text-espresso tracking-tight mt-0.5">
-              Partner-Verified Merchandise &amp; Food Lots
-            </h2>
+            <span className="text-xs text-slate">{t.common.zeroDeposit}</span>
           </div>
-          <span className="text-xs text-slate">
-            Tap any Ref Code to copy for inquiry or pre-order
-          </span>
-        </div>
 
-        <div className="grid grid-cols-1 gap-4">
-          {activeProducts.map((prod) => {
-            const isSelected = prod.id === selectedProductId && activeMode === 'preorder';
-            const isCopied = copiedRefCode === prod.refCode;
-            return (
-              <article
-                key={prod.id}
-                className={`bg-white rounded-2xl border overflow-hidden transition ${
-                  isSelected
-                    ? 'border-espresso ring-1 ring-espresso'
-                    : 'border-champagne/35 hover:border-champagne'
-                }`}
+          {filteredProducts.length === 0 ? (
+            <div className="bg-white border border-champagne/35 rounded-2xl p-6 text-center space-y-2.5">
+              <div className="text-sm font-bold text-espresso">{t.search.noMatches}</div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSelectedCategory('All');
+                }}
+                className="min-h-[36px] px-4 rounded-xl bg-sunburst text-espresso font-bold text-xs"
               >
-                <div className="grid grid-cols-1 sm:grid-cols-12">
-                  {prod.imageUrl && (
-                    <div className="sm:col-span-4 bg-cream border-b sm:border-b-0 sm:border-r border-champagne/20">
-                      <img
-                        src={prod.imageUrl}
-                        alt={prod.name}
-                        className="w-full h-44 sm:h-full object-cover"
-                        loading="lazy"
-                      />
-                    </div>
-                  )}
+                {t.search.clearFilters}
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4">
+              {filteredProducts.map(({ prod, refCode }) => {
+                const loc = getLocalizedItemText(prod, activeLang);
+                const qtyInCart = cartItems
+                  .filter((c) => c.kind === 'product' && c.id === prod.id)
+                  .reduce((s, c) => s + c.quantity, 0);
+                const isDeepLinked = highlightedRefCode === refCode;
+                const isCopied = copiedRefCode === refCode;
+                const isLinkCopied = copiedLinkRef === refCode;
+                const soldOut = prod.stockStatus === 'sold_out';
+                const isExpanded = Boolean(expandedIds[`prod-${prod.id}`]);
+                const hasMoreDetails = loc.description.length > 120 || loc.highlights.length > 0;
 
-                  <div className="sm:col-span-8 p-4 sm:p-5 flex flex-col justify-between space-y-4">
-                    <div className="space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-champagne">
-                          {prod.category}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyRefCode(prod.refCode)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-cream border border-champagne/50 hover:border-champagne text-xs font-mono font-bold text-espresso transition"
-                        >
-                          <span>Ref: {prod.refCode}</span>
-                          {isCopied ? (
-                            <Check className="w-3 h-3 text-champagne" />
-                          ) : (
-                            <Copy className="w-3 h-3 text-champagne" />
+                return (
+                  <article
+                    key={prod.id}
+                    id={`item-${refCode}`}
+                    className={`bg-white rounded-2xl border overflow-hidden transition ${
+                      isDeepLinked
+                        ? 'border-champagne ring-2 ring-sunburst bg-sunburst/5'
+                        : qtyInCart > 0
+                          ? 'border-espresso ring-1 ring-espresso'
+                          : 'border-champagne/35 hover:border-champagne'
+                    }`}
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-12">
+                      {prod.imageUrl && (
+                        <div className="sm:col-span-4 bg-cream border-b sm:border-b-0 sm:border-r border-champagne/20">
+                          <img
+                            src={prod.imageUrl}
+                            alt={loc.name}
+                            className="w-full h-44 sm:h-full object-cover"
+                            loading="lazy"
+                          />
+                        </div>
+                      )}
+
+                      <div
+                        className={`${
+                          prod.imageUrl ? 'sm:col-span-8' : 'sm:col-span-12'
+                        } p-4 sm:p-5 flex flex-col justify-between space-y-4`}
+                      >
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-champagne">
+                              <span>{prod.category}</span>
+                              {prod.featured && (
+                                <span className="px-1.5 py-0.5 rounded bg-sunburst/45 text-espresso text-[10px]">
+                                  {t.common.featured}
+                                </span>
+                              )}
+                              {prod.stockStatus === 'limited' && (
+                                <span className="px-1.5 py-0.5 rounded bg-cream border border-champagne/50 text-espresso text-[10px]">
+                                  {t.common.limitedStock}
+                                </span>
+                              )}
+                              {soldOut && (
+                                <span className="px-1.5 py-0.5 rounded bg-cream text-slate text-[10px]">
+                                  {t.common.soldOut}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyItemLink(refCode)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white border border-champagne/45 hover:border-champagne text-[11px] font-bold text-espresso transition"
+                              >
+                                {isLinkCopied ? (
+                                  <>
+                                    <Check className="w-3 h-3 text-champagne" />
+                                    <span>{t.common.linkCopied}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Link2 className="w-3 h-3 text-champagne" />
+                                    <span>{t.common.copyLink}</span>
+                                  </>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyRefCode(refCode)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-cream border border-champagne/50 hover:border-champagne text-xs font-mono font-bold text-espresso transition"
+                              >
+                                <span>Ref: {refCode}</span>
+                                {isCopied ? (
+                                  <Check className="w-3 h-3 text-champagne" />
+                                ) : (
+                                  <Copy className="w-3 h-3 text-champagne" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
+
+                          <h3 className="text-lg font-bold text-espresso">{loc.name}</h3>
+                          {loc.subtitle && (
+                            <div className="text-xs font-semibold text-champagne">
+                              {loc.subtitle}
+                            </div>
                           )}
-                        </button>
-                      </div>
-
-                      <h3 className="text-lg font-bold text-espresso">{prod.name}</h3>
-                      <div className="text-xs font-semibold text-slate">
-                        Partner Origin: {prod.partnerOrigin}
-                      </div>
-                      <p className="text-xs sm:text-sm text-slate leading-relaxed">
-                        {prod.description}
-                      </p>
-
-                      <div className="flex flex-wrap gap-2 pt-1 text-xs text-espresso tabular-nums">
-                        {prod.spec2Opts.map((opt) => (
-                          <span
-                            key={opt.label}
-                            className="px-2 py-0.5 rounded bg-cream border border-champagne/30 font-semibold"
+                          <div className="text-xs font-semibold text-slate">
+                            Partner Origin: {prod.partnerOrigin}
+                          </div>
+                          <p
+                            className={`text-xs sm:text-sm text-slate leading-relaxed ${
+                              isExpanded ? '' : 'line-clamp-3'
+                            }`}
                           >
-                            {opt.label}: {formatVND(prod.basePriceVnd + opt.deltaPriceVnd)}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
+                            {loc.description}
+                          </p>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-champagne/15">
-                      <div className="text-base font-bold text-espresso tabular-nums">
-                        From {formatVND(prod.basePriceVnd)}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedProductId(prod.id);
-                            setActiveMode('inquiry');
-                            scrollToForm();
-                          }}
-                          className="min-h-[36px] px-3 rounded-lg bg-white border border-champagne/50 hover:border-champagne text-xs font-bold text-espresso transition"
-                        >
-                          Global Inquiry
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedProductId(prod.id);
-                            setActiveMode('preorder');
-                            scrollToForm();
-                          }}
-                          className={`min-h-[36px] px-4 rounded-lg text-xs font-bold transition ${
-                            isSelected
-                              ? 'bg-espresso text-white'
-                              : 'bg-sunburst hover:brightness-95 text-espresso'
-                          }`}
-                        >
-                          {isSelected ? 'Selected' : 'Pre-Order'}
-                        </button>
+                          {isExpanded && loc.highlights.length > 0 && (
+                            <ul className="list-disc pl-4 space-y-0.5 text-xs text-espresso/90 pt-1">
+                              {loc.highlights.map((hl) => (
+                                <li key={hl}>{hl}</li>
+                              ))}
+                            </ul>
+                          )}
+
+                          {hasMoreDetails && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedIds((prev) => ({
+                                  ...prev,
+                                  [`prod-${prod.id}`]: !prev[`prod-${prod.id}`],
+                                }))
+                              }
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-champagne hover:underline"
+                            >
+                              <span>
+                                {isExpanded ? t.common.hideDetails : t.common.viewDetails}
+                              </span>
+                              {isExpanded ? (
+                                <ChevronUp className="w-3 h-3" />
+                              ) : (
+                                <ChevronDown className="w-3 h-3" />
+                              )}
+                            </button>
+                          )}
+
+                          <div className="flex flex-wrap gap-2 pt-1 text-xs text-espresso tabular-nums">
+                            {prod.spec2Opts.map((opt) => (
+                              <span
+                                key={opt.label}
+                                className="px-2 py-0.5 rounded bg-cream border border-champagne/30 font-semibold"
+                              >
+                                {opt.label}:{' '}
+                                {formatCatalogPrice(
+                                  prod.basePriceVnd + opt.deltaPriceVnd,
+                                  prod.currency || 'VND',
+                                  t.common.freeInquiry
+                                )}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-champagne/15">
+                          <div className="text-base font-bold text-espresso tabular-nums">
+                            {t.common.fromPrice}{' '}
+                            {formatCatalogPrice(
+                              prod.basePriceVnd,
+                              prod.currency || 'VND',
+                              t.common.freeInquiry
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedProductId(prod.id);
+                                setActiveMode('inquiry');
+                                setHighlightedRefCode(refCode);
+                                scrollToForm();
+                              }}
+                              className="min-h-[36px] px-3 rounded-lg bg-white border border-champagne/50 hover:border-champagne text-xs font-bold text-espresso transition"
+                            >
+                              {t.common.sendInquiry}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={soldOut}
+                              onClick={() => addProductToCart(prod, refCode)}
+                              className={`min-h-[36px] px-4 rounded-lg text-xs font-bold inline-flex items-center gap-1 transition disabled:opacity-45 disabled:cursor-not-allowed ${
+                                qtyInCart > 0
+                                  ? 'bg-espresso text-white'
+                                  : 'bg-sunburst hover:brightness-95 text-espresso'
+                              }`}
+                            >
+                              {soldOut ? (
+                                <span>{t.common.soldOut}</span>
+                              ) : qtyInCart > 0 ? (
+                                <span>
+                                  {t.common.added} ({qtyInCart})
+                                </span>
+                              ) : (
+                                <>
+                                  <Plus className="w-3.5 h-3.5" />
+                                  <span>{t.common.add}</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      </section>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
 
       {/* 3-Step Order Guide & Vietnam COD vs Cross-Border Policy */}
       <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="bg-white border border-champagne/35 rounded-2xl p-5 space-y-3">
           <div className="flex items-center gap-2 text-sm font-bold text-espresso">
             <PackageCheck className="w-4 h-4 text-champagne" />
-            <span>How Pre-Ordering Works (3 Steps)</span>
+            <span>{t.footer.links.bookingPolicy}</span>
           </div>
           <ol className="space-y-2.5 text-xs sm:text-sm text-slate">
-            {(brandDoc.businessInfo.howToSteps || []).map((step, i) => (
+            {(brandDoc.businessInfo.howToSteps || t.footer.modals.bookingPolicyBody).map((step, i) => (
               <li key={step} className="flex items-start gap-2.5">
                 <span className="w-5 h-5 rounded-md bg-sunburst text-espresso font-bold text-xs flex items-center justify-center shrink-0 tabular-nums mt-0.5">
                   {i + 1}
@@ -326,25 +630,20 @@ export function HenryVoSelectsTemplate({
         <div className="bg-white border border-champagne/35 rounded-2xl p-5 space-y-3">
           <div className="flex items-center gap-2 text-sm font-bold text-espresso">
             <Globe className="w-4 h-4 text-champagne" />
-            <span>Vietnam COD vs. Cross-Border Policy</span>
+            <span>{t.footer.links.shippingPolicy}</span>
           </div>
           <div className="space-y-2.5 text-xs sm:text-sm text-slate leading-relaxed">
             <div className="flex items-start gap-2">
               <Truck className="w-4 h-4 text-champagne shrink-0 mt-0.5" />
-              <div>
-                <strong className="text-espresso">Vietnam Domestic:</strong> Cash on Delivery
-                (COD) or HCMC counter pickup with zero deposit.
-              </div>
+              <div>{t.footer.modals.shippingBody[0]}</div>
             </div>
             <div className="flex items-start gap-2">
               <Phone className="w-4 h-4 text-champagne shrink-0 mt-0.5" />
               <div>
-                <strong className="text-espresso">Cross-Border / Overseas:</strong> Request a
-                freight quote via the Inquiry tab or WhatsApp{' '}
+                {localizedInfo.shippingPolicyNote || t.footer.modals.shippingBody[2] || ''}{' '}
                 <a href={buildTelUrl(brandDoc.businessInfo.phone)} className="underline text-espresso">
                   {brandDoc.businessInfo.phone}
-                </a>{' '}
-                before arranging international payment.
+                </a>
               </div>
             </div>
           </div>
@@ -358,44 +657,15 @@ export function HenryVoSelectsTemplate({
         onTriggerOffer={handleTriggerOffer}
       />
 
-      {/* FAQs */}
-      <section className="space-y-4">
-        <div className="flex items-center gap-2 border-b border-champagne/25 pb-2">
-          <HelpCircle className="w-4 h-4 text-champagne" />
-          <h2 className="text-lg font-bold text-espresso tracking-tight">
-            Shipping, Partner Verification &amp; Payment FAQs
-          </h2>
-        </div>
-        <div className="space-y-2.5">
-          {brandDoc.businessInfo.faqs.map((faq, idx) => {
-            const isOpen = openFaqIdx === idx;
-            return (
-              <div
-                key={faq.q}
-                className="bg-white border border-champagne/35 rounded-xl overflow-hidden"
-              >
-                <button
-                  type="button"
-                  onClick={() => setOpenFaqIdx(isOpen ? null : idx)}
-                  className="w-full px-4 py-3.5 text-left flex items-center justify-between gap-3 text-sm font-bold text-espresso"
-                >
-                  <span>{faq.q}</span>
-                  {isOpen ? (
-                    <ChevronUp className="w-4 h-4 text-champagne shrink-0" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 text-champagne shrink-0" />
-                  )}
-                </button>
-                {isOpen && (
-                  <div className="px-4 pb-4 text-xs sm:text-sm text-slate leading-relaxed border-t border-champagne/15 pt-3">
-                    {faq.a}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </section>
+      {/* Quick Overview Price Table + Semantic <details>/<summary> FAQ */}
+      <QuickOverviewAndFaq
+        brandDoc={brandDoc}
+        onSelectProduct={(id) => {
+          const found = activeProducts.find((x) => x.prod.id === id);
+          if (found) addProductToCart(found.prod, found.refCode);
+          scrollToForm();
+        }}
+      />
 
       {/* Reviews */}
       <ReviewsSection
@@ -411,9 +681,11 @@ export function HenryVoSelectsTemplate({
     <>
       <PublicStorefrontShell
         brandDoc={brandDoc}
-        lang={lang}
+        lang={activeLang}
         onChangeLang={onChangeLang}
         onOpenChat={(tab) => openDrawer(tab || 'chat')}
+        cartSummary={cartSummary}
+        hasUpdates={updates.some((u) => isUpdateActive(u))}
         topAnnouncement={
           <PinnedAnnouncementBar
             updates={updates}
@@ -431,10 +703,10 @@ export function HenryVoSelectsTemplate({
             onSelectServiceId={() => {}}
             selectedProductId={selectedProductId}
             onSelectProductId={setSelectedProductId}
+            cartItems={cartItems}
+            onUpdateCartItems={setCartItems}
             existingBookings={bookings}
-            guestSession={guestSession}
             onCreateBooking={onCreateBooking}
-            onSignUpAndBook={onSignUpAndBook}
             onOpenGuestChat={(code) => openDrawer(code ? 'lookup' : 'chat', code)}
           />
         }

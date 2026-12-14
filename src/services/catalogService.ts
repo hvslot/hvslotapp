@@ -32,6 +32,7 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
     tagline:
       'Coastal recovery & botanical bodywork steps from My Khe Beach — enclosed private rooms until 02:00 AM.',
     location: '01 An Thuong 4 Street, Ngu Hanh Son, Da Nang',
+    city: 'Da Nang',
     districtOrArea: 'Steps from My Khe Beach · An Thuong Quarter',
     hours: '09:00 AM – 02:00 AM Daily',
     highlightBadge: 'Late-Night Flight Recovery Open Until 02:00 AM',
@@ -39,8 +40,11 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
     zalo: '+84 826 66 22 33',
     phone: '+84 826 66 22 33',
     email: 'hello@rosiewellnessspa.com',
+    seoTitle: 'Rosie Wellness Spa Da Nang — Late-Night Massage & Herbal Head Spa | HVSlot',
     seoDescription:
       'Book private wellness massages, herbal head spa, and late-night flight recovery at Rosie Wellness Spa, 01 An Thuong 4, Da Nang. Zero deposit for groups under 5; tips included.',
+    keywords:
+      'Rosie Wellness Spa, Da Nang massage, My Khe Beach spa, herbal head spa Da Nang, late night spa Da Nang, zero deposit massage',
     trustPillars: [
       'Enclosed Private Rooms',
       'Cold-Pressed Coconut Oil & Natural Scrubs',
@@ -70,6 +74,7 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
     // 1. Signature Spa Packages
     {
       id: 'rosie-four-hands',
+      refCode: 'RWS-S01',
       category: 'Signature Spa Packages',
       name: 'Four Hands Sanctuary',
       description:
@@ -86,6 +91,7 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
     },
     {
       id: 'rosie-vietnamese-coconut',
+      refCode: 'RWS-S02',
       category: 'Signature Spa Packages',
       name: 'Vietnamese Herbal & Coconut Oil Massage',
       description:
@@ -102,6 +108,7 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
     },
     {
       id: 'rosie-hot-stone',
+      refCode: 'RWS-S03',
       category: 'Signature Spa Packages',
       name: 'Hot Stone Harmony',
       description:
@@ -116,6 +123,7 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
     },
     {
       id: 'rosie-deep-tissue',
+      refCode: 'RWS-S04',
       category: 'Signature Spa Packages',
       name: 'Deep Tissue Relief',
       description:
@@ -131,6 +139,7 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
     // 2. Body & Focus Therapy
     {
       id: 'rosie-thai-stretch',
+      refCode: 'RWS-S05',
       category: 'Body & Focus Therapy',
       name: 'Thai Traditional Stretching',
       description:
@@ -145,6 +154,7 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
     },
     {
       id: 'rosie-warm-candle',
+      refCode: 'RWS-S06',
       category: 'Body & Focus Therapy',
       name: 'Warm Candle Aroma Therapy',
       description:
@@ -159,6 +169,7 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
     },
     {
       id: 'rosie-neck-back-express',
+      refCode: 'RWS-S07',
       category: 'Body & Focus Therapy',
       name: 'Neck, Shoulder & Back Express',
       description:
@@ -173,6 +184,7 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
     },
     {
       id: 'rosie-foot-reflexology',
+      refCode: 'RWS-S08',
       category: 'Body & Focus Therapy',
       name: 'My Khe Beach Foot Reflexology',
       description:
@@ -188,6 +200,7 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
     // 3. Scalp & Beauty Care
     {
       id: 'rosie-herbal-head-spa',
+      refCode: 'RWS-S09',
       category: 'Scalp & Beauty Care',
       name: 'Nourishing Herbal Head Spa & Shampoo',
       description:
@@ -204,6 +217,7 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
     },
     {
       id: 'rosie-botanical-facial',
+      refCode: 'RWS-S10',
       category: 'Scalp & Beauty Care',
       name: 'Botanical Radiance Facial',
       description:
@@ -215,6 +229,7 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
     },
     {
       id: 'rosie-body-scrub',
+      refCode: 'RWS-S11',
       category: 'Scalp & Beauty Care',
       name: 'Natural Sea Salt / Coffee / Coconut Body Scrub',
       description:
@@ -247,6 +262,7 @@ export const HENRY_SEED_BRAND_DOC: BrandDocument = {
     tagline:
       'Hand-picked curated goods by Henry Vo — acting directly as sales agent for trusted partner workshops & personally verifying every batch.',
     location: 'Ho Chi Minh City, Vietnam (Domestic COD & Cross-Border Fulfillment)',
+    city: 'Ho Chi Minh City',
     districtOrArea: 'Curated Partner Goods · Batch Verified by Henry Vo',
     hours: '09:00 AM – 08:30 PM Daily (Pre-Order Dispatch & Inquiries)',
     highlightBadge: 'Personally Verified by Henry Vo · Partner Direct',
@@ -256,8 +272,11 @@ export const HENRY_SEED_BRAND_DOC: BrandDocument = {
     email: 'sales@henryvoselects.com',
     website: 'https://www.henryvoselects.com',
     contactPageUrl: 'https://www.henryvoselects.com/contact',
+    seoTitle: 'HenryVoSelects — Pre-Order Curated Coffee, Cold-Chain Cuts & Pantry | HVSlot',
     seoDescription:
       'Pre-order curated specialty coffee, cold-chain cuts, and artisanal pantry boxes personally verified by HenryVoSelects. Vietnam COD pickup or direct cross-border inquiry.',
+    keywords:
+      'HenryVoSelects, Da Lat Arabica coffee, Vietnam COD pre-order, cold-chain ribeye HCMC, curated gift box Vietnam',
     trustPillars: [
       'Personally Verified by Henry Vo',
       'Direct Partner Shop Allocation',
@@ -512,10 +531,14 @@ export function buildDefaultBrandDocument(profile: BusinessProfile): BrandDocume
     businessInfo: {
       tagline: `Simple online booking and direct inquiries for ${profile.businessName || cleanSlug} — zero deposit required.`,
       location: 'Vietnam & Direct Partner Fulfillment',
+      city: 'Ho Chi Minh City',
       hours: '09:00 AM – 09:00 PM Daily',
       whatsapp: profile.whatsapp || '+84 899 945 679',
       phone: profile.whatsapp || '+84 899 945 679',
       email: profile.email || 'hello@hvslot.com',
+      seoTitle: `${profile.businessName || cleanSlug} — Online Booking & Pre-Order | HVSlot`,
+      seoDescription: `Reserve services or pre-order curated goods from ${profile.businessName || cleanSlug} with zero upfront deposit and direct confirmation.`,
+      keywords: `${profile.businessName || cleanSlug}, ${profile.category || 'booking'}, zero deposit booking Vietnam`,
       trustPillars: [
         'Zero Upfront Deposit',
         'Direct Owner Reconfirmation',
@@ -538,6 +561,7 @@ export function buildDefaultBrandDocument(profile: BusinessProfile): BrandDocume
       : [
           {
             id: `${cleanSlug}-standard-session`,
+            refCode: 'HVS-S01',
             category: profile.category || 'Featured Services',
             name: `${profile.businessName || 'Featured'} Standard Session`,
             description: 'Zero-deposit reservation confirmed directly with our team.',

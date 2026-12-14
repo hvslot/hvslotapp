@@ -6,10 +6,13 @@ import {
   Copy,
   MessageCircle,
   Phone,
+  Plus,
   ShieldCheck,
   Sparkles,
-  UserCheck,
+  Trash2,
 } from 'lucide-react';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { getLocalizedItemText } from '../../i18n/translations';
 import { BookingCalendarActions } from '../BookingCalendarActions';
 import {
   buildGuestBookingSummaryText,
@@ -18,16 +21,24 @@ import {
   formatReconfirmChannelLabel,
   reconfirmChannelToLegacy,
 } from '../../services/bookingService';
-import { formatVND, generateHvsCode } from '../../services/hvslotStore';
-import { buildUpcomingScheduleDates, FULFILLMENT_WINDOWS, SLOT_GROUPS } from '../../data/i18n';
+import { generateHvsCode } from '../../services/hvslotStore';
 import type {
-  AuthResult,
+  BookingCartItem,
   BookingIntentMode,
   BookingRecord,
   BrandDocument,
-  GuestProfile,
+  BrandProductItem,
+  BrandServiceItem,
+  CatalogCurrency,
   ReconfirmChannel,
 } from '../../types/hvslot';
+import {
+  formatCatalogPrice,
+  getProductRefCode,
+  getServiceRefCode,
+  isCatalogItemVisible,
+  sortCatalogItems,
+} from '../../utils/seo';
 
 interface FourBlockBookingFormProps {
   brandDoc: BrandDocument;
@@ -37,16 +48,10 @@ interface FourBlockBookingFormProps {
   onSelectServiceId: (id: string) => void;
   selectedProductId: string;
   onSelectProductId: (id: string) => void;
+  cartItems?: BookingCartItem[];
+  onUpdateCartItems?: (items: BookingCartItem[]) => void;
   existingBookings: BookingRecord[];
-  guestSession: ({ role: 'guest' } & GuestProfile) | null;
   onCreateBooking: (record: BookingRecord) => void;
-  onSignUpAndBook?: (params: {
-    brandSlug: string;
-    name: string;
-    email: string;
-    contact: string;
-    password: string;
-  }) => Promise<AuthResult>;
   onOpenGuestChat: (bookingCode?: string) => void;
 }
 
@@ -60,14 +65,90 @@ const COUNTRY_CODES = [
   { code: '+44', label: 'UK (+44)' },
 ];
 
-const ROSIE_SLOT_GROUPS = [
-  { title: 'Morning', times: ['09:30 AM', '10:30 AM', '11:30 AM'] },
-  { title: 'Afternoon', times: ['12:30 PM', '02:00 PM', '03:30 PM', '05:00 PM'] },
-  {
-    title: 'Evening & Late-Night Recovery',
-    times: ['06:30 PM', '08:00 PM', '09:30 PM', '11:00 PM', '12:00 AM', '01:00 AM'],
-  },
-];
+function getTodayGmt7Iso(): string {
+  const nowGmt7 = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  return nowGmt7.toISOString().slice(0, 10);
+}
+
+function getNowGmt7Minutes(): number {
+  const nowGmt7 = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  return nowGmt7.getUTCHours() * 60 + nowGmt7.getUTCMinutes();
+}
+
+function parseHoursWindow24h(hoursText: string, isRosie: boolean): string[] {
+  const allSlots: string[] = [];
+  for (let m = 0; m < 24 * 60; m += 30) {
+    const hh = String(Math.floor(m / 60)).padStart(2, '0');
+    const mm = String(m % 60).padStart(2, '0');
+    allSlots.push(`${hh}:${mm}`);
+  }
+
+  if (isRosie) {
+    // 09:00 through 23:30, then 00:00 through 01:30
+    return [
+      ...allSlots.filter((s) => s >= '09:00'),
+      ...allSlots.filter((s) => s <= '01:30'),
+    ];
+  }
+
+  const rangeMatch = hoursText.match(/(\d{1,2}):(\d{2})\s*[–-]\s*(\d{1,2}):(\d{2})/);
+  if (rangeMatch) {
+    const startH = Number(rangeMatch[1]);
+    const startM = Number(rangeMatch[2]);
+    const endH = Number(rangeMatch[3]);
+    const endM = Number(rangeMatch[4]);
+    const startStr = `${String(startH).padStart(2, '0')}:${String(startM).padStart(2, '0')}`;
+    const endStr = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`;
+
+    if (endH < startH || (endH === startH && endM < startM)) {
+      return [
+        ...allSlots.filter((s) => s >= startStr),
+        ...allSlots.filter((s) => s <= endStr),
+      ];
+    }
+    const filtered = allSlots.filter((s) => s >= startStr && s <= endStr);
+    if (filtered.length > 0) return filtered;
+  }
+
+  // Default 08:00–21:30 24h slots
+  return allSlots.filter((s) => s >= '08:00' && s <= '21:30');
+}
+
+function buildServiceVariantOptions(srv: BrandServiceItem, minLabel: string) {
+  if (srv.variants && srv.variants.length > 0) {
+    return srv.variants.map((v) => ({
+      label: v.label,
+      price: v.priceVnd,
+    }));
+  }
+  return [{ label: `${srv.durationMins} ${minLabel}`, price: srv.priceVnd }];
+}
+
+function buildProductVariantOptions(prod: BrandProductItem) {
+  if (prod.variants && prod.variants.length > 0) {
+    return prod.variants.map((v) => ({
+      label: v.label,
+      price: v.priceVnd,
+    }));
+  }
+  const spec1Opts = prod.spec1Opts && prod.spec1Opts.length > 0 ? prod.spec1Opts : ['Standard'];
+  const spec2Opts =
+    prod.spec2Opts && prod.spec2Opts.length > 0
+      ? prod.spec2Opts
+      : [{ label: 'Standard', deltaPriceVnd: 0 }];
+
+  const out: { label: string; price: number }[] = [];
+  for (const s1 of spec1Opts) {
+    for (const s2 of spec2Opts) {
+      const label = s1 === s2.label ? s1 : `${s1} · ${s2.label}`;
+      out.push({
+        label,
+        price: prod.basePriceVnd + (s2.deltaPriceVnd || 0),
+      });
+    }
+  }
+  return out;
+}
 
 export function FourBlockBookingForm({
   brandDoc,
@@ -77,36 +158,59 @@ export function FourBlockBookingForm({
   onSelectServiceId,
   selectedProductId,
   onSelectProductId,
+  cartItems: controlledCartItems,
+  onUpdateCartItems,
   existingBookings,
-  guestSession,
   onCreateBooking,
-  onSignUpAndBook,
   onOpenGuestChat,
 }: FourBlockBookingFormProps) {
-  const isRosie = brandDoc.templateId === 'rosiewellnessspa' || brandDoc.brandSlug === 'rosiewellnessspa';
-  const scheduleDates = useMemo(() => buildUpcomingScheduleDates(), []);
+  const { lang, t } = useLanguage();
+  const isRosie =
+    brandDoc.templateId === 'rosiewellnessspa' || brandDoc.brandSlug === 'rosiewellnessspa';
 
-  // Service booking state
-  const activeServices = brandDoc.services.filter((s) => s.isActive !== false);
-  const currentService =
-    activeServices.find((s) => s.id === selectedServiceId) || activeServices[0] || null;
-  const [variantIdx, setVariantIdx] = useState(0);
-  const [dateIdx, setDateIdx] = useState(0);
-  const [selectedTime, setSelectedTime] = useState(isRosie ? '11:00 PM' : '14:30');
-  const [guestCount, setGuestCount] = useState(1);
+  const activeServices = useMemo(
+    () =>
+      sortCatalogItems(brandDoc.services.filter(isCatalogItemVisible)).map((srv, idx) => ({
+        srv,
+        refCode: getServiceRefCode(srv, idx),
+      })),
+    [brandDoc.services]
+  );
 
-  // Physical pre-order state
-  const activeProducts = brandDoc.products.filter((p) => p.isActive !== false);
-  const currentProduct =
-    activeProducts.find((p) => p.id === selectedProductId) || activeProducts[0] || null;
-  const [spec1, setSpec1] = useState(currentProduct?.defaultSpec1 || '');
-  const [spec2Idx, setSpec2Idx] = useState(0);
-  const [qty, setQty] = useState(1);
+  const activeProducts = useMemo(
+    () =>
+      sortCatalogItems(brandDoc.products.filter(isCatalogItemVisible)).map((prod, idx) => ({
+        prod,
+        refCode: getProductRefCode(prod, idx),
+      })),
+    [brandDoc.products]
+  );
+
+  const [internalCart, setInternalCart] = useState<BookingCartItem[]>([]);
+  const cartItems = controlledCartItems ?? internalCart;
+  const setCartItems = (next: BookingCartItem[]) => {
+    if (onUpdateCartItems) {
+      onUpdateCartItems(next);
+    } else {
+      setInternalCart(next);
+    }
+  };
+
+  // Date (ISO YYYY-MM-DD) & 24h Time Slot
+  const todayIso = useMemo(() => getTodayGmt7Iso(), []);
+  const slotOptions = useMemo(
+    () => parseHoursWindow24h(brandDoc.businessInfo.hours || '', isRosie),
+    [brandDoc.businessInfo.hours, isRosie]
+  );
+  const [selectedDateIso, setSelectedDateIso] = useState(todayIso);
+  const [selectedTime24h, setSelectedTime24h] = useState(() => {
+    if (isRosie && slotOptions.includes('20:00')) return '20:00';
+    return slotOptions.includes('14:00') ? '14:00' : slotOptions[0] || '10:00';
+  });
+
+  // Fulfillment (pre-order)
   const [fulfillmentType, setFulfillmentType] = useState<'local' | 'pickup' | 'crossborder'>(
     'local'
-  );
-  const [fulfillmentWindow, setFulfillmentWindow] = useState(
-    FULFILLMENT_WINDOWS.local[1].time
   );
   const [deliveryAddress, setDeliveryAddress] = useState('');
 
@@ -115,94 +219,296 @@ export function FourBlockBookingForm({
   const [inquiryDestination, setInquiryDestination] = useState('');
   const [inquiryMessage, setInquiryMessage] = useState('');
 
-  // Block 3 — Lead Capture
-  const [guestName, setGuestName] = useState(guestSession?.name || '');
+  // Contact & Reconfirm
+  const [guestName, setGuestName] = useState('');
   const [countryCode, setCountryCode] = useState('+84');
-  const [phoneInput, setPhoneInput] = useState(guestSession?.contact || '');
+  const [phoneInput, setPhoneInput] = useState('');
   const [reconfirmChannel, setReconfirmChannel] = useState<ReconfirmChannel>('whatsapp_text');
-  const [detailsExpanded, setDetailsExpanded] = useState(false);
 
-  // Collapsed Optional Details
+  // Optional collapsed notes / preferences
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const [guestCount, setGuestCount] = useState(1);
   const [therapistPref, setTherapistPref] = useState('Any Available');
   const [pressurePref, setPressurePref] = useState('Medium');
   const [receiptLang, setReceiptLang] = useState('English Receipt');
   const [guestNote, setGuestNote] = useState('');
 
-  // Option 2 — 1-step guest loyalty signup during booking
-  const [wantsSignUp, setWantsSignUp] = useState(false);
-  const [signupEmail, setSignupEmail] = useState('');
-  const [signupPassword, setSignupPassword] = useState('');
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [confirmedReceipt, setConfirmedReceipt] = useState<BookingRecord | null>(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
+  const [addDropdownValue, setAddDropdownValue] = useState('');
 
+  // Sync inquiry ref code when product selection changes
   useEffect(() => {
-    setVariantIdx(0);
-  }, [currentService?.id]);
-
-  useEffect(() => {
-    if (currentProduct) {
-      setSpec1(currentProduct.defaultSpec1 || currentProduct.spec1Opts[0] || '');
-      setSpec2Idx(0);
-      setInquiryRefCode(currentProduct.refCode);
+    const match = activeProducts.find((p) => p.prod.id === selectedProductId);
+    if (match) {
+      setInquiryRefCode(match.refCode);
     }
-  }, [currentProduct?.id]);
+  }, [selectedProductId, activeProducts]);
 
+  // Seed default item if controlled cart is unused and nothing selected yet
   useEffect(() => {
-    if (guestSession) {
-      if (!guestName) setGuestName(guestSession.name);
-      if (!phoneInput) setPhoneInput(guestSession.contact);
+    if (controlledCartItems !== undefined) return;
+    if (internalCart.length > 0 || activeMode === 'inquiry') return;
+    if (activeMode === 'booking' && activeServices.length > 0) {
+      const target =
+        activeServices.find((x) => x.srv.id === selectedServiceId && x.srv.stockStatus !== 'sold_out') ||
+        activeServices.find((x) => x.srv.stockStatus !== 'sold_out');
+      if (target) {
+        const opts = buildServiceVariantOptions(target.srv, t.common.minShort);
+        const firstOpt = opts[0];
+        const loc = getLocalizedItemText(target.srv, lang);
+        setInternalCart([
+          {
+            id: target.srv.id,
+            kind: 'service',
+            refCode: target.refCode,
+            name: loc.name,
+            variantLabel: firstOpt.label,
+            unitPrice: firstOpt.price,
+            quantity: 1,
+            lineTotal: firstOpt.price,
+          },
+        ]);
+      }
+    } else if (activeMode === 'preorder' && activeProducts.length > 0) {
+      const target =
+        activeProducts.find((x) => x.prod.id === selectedProductId && x.prod.stockStatus !== 'sold_out') ||
+        activeProducts.find((x) => x.prod.stockStatus !== 'sold_out');
+      if (target) {
+        const opts = buildProductVariantOptions(target.prod);
+        const firstOpt = opts[0];
+        const loc = getLocalizedItemText(target.prod, lang);
+        setInternalCart([
+          {
+            id: target.prod.id,
+            kind: 'product',
+            refCode: target.refCode,
+            name: loc.name,
+            variantLabel: firstOpt.label,
+            unitPrice: firstOpt.price,
+            quantity: 1,
+            lineTotal: firstOpt.price,
+          },
+        ]);
+      }
     }
-  }, [guestSession?.uid]);
+  }, [
+    controlledCartItems,
+    internalCart.length,
+    activeMode,
+    activeServices,
+    activeProducts,
+    selectedServiceId,
+    selectedProductId,
+    lang,
+    t.common.minShort,
+  ]);
 
-  const dateOpt = scheduleDates[dateIdx] || scheduleDates[0];
   const bookedTimesForDate = useMemo(() => {
-    const label = `${dateOpt.day} ${dateOpt.num} ${dateOpt.month}`;
-    const fromBookings = existingBookings
-      .filter(
-        (b) =>
-          b.brandSlug === brandDoc.brandSlug &&
-          b.status !== 'Cancelled' &&
-          b.datetime.startsWith(label)
-      )
-      .map((b) => b.datetime.split('·')[1]?.trim() || '');
-    return new Set([...(dateOpt.booked || []), ...fromBookings]);
-  }, [dateOpt, existingBookings, brandDoc.brandSlug]);
+    const taken = new Set<string>();
+    existingBookings.forEach((b) => {
+      if (b.brandSlug !== brandDoc.brandSlug || b.status === 'Cancelled') return;
+      if (b.datetime.includes(selectedDateIso)) {
+        const match24 = b.datetime.match(/\b(\d{2}:\d{2})\b/);
+        if (match24) taken.add(match24[1]);
+      }
+    });
+    return taken;
+  }, [existingBookings, brandDoc.brandSlug, selectedDateIso]);
 
-  const activeVariant =
-    currentService?.variants?.[variantIdx] ||
-    (currentService
-      ? {
-          label: `${currentService.durationMins} min`,
-          durationMins: currentService.durationMins,
-          priceVnd: currentService.priceVnd,
-        }
-      : null);
-
-  const serviceTotalVnd = activeVariant ? activeVariant.priceVnd * guestCount : 0;
-
-  const activeSpec2 = currentProduct?.spec2Opts?.[spec2Idx] || {
-    label: 'Standard',
-    deltaPriceVnd: 0,
+  const isSlotInPastToday = (slot: string): boolean => {
+    if (selectedDateIso !== todayIso) return false;
+    const [hh, mm] = slot.split(':').map(Number);
+    const slotMins = hh * 60 + mm;
+    // Allow late-night after-midnight slots (00:00–02:30) as next-night slots
+    if (isRosie && hh < 4) return false;
+    return slotMins <= getNowGmt7Minutes() + 15;
   };
-  const productUnitVnd = currentProduct
-    ? currentProduct.basePriceVnd + (activeSpec2?.deltaPriceVnd || 0)
-    : 0;
-  const productTotalVnd = productUnitVnd * qty;
 
-  const slotGroups = isRosie ? ROSIE_SLOT_GROUPS : SLOT_GROUPS;
+  const getCurrencyForCartItem = (item: BookingCartItem): CatalogCurrency => {
+    if (item.kind === 'service') {
+      const found = brandDoc.services.find((s) => s.id === item.id);
+      return found?.currency || 'VND';
+    }
+    const found = brandDoc.products.find((p) => p.id === item.id);
+    return found?.currency || 'VND';
+  };
+
+  const getVariantsForCartItem = (item: BookingCartItem) => {
+    if (item.kind === 'service') {
+      const found = brandDoc.services.find((s) => s.id === item.id);
+      return found
+        ? buildServiceVariantOptions(found, t.common.minShort)
+        : [{ label: item.variantLabel, price: item.unitPrice }];
+    }
+    const found = brandDoc.products.find((p) => p.id === item.id);
+    return found
+      ? buildProductVariantOptions(found)
+      : [{ label: item.variantLabel, price: item.unitPrice }];
+  };
+
+  const getLocalizedCartItemName = (item: BookingCartItem): string => {
+    if (item.kind === 'service') {
+      const found = brandDoc.services.find((s) => s.id === item.id);
+      return found ? getLocalizedItemText(found, lang).name : item.name;
+    }
+    const found = brandDoc.products.find((p) => p.id === item.id);
+    return found ? getLocalizedItemText(found, lang).name : item.name;
+  };
+
+  const handleAddItemFromDropdown = (compositeKey: string) => {
+    setAddDropdownValue('');
+    if (!compositeKey) return;
+    const [kind, id] = compositeKey.split('::');
+    if (kind === 'service') {
+      const entry = activeServices.find((x) => x.srv.id === id);
+      if (!entry || entry.srv.stockStatus === 'sold_out') return;
+      onSelectServiceId(entry.srv.id);
+      const opts = buildServiceVariantOptions(entry.srv, t.common.minShort);
+      const opt = opts[0];
+      const loc = getLocalizedItemText(entry.srv, lang);
+      const existingIdx = cartItems.findIndex(
+        (c) => c.kind === 'service' && c.id === entry.srv.id && c.variantLabel === opt.label
+      );
+      if (existingIdx >= 0) {
+        const next = [...cartItems];
+        const qty = Math.min(50, next[existingIdx].quantity + 1);
+        next[existingIdx] = {
+          ...next[existingIdx],
+          quantity: qty,
+          lineTotal: qty * next[existingIdx].unitPrice,
+        };
+        setCartItems(next);
+      } else {
+        setCartItems([
+          ...cartItems,
+          {
+            id: entry.srv.id,
+            kind: 'service',
+            refCode: entry.refCode,
+            name: loc.name,
+            variantLabel: opt.label,
+            unitPrice: opt.price,
+            quantity: 1,
+            lineTotal: opt.price,
+          },
+        ]);
+      }
+    } else if (kind === 'product') {
+      const entry = activeProducts.find((x) => x.prod.id === id);
+      if (!entry || entry.prod.stockStatus === 'sold_out') return;
+      onSelectProductId(entry.prod.id);
+      const opts = buildProductVariantOptions(entry.prod);
+      const opt = opts[0];
+      const loc = getLocalizedItemText(entry.prod, lang);
+      const existingIdx = cartItems.findIndex(
+        (c) => c.kind === 'product' && c.id === entry.prod.id && c.variantLabel === opt.label
+      );
+      if (existingIdx >= 0) {
+        const next = [...cartItems];
+        const qty = Math.min(50, next[existingIdx].quantity + 1);
+        next[existingIdx] = {
+          ...next[existingIdx],
+          quantity: qty,
+          lineTotal: qty * next[existingIdx].unitPrice,
+        };
+        setCartItems(next);
+      } else {
+        setCartItems([
+          ...cartItems,
+          {
+            id: entry.prod.id,
+            kind: 'product',
+            refCode: entry.refCode,
+            name: loc.name,
+            variantLabel: opt.label,
+            unitPrice: opt.price,
+            quantity: 1,
+            lineTotal: opt.price,
+          },
+        ]);
+      }
+    }
+  };
+
+  const handleUpdateCartRowQty = (idx: number, delta: number) => {
+    const next = [...cartItems];
+    const row = next[idx];
+    if (!row) return;
+    const newQty = row.quantity + delta;
+    if (newQty <= 0) {
+      next.splice(idx, 1);
+    } else {
+      next[idx] = {
+        ...row,
+        quantity: Math.min(50, newQty),
+        lineTotal: Math.min(50, newQty) * row.unitPrice,
+      };
+    }
+    setCartItems(next);
+  };
+
+  const handleChangeCartRowVariant = (idx: number, newLabel: string) => {
+    const row = cartItems[idx];
+    if (!row) return;
+    const variants = getVariantsForCartItem(row);
+    const matched = variants.find((v) => v.label === newLabel);
+    if (!matched) return;
+    const next = [...cartItems];
+    next[idx] = {
+      ...row,
+      variantLabel: matched.label,
+      unitPrice: matched.price,
+      lineTotal: row.quantity * matched.price,
+    };
+    setCartItems(next);
+  };
+
+  const handleRemoveCartRow = (idx: number) => {
+    const next = [...cartItems];
+    next.splice(idx, 1);
+    setCartItems(next);
+  };
+
+  const cartTotals = useMemo(() => {
+    const vndSum = cartItems
+      .filter((i) => getCurrencyForCartItem(i) !== 'USD')
+      .reduce((acc, i) => acc + i.lineTotal, 0);
+    const usdSum = cartItems
+      .filter((i) => getCurrencyForCartItem(i) === 'USD')
+      .reduce((acc, i) => acc + i.lineTotal, 0);
+
+    const parts: string[] = [];
+    if (vndSum > 0) parts.push(formatCatalogPrice(vndSum, 'VND', t.common.freeInquiry));
+    if (usdSum > 0) parts.push(formatCatalogPrice(usdSum, 'USD', t.common.freeInquiry));
+    const displayLabel =
+      parts.length > 0
+        ? parts.join(' + ')
+        : cartItems.length > 0
+          ? t.common.freeInquiry
+          : formatCatalogPrice(0, 'VND', t.common.freeInquiry);
+    const numericEstimate = vndSum + usdSum;
+    return { displayLabel, numericEstimate };
+  }, [cartItems, brandDoc.services, brandDoc.products, t.common.freeInquiry]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
 
-    if (!guestName.trim()) {
-      setFormError('Please enter your name.');
+    if (!guestName.trim() || !phoneInput.trim() || phoneInput.trim().length < 6) {
+      setFormError(t.booking.errMissingContact);
       return;
     }
-    if (!phoneInput.trim() || phoneInput.trim().length < 6) {
-      setFormError('Please enter a valid WhatsApp or phone number for reconfirmation.');
+
+    if (activeMode !== 'inquiry' && cartItems.length === 0) {
+      setFormError(t.booking.errEmptyCart);
+      return;
+    }
+
+    if (activeMode === 'preorder' && fulfillmentType !== 'pickup' && !deliveryAddress.trim()) {
+      setFormError(t.booking.errMissingAddress);
       return;
     }
 
@@ -210,132 +516,33 @@ export function FourBlockBookingForm({
       ? phoneInput.trim()
       : `${countryCode} ${phoneInput.trim().replace(/^0+/, '')}`;
 
-    if (wantsSignUp && !guestSession && onSignUpAndBook) {
-      if (!signupEmail.trim() || signupPassword.length < 6) {
-        setFormError('To create a Guest Account, enter a valid email and 6+ character password.');
-        return;
-      }
-    }
-
     setSubmitting(true);
     try {
-      let createdGuestUid = guestSession?.uid;
-      if (wantsSignUp && !guestSession && onSignUpAndBook) {
-        const regRes = await onSignUpAndBook({
-          brandSlug: brandDoc.brandSlug,
-          name: guestName.trim(),
-          email: signupEmail.trim(),
-          contact: formattedPhone,
-          password: signupPassword,
-        });
-        if (!regRes.ok) {
-          setFormError(regRes.message || 'Could not create Guest Account.');
-          setSubmitting(false);
-          return;
-        }
-        createdGuestUid = regRes.session?.uid;
-      }
-
       const code = generateHvsCode();
-      const fullDateLabel = `${dateOpt.day} ${dateOpt.num} ${dateOpt.month}`;
+      const totalItemsSummary = cartItems
+        .map((c) => `${c.quantity}× ${c.name} (${c.variantLabel})`)
+        .join(', ');
 
       let record: BookingRecord;
 
-      if (activeMode === 'booking' && currentService && activeVariant) {
-        const prefsParts = [
-          therapistPref !== 'Any Available' ? therapistPref : '',
-          isRosie ? `${pressurePref} Pressure` : '',
-          isRosie ? receiptLang : '',
-          guestNote.trim(),
-        ].filter(Boolean);
-
-        record = {
-          code,
-          refCode: code,
-          brandSlug: brandDoc.brandSlug,
-          ownerUid: brandDoc.ownerUid,
-          guestUid: createdGuestUid,
-          guestName: guestName.trim(),
-          contact: formattedPhone,
-          countryCode,
-          channel: reconfirmChannelToLegacy(reconfirmChannel),
-          reconfirmChannel,
-          mode: 'booking',
-          type: 'Service',
-          item: `${currentService.name} (${activeVariant.label})`,
-          options: [
-            activeVariant.label,
-            guestCount > 1 ? `${guestCount} Guests` : '1 Guest',
-            therapistPref,
-          ].join(' · '),
-          guestCount,
-          preferences: prefsParts.join(' · ') || undefined,
-          datetime: `${fullDateLabel} · ${selectedTime}`,
-          total: formatVND(serviceTotalVnd),
-          status: 'Pending',
-          visits: 1,
-          staffNote: prefsParts.join(' · ') || 'Zero-deposit direct booking.',
-          unreadForStaff: true,
-          messages: guestNote.trim()
-            ? [{ sender: 'guest', text: guestNote.trim(), time: 'Just now' }]
-            : [],
-          createdAt: new Date().toISOString(),
-        };
-      } else if (activeMode === 'preorder' && currentProduct) {
-        const fulfillmentLabel =
-          fulfillmentType === 'pickup'
-            ? 'Counter Pickup'
-            : fulfillmentType === 'crossborder'
-              ? 'Cross-Border Quote Request'
-              : 'Vietnam Domestic COD';
-
-        record = {
-          code,
-          refCode: code,
-          brandSlug: brandDoc.brandSlug,
-          ownerUid: brandDoc.ownerUid,
-          guestUid: createdGuestUid,
-          guestName: guestName.trim(),
-          contact: formattedPhone,
-          countryCode,
-          channel: reconfirmChannelToLegacy(reconfirmChannel),
-          reconfirmChannel,
-          mode: 'preorder',
-          type: 'Pre-Order',
-          item: `${qty}× ${currentProduct.name} (${spec1} · ${activeSpec2.label})`,
-          productRefCode: currentProduct.refCode,
-          options: `${spec1} · ${activeSpec2.label} · ${fulfillmentLabel}`,
-          datetime: `${fullDateLabel} · ${fulfillmentWindow}`,
-          address:
-            fulfillmentType === 'pickup'
-              ? `${brandDoc.businessName} Pickup Counter`
-              : deliveryAddress.trim() || fulfillmentLabel,
-          total:
-            fulfillmentType === 'crossborder' ? 'Custom Quote' : formatVND(productTotalVnd),
-          status: 'Pending',
-          visits: 1,
-          staffNote: guestNote.trim() || `${fulfillmentLabel} pre-order.`,
-          unreadForStaff: true,
-          messages: guestNote.trim()
-            ? [{ sender: 'guest', text: guestNote.trim(), time: 'Just now' }]
-            : [],
-          createdAt: new Date().toISOString(),
-        };
-      } else {
-        // 'inquiry' lead mode
+      if (activeMode === 'inquiry') {
+        const currentProduct = activeProducts.find((p) => p.prod.id === selectedProductId);
+        const currentService = activeServices.find((s) => s.srv.id === selectedServiceId);
         const inquiryItemName =
-          currentProduct
-            ? `Inquiry: ${currentProduct.name} (${inquiryRefCode || currentProduct.refCode})`
-            : currentService
-              ? `Inquiry: ${currentService.name}`
-              : `Direct Inquiry — ${brandDoc.businessName}`;
+          cartItems.length > 0
+            ? `Inquiry: ${totalItemsSummary}`
+            : currentProduct
+              ? `Inquiry: ${getLocalizedItemText(currentProduct.prod, lang).name} (${inquiryRefCode || currentProduct.refCode})`
+              : currentService
+                ? `Inquiry: ${getLocalizedItemText(currentService.srv, lang).name}`
+                : `Direct Inquiry — ${brandDoc.businessName}`;
 
         record = {
           code,
           refCode: code,
           brandSlug: brandDoc.brandSlug,
           ownerUid: brandDoc.ownerUid,
-          guestUid: createdGuestUid,
+          guestUid: undefined,
           guestName: guestName.trim(),
           contact: formattedPhone,
           countryCode,
@@ -344,13 +551,15 @@ export function FourBlockBookingForm({
           mode: 'inquiry',
           type: activeServices.length > 0 && activeProducts.length === 0 ? 'Service' : 'Pre-Order',
           item: inquiryItemName,
-          productRefCode: inquiryRefCode.trim() || currentProduct?.refCode,
+          items: cartItems.length > 0 ? cartItems : undefined,
+          estimatedTotal: cartTotals.numericEstimate || undefined,
+          productRefCode: inquiryRefCode.trim() || cartItems[0]?.refCode || currentProduct?.refCode,
           options: inquiryDestination.trim()
             ? `Destination / Scope: ${inquiryDestination.trim()}`
             : 'Direct Inquiry',
           datetime: 'Flexible · Direct Follow-Up',
           address: inquiryDestination.trim() || undefined,
-          total: 'Custom Quote',
+          total: t.common.freeInquiry,
           status: 'lead',
           visits: 1,
           staffNote: inquiryMessage.trim() || guestNote.trim() || 'Direct storefront inquiry.',
@@ -365,6 +574,76 @@ export function FourBlockBookingForm({
                   },
                 ]
               : [],
+          createdAt: new Date().toISOString(),
+        };
+      } else {
+        const isPreorderMode =
+          activeMode === 'preorder' ||
+          (cartItems.length > 0 && cartItems.every((c) => c.kind === 'product'));
+
+        const fulfillmentLabel =
+          fulfillmentType === 'pickup'
+            ? t.booking.fulfillmentPickup
+            : fulfillmentType === 'crossborder'
+              ? t.booking.fulfillmentGlobal
+              : t.booking.fulfillmentCourier;
+
+        const prefsParts = [
+          !isPreorderMode && therapistPref !== 'Any Available' ? therapistPref : '',
+          !isPreorderMode && isRosie ? `${pressurePref} Pressure` : '',
+          !isPreorderMode && isRosie ? receiptLang : '',
+          guestNote.trim(),
+        ].filter(Boolean);
+
+        const totalUnits = cartItems.reduce((sum, item) => sum + item.quantity, 0);
+        const totalEstimateStr =
+          isPreorderMode && fulfillmentType === 'crossborder'
+            ? t.common.freeInquiry
+            : cartTotals.displayLabel;
+
+        record = {
+          code,
+          refCode: code,
+          brandSlug: brandDoc.brandSlug,
+          ownerUid: brandDoc.ownerUid,
+          guestUid: undefined,
+          guestName: guestName.trim(),
+          contact: formattedPhone,
+          countryCode,
+          channel: reconfirmChannelToLegacy(reconfirmChannel),
+          reconfirmChannel,
+          mode: isPreorderMode ? 'preorder' : 'booking',
+          type: isPreorderMode ? 'Pre-Order' : 'Service',
+          item: totalItemsSummary,
+          items: cartItems,
+          estimatedTotal: cartTotals.numericEstimate,
+          productRefCode: cartItems.map((i) => i.refCode).filter(Boolean).join(', ') || undefined,
+          options: isPreorderMode
+            ? fulfillmentLabel
+            : [
+                `${guestCount > 1 ? `${guestCount} Guests` : `${totalUnits} ${t.booking.itemsCountLabel}`}`,
+                therapistPref !== 'Any Available' ? therapistPref : '',
+              ]
+                .filter(Boolean)
+                .join(' · '),
+          guestCount: isPreorderMode ? undefined : guestCount,
+          preferences: prefsParts.join(' · ') || undefined,
+          datetime: `${selectedDateIso} · ${selectedTime24h} (GMT+7)`,
+          address: isPreorderMode
+            ? fulfillmentType === 'pickup'
+              ? `${brandDoc.businessName} · ${t.booking.fulfillmentPickup}`
+              : deliveryAddress.trim() || fulfillmentLabel
+            : undefined,
+          total: totalEstimateStr,
+          status: 'Pending',
+          visits: 1,
+          staffNote:
+            prefsParts.join(' · ') ||
+            (isPreorderMode ? `${fulfillmentLabel} pre-order.` : 'Zero-deposit direct booking.'),
+          unreadForStaff: true,
+          messages: guestNote.trim()
+            ? [{ sender: 'guest', text: guestNote.trim(), time: 'Just now' }]
+            : [],
           createdAt: new Date().toISOString(),
         };
       }
@@ -407,35 +686,38 @@ export function FourBlockBookingForm({
           <div>
             <div className="text-[11px] font-bold uppercase tracking-wider text-champagne flex items-center gap-1">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Zero-Deposit Confirmation Saved</span>
+              <span>{t.booking.receiptTitle}</span>
             </div>
             <h3 className="text-xl font-bold text-espresso font-mono mt-0.5">
               {confirmedReceipt.code}
             </h3>
           </div>
-          <span className="px-2.5 py-1 rounded-md bg-sunburst/45 text-espresso text-xs font-bold">
-            {confirmedReceipt.status === 'lead' ? 'Inquiry Received' : confirmedReceipt.status}
+          <span className="px-2.5 py-1 rounded bg-sunburst/45 text-espresso text-xs font-bold">
+            {confirmedReceipt.status}
           </span>
         </div>
 
-        <div className="space-y-1.5 text-xs">
+        <div className="space-y-2 text-xs">
+          <p className="text-slate">
+            {t.booking.receiptSubtitle}{' '}
+            <strong className="text-espresso">
+              {formatReconfirmChannelLabel(confirmedReceipt.reconfirmChannel)}
+            </strong>
+            .
+          </p>
           <div className="font-bold text-sm text-espresso">{confirmedReceipt.item}</div>
           {confirmedReceipt.options && (
             <div className="text-slate">{confirmedReceipt.options}</div>
           )}
           <div className="text-espresso font-medium">
-            Schedule / Window: <strong>{confirmedReceipt.datetime}</strong>
+            {t.booking.receiptScheduleLabel}: <strong>{confirmedReceipt.datetime}</strong>
           </div>
           {confirmedReceipt.address && (
-            <div className="text-slate">Destination: {confirmedReceipt.address}</div>
+            <div className="text-slate">{confirmedReceipt.address}</div>
           )}
-          <div className="text-espresso">
-            Reconfirmation requested via:{' '}
-            <strong>{formatReconfirmChannelLabel(confirmedReceipt.reconfirmChannel)}</strong>
-          </div>
           <div className="pt-1 text-sm font-bold text-espresso tabular-nums">
-            Estimate: {confirmedReceipt.total} ·{' '}
-            <span className="text-slate font-normal text-xs">No upfront payment</span>
+            {t.booking.estimatedTotal}: {confirmedReceipt.total} ·{' '}
+            <span className="text-slate font-normal text-xs">{t.common.zeroDeposit}</span>
           </div>
         </div>
 
@@ -448,12 +730,12 @@ export function FourBlockBookingForm({
             {copiedSummary ? (
               <>
                 <Check className="w-3.5 h-3.5 text-champagne" />
-                <span>Copied</span>
+                <span>{t.common.copied}</span>
               </>
             ) : (
               <>
                 <Copy className="w-3.5 h-3.5 text-champagne" />
-                <span>Copy Summary</span>
+                <span>{t.booking.receiptRefLabel}</span>
               </>
             )}
           </button>
@@ -464,7 +746,7 @@ export function FourBlockBookingForm({
             className="min-h-[40px] px-3 rounded-xl bg-espresso text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition"
           >
             <MessageCircle className="w-3.5 h-3.5 text-sunburst" />
-            <span>Open Live Chat</span>
+            <span>{t.booking.receiptOpenChat}</span>
           </button>
 
           <a
@@ -474,7 +756,7 @@ export function FourBlockBookingForm({
             className="min-h-[40px] px-3 rounded-xl bg-sunburst hover:brightness-95 text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
           >
             <MessageCircle className="w-3.5 h-3.5" />
-            <span>WhatsApp Text</span>
+            <span>{t.booking.channelWaText}</span>
           </a>
 
           <a
@@ -482,7 +764,7 @@ export function FourBlockBookingForm({
             className="min-h-[40px] px-3 rounded-xl bg-white border border-champagne/50 hover:border-champagne text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
           >
             <Phone className="w-3.5 h-3.5 text-champagne" />
-            <span>Call Directly</span>
+            <span>{t.booking.channelPhoneCall}</span>
           </a>
         </div>
 
@@ -495,28 +777,31 @@ export function FourBlockBookingForm({
           onClick={() => setConfirmedReceipt(null)}
           className="w-full py-2 text-xs font-semibold text-slate hover:text-espresso underline underline-offset-2"
         >
-          Make another booking or inquiry
+          {t.booking.receiptBookAnother}
         </button>
       </div>
     );
   }
 
   // =========================================================================
-  // 4-BLOCK LEAD-GEN BOOKING FORM
+  // 4-BLOCK LEAD-GEN BOOKING FORM (MULTI-ITEM + 24H SLOTS + 0 AUTH)
   // =========================================================================
   const modeTabs: { id: BookingIntentMode; label: string }[] = [];
   if (brandDoc.enabledModes.includes('booking') && activeServices.length > 0) {
-    modeTabs.push({ id: 'booking', label: 'Book Service' });
+    modeTabs.push({ id: 'booking', label: t.booking.modeBooking });
   }
   if (brandDoc.enabledModes.includes('preorder') && activeProducts.length > 0) {
-    modeTabs.push({ id: 'preorder', label: 'Pre-Order Goods' });
+    modeTabs.push({ id: 'preorder', label: t.booking.modePreorder });
   }
   if (brandDoc.enabledModes.includes('inquiry')) {
     modeTabs.push({
       id: 'inquiry',
-      label: activeProducts.length > 0 ? 'Product / Global Inquiry' : 'Direct Inquiry',
+      label: t.booking.modeInquiry,
     });
   }
+
+  const availableServicesForAdd = activeServices.filter((x) => x.srv.stockStatus !== 'sold_out');
+  const availableProductsForAdd = activeProducts.filter((x) => x.prod.stockStatus !== 'sold_out');
 
   return (
     <form
@@ -524,16 +809,14 @@ export function FourBlockBookingForm({
       onSubmit={handleSubmit}
       className="bg-white border border-champagne/45 rounded-2xl p-5 space-y-5 shadow-sm"
     >
-      {/* BLOCK 1: Intent Mode Switcher */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-champagne">
-            Step 1 · Choose Request Type
+      {/* BLOCK 1: Mode Switcher + Zero Deposit Assurance */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-espresso">
+          <span className="inline-flex items-center gap-1.5 text-champagne">
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            <span>{t.booking.zeroDepositBadge}</span>
           </span>
-          <span className="text-[11px] font-semibold text-slate flex items-center gap-1">
-            <ShieldCheck className="w-3.5 h-3.5 text-champagne" />
-            <span>Zero Deposit</span>
-          </span>
+          <span className="text-slate shrink-0">{t.common.noLoginNeeded}</span>
         </div>
 
         {modeTabs.length > 1 && (
@@ -556,417 +839,344 @@ export function FourBlockBookingForm({
         )}
       </div>
 
-      {/* BLOCK 2: Visual Selection First */}
-      {activeMode === 'booking' && currentService && (
+      {/* BLOCK 2: Multi-Item Cart + 24h Date/Time Picker OR Inquiry */}
+      {activeMode !== 'inquiry' ? (
         <div className="space-y-4 border-t border-champagne/20 pt-4">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="service-select"
-              className="block text-xs font-bold text-espresso"
-            >
-              Selected Treatment / Service
-            </label>
-            <select
-              id="service-select"
-              value={currentService.id}
-              onChange={(e) => onSelectServiceId(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm font-semibold text-espresso focus:outline-none focus:border-champagne"
-            >
-              {activeServices.map((srv) => (
-                <option key={srv.id} value={srv.id}>
-                  {srv.name} — {formatVND(srv.priceVnd)} ({srv.durationMins}m)
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {currentService.variants && currentService.variants.length > 1 && (
-            <div className="space-y-1.5">
-              <div className="text-xs font-bold text-espresso">Duration</div>
-              <div className="grid grid-cols-2 gap-2">
-                {currentService.variants.map((v, idx) => (
-                  <button
-                    key={v.label}
-                    type="button"
-                    onClick={() => setVariantIdx(idx)}
-                    className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold flex items-center justify-between transition ${
-                      variantIdx === idx
-                        ? 'bg-sunburst/35 border-champagne text-espresso'
-                        : 'bg-white border-champagne/35 text-slate hover:border-champagne'
-                    }`}
-                  >
-                    <span>{v.label}</span>
-                    <span className="tabular-nums text-espresso">{formatVND(v.priceVnd)}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Guest Count Selector (especially relevant for Spa & Wellness) */}
-          <div className="space-y-1.5">
+          {/* Selected Items List */}
+          <div className="space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-bold text-espresso">Number of Guests</span>
-              {isRosie && (
-                <span className="text-[11px] text-slate">
-                  {guestCount < 5 ? 'Zero deposit under 5 guests' : 'Group (5+) · Direct confirm'}
-                </span>
-              )}
-            </div>
-            <div className="grid grid-cols-6 gap-1.5">
-              {[1, 2, 3, 4, 5, 6].map((cnt) => (
-                <button
-                  key={cnt}
-                  type="button"
-                  onClick={() => setGuestCount(cnt)}
-                  className={`min-h-[38px] rounded-lg border text-xs font-bold tabular-nums transition ${
-                    guestCount === cnt
-                      ? 'bg-espresso border-espresso text-white'
-                      : 'bg-cream border-champagne/35 text-espresso hover:border-champagne'
-                  }`}
-                >
-                  {cnt === 6 ? '6+' : cnt}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Upcoming Dates */}
-          <div className="space-y-1.5">
-            <div className="text-xs font-bold text-espresso">Preferred Date (GMT+7)</div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {scheduleDates.slice(0, 6).map((d, idx) => (
-                <button
-                  key={`${d.day}-${d.num}`}
-                  type="button"
-                  onClick={() => setDateIdx(idx)}
-                  className={`py-2 px-2 rounded-xl border text-center transition ${
-                    dateIdx === idx
-                      ? 'bg-sunburst border-champagne text-espresso font-bold'
-                      : 'bg-cream/60 border-champagne/30 text-espresso hover:border-champagne'
-                  }`}
-                >
-                  <div className="text-[10px] uppercase text-slate font-semibold">{d.label}</div>
-                  <div className="text-xs font-bold tabular-nums">
-                    {d.day} {d.num}
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Time Slots */}
-          <div className="space-y-2.5">
-            <div className="text-xs font-bold text-espresso">Preferred Arrival Slot</div>
-            {slotGroups.map((group) => (
-              <div key={group.title} className="space-y-1">
-                <div className="text-[11px] font-semibold text-slate">{group.title}</div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {group.times.map((slot) => {
-                    const isTaken = bookedTimesForDate.has(slot);
-                    const isSelected = selectedTime === slot;
-                    return (
-                      <button
-                        key={slot}
-                        type="button"
-                        disabled={isTaken}
-                        onClick={() => setSelectedTime(slot)}
-                        className={`min-h-[36px] px-1.5 rounded-lg border text-xs font-semibold tabular-nums transition ${
-                          isTaken
-                            ? 'bg-cream/40 border-champagne/15 text-slate/45 line-through cursor-not-allowed'
-                            : isSelected
-                              ? 'bg-sunburst border-champagne text-espresso font-bold'
-                              : 'bg-white border-champagne/35 text-espresso hover:border-champagne'
-                        }`}
-                      >
-                        {slot}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {activeMode === 'preorder' && currentProduct && (
-        <div className="space-y-4 border-t border-champagne/20 pt-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <label htmlFor="product-select" className="font-bold text-espresso">
-                Selected Product
-              </label>
-              <span className="font-mono font-bold text-champagne">
-                Ref: {currentProduct.refCode}
+              <span className="font-bold text-espresso">
+                {t.booking.cartHeading} ({cartItems.reduce((s, i) => s + i.quantity, 0)})
+              </span>
+              <span className="text-[11px] font-semibold text-champagne tabular-nums">
+                {cartTotals.displayLabel}
               </span>
             </div>
-            <select
-              id="product-select"
-              value={currentProduct.id}
-              onChange={(e) => onSelectProductId(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm font-semibold text-espresso focus:outline-none focus:border-champagne"
-            >
-              {activeProducts.map((p) => (
-                <option key={p.id} value={p.id}>
-                  [{p.refCode}] {p.name} — from {formatVND(p.basePriceVnd)}
-                </option>
-              ))}
-            </select>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <div className="text-xs font-bold text-espresso mb-1">
-                {currentProduct.spec1Label}
+            {cartItems.length === 0 ? (
+              <div className="rounded-xl bg-cream/70 border border-dashed border-champagne/45 p-3 text-xs text-slate">
+                {t.booking.emptyCartHint}
               </div>
-              <select
-                aria-label={currentProduct.spec1Label}
-                value={spec1}
-                onChange={(e) => setSpec1(e.target.value)}
-                className="w-full min-h-[42px] px-3 rounded-xl bg-cream border border-champagne/40 text-base sm:text-sm font-semibold text-espresso focus:outline-none focus:border-champagne"
-              >
-                {currentProduct.spec1Opts.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
-            </div>
+            ) : (
+              <div className="space-y-2">
+                {cartItems.map((item, idx) => {
+                  const currency = getCurrencyForCartItem(item);
+                  const variants = getVariantsForCartItem(item);
+                  const displayName = getLocalizedCartItemName(item);
+                  return (
+                    <div
+                      key={`${item.kind}-${item.id}-${item.variantLabel}-${idx}`}
+                      className="rounded-xl bg-cream/85 border border-champagne/35 p-3 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-mono font-bold text-champagne">
+                            {item.refCode}
+                          </div>
+                          <div className="text-xs font-bold text-espresso leading-snug">
+                            {displayName}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCartRow(idx)}
+                          aria-label={t.common.remove}
+                          className="p-1 rounded text-slate hover:text-espresso hover:bg-white transition shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
 
-            <div>
-              <div className="text-xs font-bold text-espresso mb-1">
-                {currentProduct.spec2Label}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {variants.length > 1 ? (
+                          <select
+                            aria-label={`${displayName} option`}
+                            value={item.variantLabel}
+                            onChange={(e) => handleChangeCartRowVariant(idx, e.target.value)}
+                            className="flex-1 min-w-[130px] h-8 px-2 rounded-lg bg-white border border-champagne/40 text-[11px] font-semibold text-espresso focus:outline-none focus:border-champagne"
+                          >
+                            {variants.map((v) => (
+                              <option key={v.label} value={v.label}>
+                                {v.label} — {formatCatalogPrice(v.price, currency, t.common.freeInquiry)}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="text-[11px] font-medium text-slate">
+                            {item.variantLabel}
+                          </span>
+                        )}
+
+                        <div className="flex items-center gap-2 ml-auto">
+                          <div className="inline-flex items-center border border-champagne/45 rounded-lg bg-white overflow-hidden h-8">
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateCartRowQty(idx, -1)}
+                              className="px-2.5 h-full text-xs font-bold text-espresso hover:bg-sunburst/30"
+                            >
+                              −
+                            </button>
+                            <span className="px-2 text-xs font-bold tabular-nums text-espresso">
+                              {item.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateCartRowQty(idx, 1)}
+                              className="px-2.5 h-full text-xs font-bold text-espresso hover:bg-sunburst/30"
+                            >
+                              +
+                            </button>
+                          </div>
+
+                          <span className="text-xs font-bold text-espresso tabular-nums min-w-[74px] text-right">
+                            {formatCatalogPrice(item.lineTotal, currency, t.common.freeInquiry)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-              <select
-                aria-label={currentProduct.spec2Label}
-                value={spec2Idx}
-                onChange={(e) => setSpec2Idx(Number(e.target.value))}
-                className="w-full min-h-[42px] px-3 rounded-xl bg-cream border border-champagne/40 text-base sm:text-sm font-semibold text-espresso focus:outline-none focus:border-champagne"
-              >
-                {currentProduct.spec2Opts.map((opt, idx) => (
-                  <option key={opt.label} value={idx}>
-                    {opt.label} ({formatVND(currentProduct.basePriceVnd + opt.deltaPriceVnd)})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+            )}
 
-          <div className="grid grid-cols-3 gap-2 items-end">
-            <div>
-              <div className="text-xs font-bold text-espresso mb-1">Qty</div>
-              <div className="flex items-center border border-champagne/45 rounded-xl bg-cream overflow-hidden min-h-[42px]">
-                <button
-                  type="button"
-                  onClick={() => setQty((q) => Math.max(1, q - 1))}
-                  className="px-3 h-[42px] font-bold text-espresso hover:bg-sunburst/30"
+            {/* + Add Another Item Dropdown */}
+            {(availableServicesForAdd.length > 0 || availableProductsForAdd.length > 0) && (
+              <div className="flex items-center gap-2">
+                <Plus className="w-3.5 h-3.5 text-champagne shrink-0" />
+                <select
+                  aria-label={t.booking.addAnotherItem}
+                  value={addDropdownValue}
+                  onChange={(e) => handleAddItemFromDropdown(e.target.value)}
+                  className="flex-1 min-h-[38px] px-2.5 rounded-xl bg-white border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne"
                 >
-                  −
-                </button>
-                <span className="flex-1 text-center text-sm font-bold tabular-nums">{qty}</span>
-                <button
-                  type="button"
-                  onClick={() => setQty((q) => Math.min(20, q + 1))}
-                  className="px-3 h-[42px] font-bold text-espresso hover:bg-sunburst/30"
-                >
-                  +
-                </button>
+                  <option value="">{t.booking.addAnotherItem}</option>
+                  {availableServicesForAdd.length > 0 && (
+                    <optgroup label={t.nav.services}>
+                      {availableServicesForAdd.map(({ srv, refCode }) => {
+                        const loc = getLocalizedItemText(srv, lang);
+                        return (
+                          <option key={`service::${srv.id}`} value={`service::${srv.id}`}>
+                            [{refCode}] {loc.name} —{' '}
+                            {formatCatalogPrice(
+                              srv.priceVnd,
+                              srv.currency || 'VND',
+                              t.common.freeInquiry
+                            )}
+                          </option>
+                        );
+                      })}
+                    </optgroup>
+                  )}
+                  {availableProductsForAdd.length > 0 && (
+                    <optgroup label={t.nav.products}>
+                      {availableProductsForAdd.map(({ prod, refCode }) => {
+                        const loc = getLocalizedItemText(prod, lang);
+                        return (
+                          <option key={`product::${prod.id}`} value={`product::${prod.id}`}>
+                            [{refCode}] {loc.name} —{' '}
+                            {formatCatalogPrice(
+                              prod.basePriceVnd,
+                              prod.currency || 'VND',
+                              t.common.freeInquiry
+                            )}
+                          </option>
+                        );
+                      })}
+                    </optgroup>
+                  )}
+                </select>
               </div>
-            </div>
-
-            <div className="col-span-2">
-              <div className="text-xs font-bold text-espresso mb-1">Fulfillment Route</div>
-              <select
-                aria-label="Fulfillment Route"
-                value={fulfillmentType}
-                onChange={(e) =>
-                  setFulfillmentType(e.target.value as 'local' | 'pickup' | 'crossborder')
-                }
-                className="w-full min-h-[42px] px-3 rounded-xl bg-cream border border-champagne/40 text-base sm:text-sm font-semibold text-espresso focus:outline-none focus:border-champagne"
-              >
-                <option value="local">Vietnam Domestic Delivery (COD)</option>
-                <option value="pickup">Pickup Counter (0₫ Fee)</option>
-                <option value="crossborder">Cross-Border / Overseas Quote</option>
-              </select>
-            </div>
+            )}
           </div>
 
-          {fulfillmentType !== 'pickup' && (
-            <div>
-              <label className="block text-xs font-bold text-espresso mb-1">
-                {fulfillmentType === 'crossborder'
-                  ? 'Destination Country & City'
-                  : 'Delivery Street / Ward / City (Vietnam COD)'}
-              </label>
-              <input
-                type="text"
-                value={deliveryAddress}
-                onChange={(e) => setDeliveryAddress(e.target.value)}
-                placeholder={
-                  fulfillmentType === 'crossborder'
-                    ? 'e.g. Seoul, South Korea or Singapore'
-                    : 'e.g. Vinhomes Central Park, Binh Thanh, HCMC'
-                }
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-cream border border-champagne/45 text-base text-espresso focus:outline-none focus:border-champagne"
-              />
+          {/* Fulfillment Route (when Pre-Order mode or cart has products) */}
+          {(activeMode === 'preorder' ||
+            (cartItems.length > 0 && cartItems.some((c) => c.kind === 'product'))) && (
+            <div className="space-y-2.5">
+              <div>
+                <label className="block text-xs font-bold text-espresso mb-1">
+                  {t.booking.fulfillmentLabel}
+                </label>
+                <select
+                  aria-label={t.booking.fulfillmentLabel}
+                  value={fulfillmentType}
+                  onChange={(e) =>
+                    setFulfillmentType(e.target.value as 'local' | 'pickup' | 'crossborder')
+                  }
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm font-semibold text-espresso focus:outline-none focus:border-champagne"
+                >
+                  <option value="local">{t.booking.fulfillmentCourier}</option>
+                  <option value="pickup">{t.booking.fulfillmentPickup}</option>
+                  <option value="crossborder">{t.booking.fulfillmentGlobal}</option>
+                </select>
+              </div>
+
+              {fulfillmentType !== 'pickup' && (
+                <div>
+                  <label
+                    htmlFor="delivery-address-input"
+                    className="block text-xs font-bold text-espresso mb-1"
+                  >
+                    {t.booking.addressLabel} *
+                  </label>
+                  <input
+                    id="delivery-address-input"
+                    type="text"
+                    required={activeMode === 'preorder'}
+                    value={deliveryAddress}
+                    onChange={(e) => setDeliveryAddress(e.target.value)}
+                    placeholder={t.booking.addressPlaceholder}
+                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+                  />
+                </div>
+              )}
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <div className="text-xs font-bold text-espresso mb-1">Target Date</div>
-              <select
-                aria-label="Target Date"
-                value={dateIdx}
-                onChange={(e) => setDateIdx(Number(e.target.value))}
-                className="w-full min-h-[42px] px-3 rounded-xl bg-cream border border-champagne/40 text-base sm:text-sm font-semibold text-espresso focus:outline-none focus:border-champagne"
-              >
-                {scheduleDates.map((d, idx) => (
-                  <option key={d.num} value={idx}>
-                    {d.label} ({d.day} {d.num} {d.month})
-                  </option>
-                ))}
-              </select>
+          {/* Compact 2-Column Date + 24-Hour Time Slot Picker */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] text-slate">
+              <span className="font-bold text-espresso text-xs">{t.booking.preferredDate}</span>
+              <span>{t.booking.timezoneHint}</span>
             </div>
-            <div>
-              <div className="text-xs font-bold text-espresso mb-1">Dispatch Window</div>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                aria-label={t.booking.preferredDate}
+                type="date"
+                min={todayIso}
+                value={selectedDateIso}
+                onChange={(e) => setSelectedDateIso(e.target.value || todayIso)}
+                className="w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
+              />
               <select
-                aria-label="Dispatch Window"
-                value={fulfillmentWindow}
-                onChange={(e) => setFulfillmentWindow(e.target.value)}
-                className="w-full min-h-[42px] px-3 rounded-xl bg-cream border border-champagne/40 text-base sm:text-sm font-semibold text-espresso focus:outline-none focus:border-champagne"
+                aria-label={t.booking.timeSlot24h}
+                value={selectedTime24h}
+                onChange={(e) => setSelectedTime24h(e.target.value)}
+                className="w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
               >
-                {FULFILLMENT_WINDOWS.local.map((w) => (
-                  <option key={w.time} value={w.time}>
-                    {w.label} ({w.time})
-                  </option>
-                ))}
+                {slotOptions.map((slot) => {
+                  const isDisabled =
+                    bookedTimesForDate.has(slot) || isSlotInPastToday(slot);
+                  return (
+                    <option key={slot} value={slot} disabled={isDisabled}>
+                      {slot}
+                      {bookedTimesForDate.has(slot) ? ' (Booked)' : ''}
+                    </option>
+                  );
+                })}
               </select>
             </div>
           </div>
         </div>
-      )}
-
-      {activeMode === 'inquiry' && (
+      ) : (
         <div className="space-y-3 border-t border-champagne/20 pt-4">
           {activeProducts.length > 0 && (
             <div>
               <label className="block text-xs font-bold text-espresso mb-1">
-                Product Ref Code (Optional)
+                {t.overview.colRef}
               </label>
               <input
                 type="text"
                 value={inquiryRefCode}
                 onChange={(e) => setInquiryRefCode(e.target.value)}
                 placeholder="e.g. HVS-P01, HVS-P02"
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-cream border border-champagne/45 text-base font-mono text-espresso focus:outline-none focus:border-champagne"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm font-mono text-espresso focus:outline-none focus:border-champagne"
               />
             </div>
           )}
 
           <div>
             <label className="block text-xs font-bold text-espresso mb-1">
-              {activeProducts.length > 0
-                ? 'Country / City or Shipping Scope'
-                : 'Preferred Date / Group Size (Optional)'}
+              {t.booking.fulfillmentGlobal}
             </label>
             <input
               type="text"
               value={inquiryDestination}
               onChange={(e) => setInquiryDestination(e.target.value)}
-              placeholder={
-                activeProducts.length > 0
-                  ? 'e.g. Tokyo, Japan · 4kg corporate gift batch'
-                  : 'e.g. Dec 18 · Group of 6 late-night arrival'
-              }
-              className="w-full min-h-[44px] px-3.5 rounded-xl bg-cream border border-champagne/45 text-base text-espresso focus:outline-none focus:border-champagne"
+              placeholder={t.booking.addressPlaceholder}
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
             />
           </div>
 
           <div>
             <label className="block text-xs font-bold text-espresso mb-1">
-              Question or Custom Request
+              {t.booking.modeInquiry}
             </label>
             <textarea
               rows={3}
               value={inquiryMessage}
               onChange={(e) => setInquiryMessage(e.target.value)}
-              placeholder="Tell us quantity, allergies, custom sourcing, or timing questions..."
-              className="w-full p-3.5 rounded-xl bg-cream border border-champagne/45 text-base text-espresso focus:outline-none focus:border-champagne"
+              placeholder={t.booking.notesPlaceholder}
+              className="w-full p-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
             />
           </div>
         </div>
       )}
 
-      {/* BLOCK 3: Lean Lead Capture + Required 3-Channel Reconfirmation */}
-      <div className="space-y-3.5 border-t border-champagne/25 pt-4">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-champagne">
-          Step 2 · Contact &amp; Reconfirmation
-        </div>
-
-        <div>
-          <label htmlFor="guest-name-input" className="block text-xs font-bold text-espresso mb-1">
-            Your Name *
-          </label>
-          <input
-            id="guest-name-input"
-            type="text"
-            required
-            value={guestName}
-            onChange={(e) => setGuestName(e.target.value)}
-            placeholder="Full name or nickname"
-            className="w-full min-h-[44px] px-3.5 rounded-xl bg-cream border border-champagne/45 text-base text-espresso focus:outline-none focus:border-champagne"
-          />
-        </div>
-
-        <div>
-          <label htmlFor="guest-phone-input" className="block text-xs font-bold text-espresso mb-1">
-            WhatsApp / Phone Number *
-          </label>
-          <div className="flex gap-2">
-            <select
-              aria-label="Country dial code"
-              value={countryCode}
-              onChange={(e) => setCountryCode(e.target.value)}
-              className="w-28 min-h-[44px] px-2 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm font-semibold text-espresso focus:outline-none focus:border-champagne shrink-0"
-            >
-              {COUNTRY_CODES.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
+      {/* BLOCK 3: Compact 2-Column Contact + 3-Channel Reconfirmation (No Guest Auth!) */}
+      <div className="space-y-3 border-t border-champagne/25 pt-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label htmlFor="guest-name-input" className="block text-xs font-bold text-espresso mb-1">
+              {t.booking.guestNameLabel} *
+            </label>
             <input
-              id="guest-phone-input"
-              type="tel"
+              id="guest-name-input"
+              type="text"
               required
-              value={phoneInput}
-              onChange={(e) => setPhoneInput(e.target.value)}
-              placeholder="90 412 8821"
-              className="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl bg-cream border border-champagne/45 text-base text-espresso focus:outline-none focus:border-champagne"
+              value={guestName}
+              onChange={(e) => setGuestName(e.target.value)}
+              placeholder={t.booking.guestNamePlaceholder}
+              className="w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
             />
+          </div>
+
+          <div>
+            <label htmlFor="guest-phone-input" className="block text-xs font-bold text-espresso mb-1">
+              {t.booking.contactLabel} *
+            </label>
+            <div className="flex gap-1.5">
+              <select
+                aria-label="Country dial code"
+                value={countryCode}
+                onChange={(e) => setCountryCode(e.target.value)}
+                className="w-24 min-h-[44px] px-1.5 rounded-xl bg-cream border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne shrink-0"
+              >
+                {COUNTRY_CODES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                id="guest-phone-input"
+                type="tel"
+                required
+                value={phoneInput}
+                onChange={(e) => setPhoneInput(e.target.value)}
+                placeholder={t.booking.contactPlaceholder}
+                className="flex-1 min-w-0 min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+              />
+            </div>
           </div>
         </div>
 
         {/* Required 3-Channel Reconfirmation */}
         <div className="space-y-1.5">
-          <div className="text-xs font-bold text-espresso">
-            Preferred Reconfirmation Channel *
-          </div>
+          <div className="text-xs font-bold text-espresso">{t.booking.reconfirmLabel} *</div>
           <div className="grid grid-cols-3 gap-1.5">
             {(
               [
-                { id: 'whatsapp_text', label: 'WhatsApp Text' },
-                { id: 'whatsapp_call', label: 'WhatsApp Call' },
-                { id: 'phone_call', label: 'Phone Call' },
+                { id: 'whatsapp_text', label: t.booking.channelWaText },
+                { id: 'whatsapp_call', label: t.booking.channelWaCall },
+                { id: 'phone_call', label: t.booking.channelPhoneCall },
               ] as const
             ).map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => setReconfirmChannel(opt.id)}
-                className={`min-h-[40px] px-2 rounded-xl border text-[11px] font-bold transition ${
+                className={`min-h-[38px] px-2 rounded-xl border text-[11px] font-bold transition ${
                   reconfirmChannel === opt.id
                     ? 'bg-sunburst border-champagne text-espresso'
                     : 'bg-cream/60 border-champagne/35 text-espresso hover:border-champagne'
@@ -978,14 +1188,14 @@ export function FourBlockBookingForm({
           </div>
         </div>
 
-        {/* Collapsed Optional Preferences & Details */}
+        {/* Collapsed Optional Preferences & Guest Count */}
         <div className="border border-champagne/25 rounded-xl bg-cream/40">
           <button
             type="button"
             onClick={() => setDetailsExpanded((v) => !v)}
             className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold text-espresso"
           >
-            <span>Optional Preferences &amp; Notes</span>
+            <span>{detailsExpanded ? t.booking.hideNoteToggle : t.booking.addNoteToggle}</span>
             {detailsExpanded ? (
               <ChevronUp className="w-4 h-4 text-champagne" />
             ) : (
@@ -996,30 +1206,52 @@ export function FourBlockBookingForm({
           {detailsExpanded && (
             <div className="px-3.5 pb-3.5 space-y-2.5 border-t border-champagne/20 pt-2.5">
               {activeMode === 'booking' && (
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    aria-label="Therapist preference"
-                    value={therapistPref}
-                    onChange={(e) => setTherapistPref(e.target.value)}
-                    className="min-h-[40px] px-2.5 rounded-lg bg-white border border-champagne/40 text-base sm:text-xs font-semibold text-espresso"
-                  >
-                    <option value="Any Available">Any Therapist</option>
-                    <option value="Female Specialist">Female Specialist</option>
-                    <option value="Male Specialist">Male Specialist</option>
-                  </select>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-espresso">{t.booking.guestCountLabel}</span>
+                    <div className="flex items-center gap-1">
+                      {[1, 2, 3, 4, 5, 6].map((cnt) => (
+                        <button
+                          key={cnt}
+                          type="button"
+                          onClick={() => setGuestCount(cnt)}
+                          className={`w-7 h-7 rounded border text-[11px] font-bold tabular-nums transition ${
+                            guestCount === cnt
+                              ? 'bg-espresso border-espresso text-white'
+                              : 'bg-white border-champagne/35 text-espresso'
+                          }`}
+                        >
+                          {cnt === 6 ? '6+' : cnt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-                  {isRosie && (
+                  <div className="grid grid-cols-2 gap-2">
                     <select
-                      aria-label="Massage pressure"
-                      value={pressurePref}
-                      onChange={(e) => setPressurePref(e.target.value)}
-                      className="min-h-[40px] px-2.5 rounded-lg bg-white border border-champagne/40 text-base sm:text-xs font-semibold text-espresso"
+                      aria-label="Therapist preference"
+                      value={therapistPref}
+                      onChange={(e) => setTherapistPref(e.target.value)}
+                      className="min-h-[38px] px-2.5 rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-espresso"
                     >
-                      <option value="Gentle">Gentle Pressure</option>
-                      <option value="Medium">Medium Pressure</option>
-                      <option value="Firm">Firm Pressure</option>
+                      <option value="Any Available">Any Therapist</option>
+                      <option value="Female Specialist">Female Specialist</option>
+                      <option value="Male Specialist">Male Specialist</option>
                     </select>
-                  )}
+
+                    {isRosie && (
+                      <select
+                        aria-label="Massage pressure"
+                        value={pressurePref}
+                        onChange={(e) => setPressurePref(e.target.value)}
+                        className="min-h-[38px] px-2.5 rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-espresso"
+                      >
+                        <option value="Gentle">Gentle Pressure</option>
+                        <option value="Medium">Medium Pressure</option>
+                        <option value="Firm">Firm Pressure</option>
+                      </select>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1028,9 +1260,9 @@ export function FourBlockBookingForm({
                   aria-label="Receipt preference"
                   value={receiptLang}
                   onChange={(e) => setReceiptLang(e.target.value)}
-                  className="w-full min-h-[40px] px-2.5 rounded-lg bg-white border border-champagne/40 text-base sm:text-xs font-semibold text-espresso"
+                  className="w-full min-h-[38px] px-2.5 rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-espresso"
                 >
-                  <option value="English Receipt">English Receipt Included</option>
+                  <option value="English Receipt">English Receipt</option>
                   <option value="Vietnamese VAT Receipt">Vietnamese VAT Invoice</option>
                   <option value="No Paper Receipt">Digital Only</option>
                 </select>
@@ -1040,61 +1272,12 @@ export function FourBlockBookingForm({
                 rows={2}
                 value={guestNote}
                 onChange={(e) => setGuestNote(e.target.value)}
-                placeholder="Flight number, room temperature, allergies, or packaging note..."
-                className="w-full p-2.5 rounded-lg bg-white border border-champagne/40 text-base sm:text-xs text-espresso focus:outline-none focus:border-champagne"
+                placeholder={t.booking.notesPlaceholder}
+                className="w-full p-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
               />
             </div>
           )}
         </div>
-
-        {/* Option 1 (Book as Guest) vs Option 2 (1-Step Sign Up & Book Together) */}
-        {guestSession ? (
-          <div className="rounded-xl bg-cream border border-champagne/35 px-3 py-2 text-xs text-espresso flex items-center gap-2">
-            <UserCheck className="w-4 h-4 text-champagne shrink-0" />
-            <span>
-              Booked with Loyalty Account: <strong>{guestSession.name}</strong>
-            </span>
-          </div>
-        ) : (
-          onSignUpAndBook && (
-            <div className="space-y-2 rounded-xl bg-cream/55 border border-champagne/30 p-3">
-              <label className="flex items-start gap-2.5 cursor-pointer text-xs text-espresso">
-                <input
-                  type="checkbox"
-                  checked={wantsSignUp}
-                  onChange={(e) => setWantsSignUp(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 accent-espresso rounded shrink-0"
-                />
-                <span>
-                  <strong>Optional:</strong> Save my booking history as a Guest Member in 1 step
-                  (otherwise book instantly without an account).
-                </span>
-              </label>
-
-              {wantsSignUp && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                  <input
-                    type="email"
-                    required={wantsSignUp}
-                    value={signupEmail}
-                    onChange={(e) => setSignupEmail(e.target.value)}
-                    placeholder="Email address *"
-                    className="min-h-[42px] px-3 rounded-lg bg-white border border-champagne/40 text-base text-espresso focus:outline-none focus:border-champagne"
-                  />
-                  <input
-                    type="password"
-                    required={wantsSignUp}
-                    minLength={6}
-                    value={signupPassword}
-                    onChange={(e) => setSignupPassword(e.target.value)}
-                    placeholder="Password (6+ chars) *"
-                    className="min-h-[42px] px-3 rounded-lg bg-white border border-champagne/40 text-base text-espresso focus:outline-none focus:border-champagne"
-                  />
-                </div>
-              )}
-            </div>
-          )
-        )}
       </div>
 
       {formError && (
@@ -1106,38 +1289,31 @@ export function FourBlockBookingForm({
         </div>
       )}
 
-      {/* BLOCK 4: Zero-Deposit Submit & Estimate Bar */}
+      {/* BLOCK 4: Submit & Live Estimate */}
       <div className="space-y-2.5 border-t border-champagne/25 pt-4">
         <div className="flex items-center justify-between text-xs">
-          <span className="text-slate font-medium">Estimated Total (Pay Later)</span>
+          <span className="text-slate font-medium">{t.booking.estimatedTotal}</span>
           <span className="text-lg font-bold text-espresso tabular-nums">
-            {activeMode === 'booking'
-              ? formatVND(serviceTotalVnd)
-              : activeMode === 'preorder'
-                ? fulfillmentType === 'crossborder'
-                  ? 'Custom Quote'
-                  : formatVND(productTotalVnd)
-                : 'Custom Quote'}
+            {activeMode === 'inquiry' ||
+            (activeMode === 'preorder' && fulfillmentType === 'crossborder')
+              ? t.common.freeInquiry
+              : cartTotals.displayLabel}
           </span>
         </div>
 
         <button
           type="submit"
           disabled={submitting}
-          className="w-full min-h-[48px] px-5 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-sm shadow-xs transition disabled:opacity-60"
+          className="w-full min-h-[48px] px-5 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-sm shadow-xs transition disabled:opacity-50"
         >
           {submitting
-            ? 'Saving your reference...'
-            : activeMode === 'booking'
-              ? 'Hold Slot Now · Zero Deposit'
+            ? t.booking.submitting
+            : activeMode === 'inquiry'
+              ? t.booking.submitInquiry
               : activeMode === 'preorder'
-                ? 'Reserve Pre-Order · Zero Deposit'
-                : 'Send Direct Inquiry'}
+                ? t.booking.submitPreorder
+                : t.booking.submitBooking}
         </button>
-
-        <p className="text-[11px] text-center text-slate">
-          Instant HVS-XXXXXX receipt · Pay on arrival or Cash on Delivery
-        </p>
       </div>
     </form>
   );

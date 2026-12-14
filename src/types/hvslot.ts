@@ -77,6 +77,17 @@ export interface BookingChangeNote {
   note: string;
 }
 
+export interface BookingCartItem {
+  id: string;
+  kind: 'service' | 'product';
+  refCode: string;
+  name: string;
+  variantLabel: string;
+  unitPrice: number;
+  quantity: number;
+  lineTotal: number;
+}
+
 export interface BookingRecord {
   code: string;
   refCode?: string;
@@ -92,6 +103,8 @@ export interface BookingRecord {
   mode?: BookingIntentMode;
   type: BookingType;
   item: string;
+  items?: BookingCartItem[];
+  estimatedTotal?: number;
   productRefCode?: string;
   options?: string;
   guestCount?: number;
@@ -135,17 +148,44 @@ export interface BrandThemeTokens {
   slateHex: string;
 }
 
+export type CatalogStockStatus = 'available' | 'limited' | 'sold_out' | 'hidden';
+export type CatalogCurrency = 'VND' | 'USD';
+
+export interface LocalizedCatalogText {
+  name?: string;
+  subtitle?: string;
+  description?: string;
+  highlights?: string[];
+}
+
 export interface BrandServiceItem {
   id: string;
+  refCode?: string;
   name: string;
+  subtitle?: string;
   category: string;
   description: string;
+  highlights?: string[];
   durationMins: number;
   priceVnd: number;
+  currency?: CatalogCurrency;
   variants?: { label: string; durationMins: number; priceVnd: number }[];
   badge?: string;
   imageUrl?: string;
+  stockStatus?: CatalogStockStatus;
+  featured?: boolean;
+  sortOrder?: number;
+  name_vi?: string;
+  description_vi?: string;
+  i18n?: Partial<Record<LangCode, LocalizedCatalogText>>;
   isActive?: boolean;
+}
+
+export interface BrandProductVariant {
+  label: string;
+  priceVnd: number;
+  option1?: string;
+  option2?: string;
 }
 
 export interface BrandProductItem {
@@ -154,15 +194,25 @@ export interface BrandProductItem {
   category: string;
   partnerOrigin: string;
   name: string;
+  subtitle?: string;
   description: string;
+  highlights?: string[];
   basePriceVnd: number;
+  currency?: CatalogCurrency;
   spec1Label: string;
   spec1Opts: string[];
   defaultSpec1: string;
   spec2Label: string;
   spec2Opts: { label: string; deltaPriceVnd: number }[];
+  variants?: BrandProductVariant[];
   badge?: string;
   imageUrl?: string;
+  stockStatus?: CatalogStockStatus;
+  featured?: boolean;
+  sortOrder?: number;
+  name_vi?: string;
+  description_vi?: string;
+  i18n?: Partial<Record<LangCode, LocalizedCatalogText>>;
   isActive?: boolean;
 }
 
@@ -173,9 +223,12 @@ export interface BrandFaqItem {
 
 export interface BrandBusinessInfo {
   tagline: string;
+  tagline_vi?: string;
   location: string;
+  city?: string;
   districtOrArea?: string;
   hours: string;
+  hours_vi?: string;
   highlightBadge?: string;
   whatsapp: string;
   zalo?: string;
@@ -183,11 +236,16 @@ export interface BrandBusinessInfo {
   email: string;
   website?: string;
   contactPageUrl?: string;
+  seoTitle?: string;
   seoDescription?: string;
+  keywords?: string;
   trustPillars: string[];
   faqs: BrandFaqItem[];
+  faqs_i18n?: Partial<Record<LangCode, BrandFaqItem[]>>;
   howToSteps?: string[];
   shippingPolicyNote?: string;
+  shippingPolicyNote_vi?: string;
+  i18n?: Partial<Record<LangCode, { tagline?: string; hours?: string; shippingPolicyNote?: string }>>;
 }
 
 export type BrandTeamRole = 'primary_owner' | 'brand_admin' | 'staff';
@@ -237,6 +295,11 @@ export interface BrandDocument {
   };
   reviewMode: ReviewMode;
   googleMapsReviewUrl: string;
+  notificationSettings?: {
+    soundEnabled?: boolean;
+    desktopEnabled?: boolean;
+    webhookEmail?: string;
+  };
   updatedAt?: string;
 }
 
@@ -270,6 +333,9 @@ export interface GuestChatThread {
   bookingCode?: string;
   status: 'open' | 'resolved';
   unreadForStaff: boolean;
+  needsHumanReply?: boolean;
+  agentPaused?: boolean;
+  lang?: LangCode;
   lastMessagePreview: string;
   lastMessageAt: string;
   createdAt: string;
@@ -281,6 +347,19 @@ export interface GuestChatThreadMessage {
   sender: 'guest' | 'bot' | 'staff';
   text: string;
   authorUid?: string;
+  createdAt: string;
+}
+
+export interface BrandNotificationRecord {
+  id: string;
+  brandSlug: string;
+  ownerUid?: string;
+  threadId: string;
+  guestName: string;
+  guestContact?: string;
+  messagePreview: string;
+  type: 'new_message' | 'escalation' | 'booking_alert';
+  read: boolean;
   createdAt: string;
 }
 

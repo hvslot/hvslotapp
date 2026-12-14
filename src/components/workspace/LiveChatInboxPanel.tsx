@@ -1,16 +1,25 @@
 import { useEffect, useState } from 'react';
 import {
+  BellRing,
+  Bot,
   CheckCircle2,
   Loader2,
   MessageCircle,
+  PauseCircle,
+  PlayCircle,
   RefreshCw,
   Send,
+  Sparkles,
 } from 'lucide-react';
+import { buildWhatsAppReconfirmUrl } from '../../services/bookingService';
 import {
   fetchBrandChatThreadsFromFirebase,
   markChatThreadReadOrResolvedInFirebase,
   sendGuestChatThreadMessage,
+  subscribeToAdminChatThreads,
+  subscribeToBrandChatThreads,
   subscribeToThreadMessages,
+  toggleThreadAgentPaused,
 } from '../../services/chatService';
 import type {
   BookingRecord,
@@ -21,20 +30,26 @@ import type {
 
 interface LiveChatInboxPanelProps {
   brandDoc: BrandDocument;
+  brandDocsMap?: Record<string, BrandDocument>;
+  isPlatformAdminMode?: boolean;
+  initialThreadId?: string | null;
   bookings: BookingRecord[];
-  onOpenBookingDrawer: (booking: BookingRecord) => void;
+  onOpenBookingDrawer?: (booking: BookingRecord) => void;
   onThreadsUpdated?: (unreadCount: number) => void;
 }
 
 export function LiveChatInboxPanel({
   brandDoc,
+  brandDocsMap,
+  isPlatformAdminMode = false,
+  initialThreadId = null,
   bookings,
   onOpenBookingDrawer,
   onThreadsUpdated,
 }: LiveChatInboxPanelProps) {
   const [threads, setThreads] = useState<GuestChatThread[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(initialThreadId);
   const [messages, setMessages] = useState<GuestChatThreadMessage[]>([]);
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
@@ -42,11 +57,13 @@ export function LiveChatInboxPanel({
   const loadThreads = async () => {
     setLoading(true);
     try {
-      const list = await fetchBrandChatThreadsFromFirebase(brandDoc.brandSlug);
-      setThreads(list);
-      onThreadsUpdated?.(list.filter((t) => t.unreadForStaff).length);
-      if (!selectedThreadId && list.length > 0) {
-        setSelectedThreadId(list[0].id);
+      if (!isPlatformAdminMode) {
+        const list = await fetchBrandChatThreadsFromFirebase(brandDoc.brandSlug);
+        setThreads(list);
+        onThreadsUpdated?.(list.filter((t) => t.unreadForStaff).length);
+        if (!selectedThreadId && list.length > 0) {
+          setSelectedThreadId(initialThreadId || list[0].id);
+        }
       }
     } finally {
       setLoading(false);
@@ -54,23 +71,53 @@ export function LiveChatInboxPanel({
   };
 
   useEffect(() => {
-    void loadThreads();
-  }, [brandDoc.brandSlug]);
+    if (initialThreadId) {
+      setSelectedThreadId(initialThreadId);
+    }
+  }, [initialThreadId]);
 
   useEffect(() => {
-    if (!selectedThreadId) {
+    setLoading(true);
+    const unsub = isPlatformAdminMode
+      ? subscribeToAdminChatThreads((list) => {
+          setThreads(list);
+          setLoading(false);
+          onThreadsUpdated?.(list.filter((t) => t.unreadForStaff).length);
+          setSelectedThreadId((prev) => prev || initialThreadId || list[0]?.id || null);
+        })
+      : subscribeToBrandChatThreads(brandDoc.brandSlug, (list) => {
+          setThreads(list);
+          setLoading(false);
+          onThreadsUpdated?.(list.filter((t) => t.unreadForStaff).length);
+          setSelectedThreadId((prev) => prev || initialThreadId || list[0]?.id || null);
+        });
+
+    if (!isPlatformAdminMode) {
+      void loadThreads();
+    }
+
+    return () => unsub();
+  }, [brandDoc.brandSlug, isPlatformAdminMode]);
+
+  const activeThread =
+    threads.find((t) => t.id === selectedThreadId) || threads[0] || null;
+  const activeBrandSlug = activeThread?.brandSlug || brandDoc.brandSlug;
+  const activeTargetDoc =
+    (activeThread && brandDocsMap?.[activeThread.brandSlug]) || brandDoc;
+
+  useEffect(() => {
+    if (!activeThread) {
       setMessages([]);
       return;
     }
     const unsub = subscribeToThreadMessages(
-      brandDoc.brandSlug,
-      selectedThreadId,
+      activeThread.brandSlug,
+      activeThread.id,
       (msgs) => setMessages(msgs)
     );
     return () => unsub();
-  }, [brandDoc.brandSlug, selectedThreadId]);
+  }, [activeThread?.brandSlug, activeThread?.id]);
 
-  const activeThread = threads.find((t) => t.id === selectedThreadId) || null;
   const bookingThreads = bookings.filter((b) => b.messages.length > 0 || b.unreadForStaff);
 
   const handleSelectThread = (thread: GuestChatThread) => {
@@ -79,8 +126,10 @@ export function LiveChatInboxPanel({
       setThreads((prev) =>
         prev.map((t) => (t.id === thread.id ? { ...t, unreadForStaff: false } : t))
       );
-      onThreadsUpdated?.(threads.filter((t) => t.id !== thread.id && t.unreadForStaff).length);
-      void markChatThreadReadOrResolvedInFirebase(brandDoc.brandSlug, thread.id, {
+      onThreadsUpdated?.(
+        threads.filter((t) => t.id !== thread.id && t.unreadForStaff).length
+      );
+      void markChatThreadReadOrResolvedInFirebase(thread.brandSlug, thread.id, {
         unreadForStaff: false,
       });
     }
@@ -89,12 +138,23 @@ export function LiveChatInboxPanel({
   const handleToggleResolved = async (thread: GuestChatThread) => {
     const nextStatus = thread.status === 'resolved' ? 'open' : 'resolved';
     setThreads((prev) =>
-      prev.map((t) => (t.id === thread.id ? { ...t, status: nextStatus } : t))
+      prev.map((t) =>
+        t.id === thread.id ? { ...t, status: nextStatus, needsHumanReply: false } : t
+      )
     );
-    await markChatThreadReadOrResolvedInFirebase(brandDoc.brandSlug, thread.id, {
+    await markChatThreadReadOrResolvedInFirebase(thread.brandSlug, thread.id, {
       status: nextStatus,
       unreadForStaff: false,
+      needsHumanReply: false,
     });
+  };
+
+  const handleToggleAgentPaused = async (thread: GuestChatThread) => {
+    const nextPaused = !thread.agentPaused;
+    setThreads((prev) =>
+      prev.map((t) => (t.id === thread.id ? { ...t, agentPaused: nextPaused } : t))
+    );
+    await toggleThreadAgentPaused(thread.brandSlug, thread.id, nextPaused);
   };
 
   const handleSendReply = async (e: React.FormEvent) => {
@@ -105,7 +165,7 @@ export function LiveChatInboxPanel({
       const text = replyText.trim();
       setReplyText('');
       await sendGuestChatThreadMessage({
-        brandDoc,
+        brandDoc: activeTargetDoc,
         threadId: activeThread.id,
         text,
         sender: 'staff',
@@ -116,6 +176,7 @@ export function LiveChatInboxPanel({
             ? {
                 ...t,
                 unreadForStaff: false,
+                needsHumanReply: false,
                 lastMessagePreview: text,
                 lastMessageAt: new Date().toISOString(),
               }
@@ -127,34 +188,56 @@ export function LiveChatInboxPanel({
     }
   };
 
+  const activeWhatsAppUrl = activeThread
+    ? buildWhatsAppReconfirmUrl(
+        activeThread.guestContact ||
+          activeTargetDoc.businessInfo.whatsapp ||
+          activeTargetDoc.businessInfo.phone,
+        `Hi ${activeThread.guestName}, following up from ${activeTargetDoc.businessName} (${activeThread.brandSlug}.hvslot.com).`
+      )
+    : '';
+
   return (
     <div className="space-y-5">
       <div className="bg-white rounded-2xl border border-champagne/60 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-espresso">
-            Live Public Storefront Chat Inbox
+            {isPlatformAdminMode
+              ? 'Platform-Wide Live Visitor Chat Inbox'
+              : 'Live Public Storefront Chat Inbox'}
           </h2>
           <p className="text-xs text-slate mt-0.5">
-            Messages sent by visitors on{' '}
-            <span className="font-mono text-espresso">{brandDoc.brandSlug}.hvslot.com</span>{' '}
-            via anonymous guest chat sync here in real time.
+            {isPlatformAdminMode ? (
+              'Real-time visitor chats and AI escalations across all brand storefronts.'
+            ) : (
+              <>
+                Real-time Gemini Concierge chats from{' '}
+                <span className="font-mono text-espresso">{brandDoc.brandSlug}.hvslot.com</span>.
+                Staff replies auto-clear escalations.
+              </>
+            )}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadThreads()}
-          className="px-3.5 min-h-[38px] rounded-xl bg-cream border border-champagne/55 text-xs font-bold text-espresso inline-flex items-center gap-1.5 hover:border-champagne"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 text-champagne ${loading ? 'animate-spin' : ''}`} />
-          <span>Refresh Inbox</span>
-        </button>
+        {!isPlatformAdminMode && (
+          <button
+            type="button"
+            onClick={() => void loadThreads()}
+            className="px-3.5 min-h-[38px] rounded-xl bg-cream border border-champagne/55 text-xs font-bold text-espresso inline-flex items-center gap-1.5 hover:border-champagne"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-champagne ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh Inbox</span>
+          </button>
+        )}
       </div>
 
       {/* Live Firestore Chat Threads Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <div className="lg:col-span-5 bg-white rounded-2xl border border-champagne/60 overflow-hidden">
-          <div className="px-4 py-3 bg-cream/65 border-b border-champagne/25 text-xs font-bold text-espresso">
-            Visitor Chat Threads ({threads.length})
+          <div className="px-4 py-3 bg-cream/65 border-b border-champagne/25 text-xs font-bold text-espresso flex items-center justify-between">
+            <span>Visitor Chat Threads ({threads.length})</span>
+            <span className="text-[11px] font-semibold text-champagne">
+              {threads.filter((t) => t.needsHumanReply).length} Needs Human
+            </span>
           </div>
           {loading ? (
             <div className="p-8 text-center text-xs text-slate inline-flex items-center justify-center gap-2 w-full">
@@ -163,16 +246,22 @@ export function LiveChatInboxPanel({
             </div>
           ) : threads.length === 0 ? (
             <div className="p-6 text-center text-xs text-slate leading-relaxed">
-              No public visitor chat threads yet for{' '}
-              <span className="font-mono text-espresso">{brandDoc.brandSlug}.hvslot.com</span>.
+              No public visitor chat threads yet
+              {!isPlatformAdminMode && (
+                <>
+                  {' '}
+                  for <span className="font-mono text-espresso">{brandDoc.brandSlug}.hvslot.com</span>
+                </>
+              )}
+              .
             </div>
           ) : (
             <div className="divide-y divide-champagne/20 max-h-[460px] overflow-y-auto">
               {threads.map((t) => {
-                const isSelected = selectedThreadId === t.id;
+                const isSelected = activeThread?.id === t.id && activeThread.brandSlug === t.brandSlug;
                 return (
                   <button
-                    key={t.id}
+                    key={`${t.brandSlug}:${t.id}`}
                     type="button"
                     onClick={() => handleSelectThread(t)}
                     className={`w-full text-left px-4 py-3 transition ${
@@ -182,14 +271,31 @@ export function LiveChatInboxPanel({
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-xs text-espresso truncate">
                         {t.guestName}
+                        {isPlatformAdminMode && (
+                          <span className="ml-1.5 font-mono text-[10px] text-champagne">
+                            [{t.brandSlug}]
+                          </span>
+                        )}
                       </span>
-                      <span className="text-[10px] font-bold uppercase text-champagne shrink-0">
-                        {t.unreadForStaff ? 'Unread' : t.status}
-                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {t.needsHumanReply && (
+                          <span className="px-1.5 py-0.5 rounded bg-espresso text-sunburst text-[9px] font-bold uppercase">
+                            Needs Human
+                          </span>
+                        )}
+                        <span className="text-[10px] font-bold uppercase text-champagne">
+                          {t.unreadForStaff ? 'Unread' : t.status}
+                        </span>
+                      </div>
                     </div>
-                    {t.guestContact && (
-                      <div className="text-[11px] text-slate">{t.guestContact}</div>
-                    )}
+                    <div className="flex items-center justify-between gap-2 mt-0.5 text-[11px] text-slate">
+                      <span className="truncate">{t.guestContact || 'Anonymous visitor'}</span>
+                      {t.lang && (
+                        <span className="font-mono uppercase text-[10px] text-champagne shrink-0">
+                          {t.lang}
+                        </span>
+                      )}
+                    </div>
                     <p className="text-[11px] text-slate truncate mt-1">
                       {t.lastMessagePreview || 'Started chat'}
                     </p>
@@ -200,30 +306,82 @@ export function LiveChatInboxPanel({
           )}
         </div>
 
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-champagne/60 overflow-hidden flex flex-col min-h-[380px]">
+        <div className="lg:col-span-7 bg-white rounded-2xl border border-champagne/60 overflow-hidden flex flex-col min-h-[400px]">
           {activeThread ? (
             <>
-              <div className="px-4 py-3 bg-cream/65 border-b border-champagne/25 flex items-center justify-between gap-3">
+              <div className="px-4 py-3 bg-cream/65 border-b border-champagne/25 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="min-w-0">
-                  <div className="text-sm font-bold text-espresso truncate">
-                    {activeThread.guestName}
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-bold text-espresso truncate">
+                      {activeThread.guestName}
+                    </span>
+                    {activeThread.needsHumanReply && (
+                      <span className="px-2 py-0.5 rounded bg-espresso text-sunburst text-[10px] font-bold inline-flex items-center gap-1">
+                        <BellRing className="w-3 h-3" />
+                        <span>Needs Human Reply</span>
+                      </span>
+                    )}
                   </div>
                   <div className="text-[11px] text-slate truncate">
+                    {activeBrandSlug}.hvslot.com ·{' '}
                     {activeThread.guestContact || 'Anonymous storefront visitor'}
                     {activeThread.bookingCode ? ` · Ref: ${activeThread.bookingCode}` : ''}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleToggleResolved(activeThread)}
-                  className="px-3 min-h-[34px] rounded-xl bg-white border border-champagne/55 text-xs font-bold text-espresso inline-flex items-center gap-1.5 hover:bg-cream shrink-0"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5 text-champagne" />
-                  <span>
-                    {activeThread.status === 'resolved' ? 'Reopen Thread' : 'Mark Resolved'}
-                  </span>
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleAgentPaused(activeThread)}
+                    className={`px-2.5 min-h-[32px] rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 transition ${
+                      activeThread.agentPaused
+                        ? 'bg-sunburst/45 border-champagne text-espresso'
+                        : 'bg-white border-champagne/55 text-espresso hover:bg-cream'
+                    }`}
+                  >
+                    {activeThread.agentPaused ? (
+                      <>
+                        <PlayCircle className="w-3.5 h-3.5 text-espresso" />
+                        <span>Resume AI Agent</span>
+                      </>
+                    ) : (
+                      <>
+                        <PauseCircle className="w-3.5 h-3.5 text-champagne" />
+                        <span>Pause AI</span>
+                      </>
+                    )}
+                  </button>
+
+                  {activeWhatsAppUrl && (
+                    <a
+                      href={activeWhatsAppUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 min-h-[32px] rounded-xl bg-white border border-champagne/55 text-[11px] font-bold text-espresso inline-flex items-center gap-1 hover:bg-cream"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 text-champagne" />
+                      <span>Continue on WhatsApp</span>
+                    </a>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleResolved(activeThread)}
+                    className="px-2.5 min-h-[32px] rounded-xl bg-white border border-champagne/55 text-[11px] font-bold text-espresso inline-flex items-center gap-1 hover:bg-cream"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5 text-champagne" />
+                    <span>
+                      {activeThread.status === 'resolved' ? 'Reopen' : 'Mark Resolved'}
+                    </span>
+                  </button>
+                </div>
               </div>
+
+              {activeThread.agentPaused && (
+                <div className="px-4 py-2 bg-sunburst/20 border-b border-champagne/30 text-[11px] font-semibold text-espresso flex items-center gap-1.5">
+                  <Bot className="w-3.5 h-3.5 text-champagne shrink-0" />
+                  <span>AI Concierge paused on this thread — only human staff replies will be sent.</span>
+                </div>
+              )}
 
               <div className="flex-1 p-4 space-y-2.5 overflow-y-auto max-h-[340px] bg-cream/35">
                 {messages.length === 0 ? (
@@ -240,7 +398,7 @@ export function LiveChatInboxPanel({
                         className={`flex flex-col ${isStaff ? 'items-end' : 'items-start'}`}
                       >
                         <div
-                          className={`max-w-[85%] rounded-xl px-3 py-2 text-xs ${
+                          className={`max-w-[85%] rounded-xl px-3 py-2 text-xs leading-relaxed ${
                             isStaff
                               ? 'bg-sunburst/35 border border-champagne/55 text-espresso'
                               : isBot
@@ -248,10 +406,19 @@ export function LiveChatInboxPanel({
                                 : 'bg-white border border-champagne/45 text-espresso'
                           }`}
                         >
-                          <div className="text-[10px] font-bold text-champagne mb-0.5">
-                            {isStaff ? 'Your Team' : isBot ? 'Instant FAQ Reply' : activeThread.guestName}
+                          <div className="text-[10px] font-bold text-champagne mb-0.5 inline-flex items-center gap-1">
+                            {isStaff ? (
+                              <span>Your Team</span>
+                            ) : isBot ? (
+                              <>
+                                <Sparkles className="w-3 h-3" />
+                                <span>AI Concierge</span>
+                              </>
+                            ) : (
+                              <span>{activeThread.guestName}</span>
+                            )}
                           </div>
-                          {m.text}
+                          <div>{m.text}</div>
                         </div>
                       </div>
                     );
@@ -267,7 +434,7 @@ export function LiveChatInboxPanel({
                   type="text"
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
-                  placeholder="Write a reply as staff..."
+                  placeholder="Write a direct reply as staff..."
                   className="flex-1 h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
                 />
                 <button
@@ -290,7 +457,7 @@ export function LiveChatInboxPanel({
       </div>
 
       {/* Booking-Linked Message Threads Shortcut */}
-      {bookingThreads.length > 0 && (
+      {bookingThreads.length > 0 && onOpenBookingDrawer && (
         <div className="bg-white rounded-2xl border border-champagne/55 p-4 space-y-3">
           <div className="text-xs font-bold text-espresso">
             Booking-Linked Guest Chats ({bookingThreads.length})

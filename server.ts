@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { GoogleGenAI, Type } from '@google/genai';
 
 const PORT = Number(process.env.PORT || 3000);
 const UPLOADS_DIR = path.resolve(process.cwd(), '.hvslot-uploads');
@@ -11,6 +12,58 @@ const ALLOWED_FOLDERS = new Set(['logos', 'catalog', 'attachments', 'general']);
 
 const DEFAULT_R2_UPLOAD_URL = 'https://media.hvslot.com/upload';
 const DEFAULT_R2_PUBLIC_BASE_URL = 'https://media.hvslot.com';
+
+interface FirebaseAppletConfigFile {
+  projectId?: string;
+  firestoreDatabaseId?: string;
+}
+
+function loadFirebaseAppletConfig(): FirebaseAppletConfigFile {
+  try {
+    const raw = fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8');
+    return JSON.parse(raw) as FirebaseAppletConfigFile;
+  } catch {
+    return {};
+  }
+}
+
+function decodeFirestoreValue(val: unknown): unknown {
+  if (!val || typeof val !== 'object') return undefined;
+  const v = val as Record<string, unknown>;
+  if ('stringValue' in v) return String(v.stringValue ?? '');
+  if ('booleanValue' in v) return Boolean(v.booleanValue);
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('timestampValue' in v) return String(v.timestampValue ?? '');
+  if ('nullValue' in v) return null;
+  if ('arrayValue' in v) {
+    const arr = (v.arrayValue as { values?: unknown[] })?.values;
+    return Array.isArray(arr) ? arr.map(decodeFirestoreValue) : [];
+  }
+  if ('mapValue' in v) {
+    const fields = (v.mapValue as { fields?: Record<string, unknown> })?.fields || {};
+    const out: Record<string, unknown> = {};
+    Object.entries(fields).forEach(([k, child]) => {
+      out[k] = decodeFirestoreValue(child);
+    });
+    return out;
+  }
+  return undefined;
+}
+
+function maskContactForPublicTracker(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '****';
+  if (trimmed.includes('@')) {
+    const [local, domain] = trimmed.split('@');
+    return `${(local || '').slice(0, 2)}***@${domain || '***'}`;
+  }
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length >= 4) {
+    return `***${digits.slice(-4)}`;
+  }
+  return '****';
+}
 
 function isPlaceholderR2(val: string): boolean {
   return (
@@ -97,6 +150,276 @@ async function startServer() {
       r2UploadUrl: cfg.uploadUrl,
       r2PublicBaseUrl: cfg.publicBaseUrl,
     });
+  });
+
+  // Grounded Gemini 4 Hydrogen Live Chat Concierge endpoint
+  app.post('/api/chat', express.json({ limit: '1mb' }), async (req: Request, res: Response) => {
+    try {
+      const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+      if (!apiKey) {
+        res.status(503).json({
+          error: 'GEMINI_API_KEY is not configured on this server.',
+        });
+        return;
+      }
+
+      const body = (req.body || {}) as {
+        brandSlug?: string;
+        brandName?: string;
+        businessInfo?: Record<string, unknown>;
+        services?: Record<string, unknown>[];
+        products?: Record<string, unknown>[];
+        message?: string;
+        guestName?: string;
+        history?: { sender?: string; text?: string }[];
+        lang?: string;
+      };
+
+      const message = String(body.message || '').trim().slice(0, 1200);
+      if (!message) {
+        res.status(400).json({ error: 'Message text is required.' });
+        return;
+      }
+
+      const langCode = ['en', 'vi', 'ko', 'ja'].includes(String(body.lang || ''))
+        ? String(body.lang)
+        : 'en';
+      const langLabel =
+        langCode === 'vi'
+          ? 'Vietnamese'
+          : langCode === 'ko'
+            ? 'Korean'
+            : langCode === 'ja'
+              ? 'Japanese'
+              : 'English';
+
+      const brandName = String(body.brandName || body.brandSlug || 'HVSlot Partner').slice(0, 120);
+      const info = body.businessInfo || {};
+      const servicesList = Array.isArray(body.services)
+        ? body.services
+            .filter((s) => s && s.isActive !== false && s.stockStatus !== 'hidden')
+            .slice(0, 30)
+            .map((s) => ({
+              refCode: s.refCode || s.id,
+              name: s.name,
+              category: s.category,
+              durationMins: s.durationMins,
+              priceVnd: s.priceVnd,
+              stockStatus: s.stockStatus || 'available',
+              variants: s.variants,
+              description: s.description,
+            }))
+        : [];
+      const productsList = Array.isArray(body.products)
+        ? body.products
+            .filter((p) => p && p.isActive !== false && p.stockStatus !== 'hidden')
+            .slice(0, 30)
+            .map((p) => ({
+              refCode: p.refCode || p.id,
+              name: p.name,
+              category: p.category,
+              partnerOrigin: p.partnerOrigin,
+              basePriceVnd: p.basePriceVnd,
+              stockStatus: p.stockStatus || 'available',
+              spec1Label: p.spec1Label,
+              spec1Opts: p.spec1Opts,
+              spec2Label: p.spec2Label,
+              spec2Opts: p.spec2Opts,
+              variants: p.variants,
+              description: p.description,
+            }))
+        : [];
+
+      const historySummary = Array.isArray(body.history)
+        ? body.history
+            .slice(-8)
+            .map((h) => `${h.sender === 'guest' ? 'Guest' : 'Concierge'}: ${String(h.text || '').slice(0, 400)}`)
+            .join('\n')
+        : '';
+
+      const systemInstruction = [
+        `You are the polite, concise live concierge assistant for "${brandName}" on HVSlot.`,
+        `Reply strictly in ${langLabel}. Keep replies practical, warm, and concise (2-4 short sentences max).`,
+        `Never invent prices, discounts, services, products, or hours that are not present in the Brand Grounding JSON below.`,
+        `Key HVSlot rules: zero online prepayment or deposit required for standard bookings/COD pre-orders; guests pay upon arrival or Cash on Delivery (Vietnam COD); for international shipping or custom corporate sourcing, invite the guest to submit a Global Inquiry or connect with human staff.`,
+        `Set shouldEscalate=true ONLY if the guest explicitly requests human staff/manager, reports an issue/complaint, asks for custom bulk/international pricing not listed, or asks a question the grounding data cannot confirm.`,
+        `Provide 2 or 3 ultra-short suggested follow-up chips (<= 5 words each) in ${langLabel}.`,
+        `Brand Grounding JSON:\n${JSON.stringify({
+          brandName,
+          hours: info.hours,
+          location: info.location,
+          districtOrArea: info.districtOrArea,
+          whatsapp: info.whatsapp,
+          phone: info.phone,
+          email: info.email,
+          shippingPolicyNote: info.shippingPolicyNote,
+          trustPillars: info.trustPillars,
+          faqs: info.faqs,
+          services: servicesList,
+          products: productsList,
+        })}`,
+      ].join('\n\n');
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      const promptContent = historySummary
+        ? `Recent conversation:\n${historySummary}\n\nLatest guest message (${String(body.guestName || 'Guest')}): ${message}`
+        : `Guest (${String(body.guestName || 'Guest')}) asks: ${message}`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: promptContent,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              reply: {
+                type: Type.STRING,
+                description: `Concise grounded answer in ${langLabel}.`,
+              },
+              suggestedChips: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: `2-3 short follow-up prompt chips in ${langLabel}.`,
+              },
+              shouldEscalate: {
+                type: Type.BOOLEAN,
+                description: 'True when human staff follow-up is requested or needed.',
+              },
+            },
+            required: ['reply', 'suggestedChips', 'shouldEscalate'],
+          },
+        },
+      });
+
+      const rawText = (response.text || '').trim();
+      let parsed: { reply?: string; suggestedChips?: unknown[]; shouldEscalate?: boolean } = {};
+      try {
+        parsed = JSON.parse(rawText) as typeof parsed;
+      } catch {
+        parsed = { reply: rawText, suggestedChips: [], shouldEscalate: false };
+      }
+
+      const replyText = String(parsed.reply || '').trim();
+      if (!replyText) {
+        res.status(502).json({ error: 'Gemini returned an empty response.' });
+        return;
+      }
+
+      const chips = Array.isArray(parsed.suggestedChips)
+        ? parsed.suggestedChips
+            .map((c) => String(c || '').trim().slice(0, 48))
+            .filter(Boolean)
+            .slice(0, 3)
+        : [];
+
+      res.status(200).json({
+        reply: replyText.slice(0, 1200),
+        suggestedChips: chips,
+        shouldEscalate: Boolean(parsed.shouldEscalate),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Live concierge request failed.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  // Privacy-hardened booking status lookup (requires BOTH HVS-XXXXXX + last 4 phone digits)
+  app.post('/api/track', express.json({ limit: '16kb' }), async (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as { code?: string; phoneLast4?: string; brandSlug?: string };
+      const code = String(body.code || '').trim().toUpperCase();
+      const phoneLast4 = String(body.phoneLast4 || '').replace(/\D/g, '');
+      const requestedBrand = body.brandSlug ? sanitizeSlug(String(body.brandSlug)) : '';
+
+      if (!/^HVS-\d{6}$/.test(code)) {
+        res.status(400).json({ error: 'Enter a valid booking code (HVS-XXXXXX).' });
+        return;
+      }
+      if (!/^\d{4}$/.test(phoneLast4)) {
+        res.status(400).json({ error: 'Enter the last 4 digits of the booking phone or WhatsApp.' });
+        return;
+      }
+
+      const fbCfg = loadFirebaseAppletConfig();
+      if (!fbCfg.projectId || !fbCfg.firestoreDatabaseId) {
+        res.status(503).json({ error: 'Firebase configuration unavailable on server.' });
+        return;
+      }
+
+      const restUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        fbCfg.projectId
+      )}/databases/${encodeURIComponent(fbCfg.firestoreDatabaseId)}/documents/bookings/${encodeURIComponent(
+        code
+      )}`;
+      const headers: Record<string, string> = {};
+      if (req.headers.authorization) {
+        headers.Authorization = String(req.headers.authorization);
+      }
+
+      const fbRes = await fetch(restUrl, { headers });
+      if (fbRes.status === 404) {
+        res.status(404).json({ error: `Booking ${code} was not found.` });
+        return;
+      }
+      if (!fbRes.ok) {
+        res.status(fbRes.status).json({ error: 'Could not verify booking right now.' });
+        return;
+      }
+
+      const docJson = (await fbRes.json()) as { fields?: Record<string, unknown> };
+      const data: Record<string, unknown> = {};
+      Object.entries(docJson.fields || {}).forEach(([k, val]) => {
+        data[k] = decodeFirestoreValue(val);
+      });
+
+      if (requestedBrand && String(data.brandSlug || '') !== requestedBrand) {
+        res.status(404).json({ error: `Booking ${code} does not belong to this brand.` });
+        return;
+      }
+
+      const storedDigits = String(data.contact || '').replace(/\D/g, '');
+      if (storedDigits.length < 4 || storedDigits.slice(-4) !== phoneLast4) {
+        res.status(403).json({ error: 'Verification failed: phone last 4 digits do not match.' });
+        return;
+      }
+
+      const fullGuestName = String(data.guestName || 'Guest').trim();
+      const guestFirstName = fullGuestName.split(/\s+/)[0] || 'Guest';
+
+      res.status(200).json({
+        code: String(data.code || code),
+        refCode: String(data.refCode || code),
+        brandSlug: String(data.brandSlug || ''),
+        guestFirstName,
+        maskedContact: maskContactForPublicTracker(String(data.contact || '')),
+        type: data.type === 'Pre-Order' ? 'Pre-Order' : 'Service',
+        mode: data.mode || 'booking',
+        item: String(data.item || ''),
+        items: Array.isArray(data.items) ? data.items : undefined,
+        estimatedTotal: typeof data.estimatedTotal === 'number' ? data.estimatedTotal : undefined,
+        total: String(data.total || ''),
+        datetime: String(data.datetime || ''),
+        status: String(data.status || 'Pending'),
+        visits: Number(data.visits || 1),
+        reconfirmChannel: data.reconfirmChannel,
+        confirmedTimeWindow: data.confirmedTimeWindow ? String(data.confirmedTimeWindow) : undefined,
+        assignedStaff: data.assignedStaff ? String(data.assignedStaff) : undefined,
+        assignedStationOrTable: data.assignedStationOrTable
+          ? String(data.assignedStationOrTable)
+          : undefined,
+        messages: Array.isArray(data.messages) ? data.messages : [],
+        attachments: Array.isArray(data.attachments) ? data.attachments : [],
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Tracker lookup failed.';
+      res.status(500).json({ error: msg });
+    }
   });
 
   // Multipart upload route: forwards to Cloudflare R2 Worker (media.hvslot.com/upload)

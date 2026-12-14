@@ -1,10 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
+  Bell,
+  BellOff,
   Building2,
   Check,
   FileSpreadsheet,
   Lock,
+  MessageCircle,
+  Package,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -13,21 +17,37 @@ import {
   UserMinus,
   UserPlus,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
+import { buildDefaultBrandDocument } from '../services/catalogService';
+import {
+  markBrandNotificationRead,
+  playNotificationChime,
+  subscribeToAdminChatThreads,
+  subscribeToAdminNotifications,
+  triggerDesktopNotification,
+} from '../services/chatService';
 import { buildAdminPlatformSheetRows, buildBookingSheetRows } from '../services/googleSheets';
+import { fetchBrandMediaFromFirebase } from '../services/hvslotFirestore';
 import { buildPrivateWorkspaceUrl, buildPublicBrandUrl } from '../services/hvslotStore';
 import type {
   AdminInviteRecord,
   AdminProfile,
   BookingRecord,
   BookingStatus,
+  BrandDocument,
+  BrandMediaRecord,
+  BrandNotificationRecord,
   BrandPublishStatus,
   BrandTeamRole,
   BrandTemplateId,
   BusinessProfile,
+  GuestChatThread,
   GuestProfile,
   GuestReview,
+  MediaAttachment,
   MemberFollowUpRecord,
   RegisteredUserSummary,
   SubdomainStatus,
@@ -38,6 +58,9 @@ import {
 } from './GoogleContactsSyncModal';
 import type { PendingGoogleContactDraft } from './GoogleContactsSyncModal';
 import { GoogleSheetsSyncModal } from './GoogleSheetsSyncPanel';
+import { CatalogAndMediaPanel } from './workspace/CatalogAndMediaPanel';
+import { LiveChatInboxPanel } from './workspace/LiveChatInboxPanel';
+import { SeoAndLlmsCard } from './workspace/SeoAndLlmsCard';
 import type { GoogleContactItem } from '../services/googleContacts';
 
 interface PlatformAdminDashboardProps {
@@ -80,7 +103,23 @@ interface PlatformAdminDashboardProps {
     targetUser: RegisteredUserSummary;
     brandSlug: string;
   }) => Promise<void>;
+  onAdminRevokeUserToGuest?: (params: {
+    targetUser: RegisteredUserSummary;
+    brandSlug?: string;
+  }) => Promise<void>;
   onImportContactToCrm?: (contact: GoogleContactItem, brandSlug: string) => void;
+  brandDocuments?: Record<string, BrandDocument>;
+  onSaveBrandDocumentPatch?: (
+    brandSlug: string,
+    patch: Partial<BrandDocument>
+  ) => Promise<void>;
+  onUpdateBrandMedia?: (
+    brandSlug: string,
+    patch: {
+      logoAttachment?: MediaAttachment | null;
+      catalogMedia?: Record<string, MediaAttachment>;
+    }
+  ) => void;
   onSignOut: () => void;
 }
 
@@ -117,11 +156,15 @@ export function PlatformAdminDashboard({
   onRevokeCoAdmin,
   onAdminAssignUserToBrand,
   onAdminRevokeUserFromBrand,
+  onAdminRevokeUserToGuest,
   onImportContactToCrm,
+  brandDocuments,
+  onSaveBrandDocumentPatch,
+  onUpdateBrandMedia,
   onSignOut,
 }: PlatformAdminDashboardProps) {
   const [tab, setTab] = useState<
-    'overview' | 'owners' | 'guests' | 'bookings' | 'reviews' | 'admins' | 'users_admin'
+    'overview' | 'owners' | 'guests' | 'bookings' | 'reviews' | 'catalogs' | 'admins' | 'users_admin'
   >('overview');
   const [brandSavingSlug, setBrandSavingSlug] = useState<string | null>(null);
   const [ownerSearch, setOwnerSearch] = useState('');
@@ -131,6 +174,12 @@ export function PlatformAdminDashboard({
   const [bookingBrandFilter, setBookingBrandFilter] = useState('ALL');
   const [bookingStatusFilter, setBookingStatusFilter] = useState<'ALL' | BookingStatus>('ALL');
   const [reviewFilter, setReviewFilter] = useState<'ALL' | 'PENDING' | 'APPROVED'>('ALL');
+  const [catalogBrandSlug, setCatalogBrandSlug] = useState(
+    () => businesses[0]?.brand || 'rosiewellnessspa'
+  );
+  const [catalogMediaByBrand, setCatalogMediaByBrand] = useState<
+    Record<string, BrandMediaRecord[]>
+  >({});
 
   // Co-Admin management state
   const [inviteEmail, setInviteEmail] = useState('');
@@ -147,7 +196,7 @@ export function PlatformAdminDashboard({
   const [assignModalUser, setAssignModalUser] = useState<RegisteredUserSummary | null>(null);
   const [assignBrandSlug, setAssignBrandSlug] = useState('');
   const [assignCustomSlug, setAssignCustomSlug] = useState('');
-  const [assignBrandRole, setAssignBrandRole] = useState<BrandTeamRole>('brand_admin');
+  const [assignBrandRole, setAssignBrandRole] = useState<BrandTeamRole | 'guest'>('brand_admin');
   const [userActionBusyKey, setUserActionBusyKey] = useState<string | null>(null);
   const [userManagerNotice, setUserManagerNotice] = useState<{ ok: boolean; text: string } | null>(
     null
@@ -159,6 +208,110 @@ export function PlatformAdminDashboard({
     useState<PendingGoogleContactDraft | null>(null);
   const [contactToast, setContactToast] = useState('');
   const [sheetsMode, setSheetsMode] = useState<'directory' | 'bookings' | null>(null);
+  const [seoModalSlug, setSeoModalSlug] = useState<string | null>(null);
+
+  // Platform-wide Live Chat & Alerts
+  const [adminChatDrawerOpen, setAdminChatDrawerOpen] = useState(false);
+  const [adminFocusedThreadId, setAdminFocusedThreadId] = useState<string | null>(null);
+  const [adminLiveThreads, setAdminLiveThreads] = useState<GuestChatThread[]>([]);
+  const [adminUnreadChatCount, setAdminUnreadChatCount] = useState(0);
+  const [latestAdminToast, setLatestAdminToast] = useState<BrandNotificationRecord | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('hvslot_admin_sound_enabled');
+      if (saved !== null) return saved === 'true';
+    } catch {
+      // Ignore storage restriction
+    }
+    return true;
+  });
+  const [desktopEnabled, setDesktopEnabled] = useState<boolean>(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      return Notification.permission === 'granted';
+    }
+    return false;
+  });
+  const seenAdminNotifsRef = useRef<Set<string>>(new Set());
+  const adminNotifBootstrappedRef = useRef(false);
+
+  useEffect(() => {
+    const unsubThreads = subscribeToAdminChatThreads((threads) => {
+      setAdminLiveThreads(threads);
+      setAdminUnreadChatCount(
+        threads.filter((t) => t.unreadForStaff || t.needsHumanReply).length
+      );
+    });
+    const unsubNotifs = subscribeToAdminNotifications((items) => {
+      if (!adminNotifBootstrappedRef.current) {
+        items.forEach((n) => seenAdminNotifsRef.current.add(n.id));
+        adminNotifBootstrappedRef.current = true;
+        return;
+      }
+      const fresh = items.find((n) => !n.read && !seenAdminNotifsRef.current.has(n.id));
+      items.forEach((n) => seenAdminNotifsRef.current.add(n.id));
+      if (fresh) {
+        setLatestAdminToast(fresh);
+        if (soundEnabled) playNotificationChime();
+        if (desktopEnabled) {
+          triggerDesktopNotification(
+            `HVSlot (${fresh.brandSlug}) — ${fresh.guestName}`,
+            fresh.messagePreview,
+            () => {
+              setAdminFocusedThreadId(fresh.threadId);
+              setAdminChatDrawerOpen(true);
+            }
+          );
+        }
+      }
+    });
+    return () => {
+      unsubThreads();
+      unsubNotifs();
+    };
+  }, [soundEnabled, desktopEnabled]);
+
+  const handleToggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    try {
+      localStorage.setItem('hvslot_admin_sound_enabled', String(next));
+    } catch {
+      // Ignore storage error
+    }
+    if (next) playNotificationChime();
+  };
+
+  const handleToggleDesktopAlerts = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (desktopEnabled) {
+      setDesktopEnabled(false);
+      return;
+    }
+    if (Notification.permission === 'granted') {
+      setDesktopEnabled(true);
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    setDesktopEnabled(perm === 'granted');
+  };
+
+  useEffect(() => {
+    if (!catalogBrandSlug && businesses[0]?.brand) {
+      setCatalogBrandSlug(businesses[0].brand);
+    }
+  }, [businesses, catalogBrandSlug]);
+
+  useEffect(() => {
+    if (tab !== 'catalogs' || !catalogBrandSlug) return;
+    let active = true;
+    void fetchBrandMediaFromFirebase(catalogBrandSlug, false).then((items) => {
+      if (!active) return;
+      setCatalogMediaByBrand((prev) => ({ ...prev, [catalogBrandSlug]: items }));
+    });
+    return () => {
+      active = false;
+    };
+  }, [tab, catalogBrandSlug]);
 
   const uniqueGuestRows = useMemo(() => {
     const map = new Map<
@@ -401,11 +554,120 @@ export function PlatformAdminDashboard({
         </div>
       </div>
 
+      {/* Persistent All-Brands Live Chat Bar */}
+      <div className="bg-white rounded-2xl border border-champagne/55 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setAdminChatDrawerOpen(true)}
+            className="inline-flex items-center gap-2 px-3.5 min-h-[34px] rounded-xl bg-sunburst hover:brightness-95 text-xs font-bold text-espresso transition"
+          >
+            <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+            <span>Live Chat</span>
+            {adminUnreadChatCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-espresso text-sunburst text-[10px] font-bold tabular-nums">
+                {adminUnreadChatCount}
+              </span>
+            )}
+          </button>
+          <span className="text-[11px] text-slate truncate">
+            {adminLiveThreads.some((t) => t.needsHumanReply)
+              ? `${adminLiveThreads.filter((t) => t.needsHumanReply).length} escalated visitor thread(s) across all brands`
+              : `${adminLiveThreads.length} visitor chat thread(s) across all brands`}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleToggleSound}
+            className={`px-2.5 min-h-[32px] rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition ${
+              soundEnabled
+                ? 'bg-cream border-champagne/60 text-espresso'
+                : 'bg-white border-champagne/30 text-slate'
+            }`}
+          >
+            {soundEnabled ? (
+              <Volume2 className="w-3.5 h-3.5 text-champagne" />
+            ) : (
+              <VolumeX className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden sm:inline">{soundEnabled ? 'Sound On' : 'Sound Off'}</span>
+          </button>
+
+          {typeof window !== 'undefined' && 'Notification' in window && (
+            <button
+              type="button"
+              onClick={() => void handleToggleDesktopAlerts()}
+              className={`px-2.5 min-h-[32px] rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition ${
+                desktopEnabled
+                  ? 'bg-cream border-champagne/60 text-espresso'
+                  : 'bg-white border-champagne/30 text-slate'
+              }`}
+            >
+              {desktopEnabled ? (
+                <Bell className="w-3.5 h-3.5 text-champagne" />
+              ) : (
+                <BellOff className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {desktopEnabled ? 'Desktop Alerts On' : 'Enable Desktop Alerts'}
+              </span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {latestAdminToast && (
+        <div className="rounded-2xl bg-espresso text-white border border-champagne px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-sunburst">
+              {latestAdminToast.brandSlug}.hvslot.com ·{' '}
+              {latestAdminToast.type === 'escalation'
+                ? 'Human Reply Requested'
+                : latestAdminToast.type === 'booking_alert'
+                  ? 'New Booking Alert'
+                  : 'New Storefront Message'}
+            </div>
+            <div className="text-xs font-bold truncate">
+              {latestAdminToast.guestName}:{' '}
+              <span className="font-normal text-white/90">{latestAdminToast.messagePreview}</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                void markBrandNotificationRead(latestAdminToast.brandSlug, latestAdminToast.id);
+                setAdminFocusedThreadId(latestAdminToast.threadId);
+                setAdminChatDrawerOpen(true);
+                setLatestAdminToast(null);
+              }}
+              className="px-3 min-h-[32px] rounded-lg bg-sunburst text-espresso text-xs font-bold"
+            >
+              Reply Now
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void markBrandNotificationRead(latestAdminToast.brandSlug, latestAdminToast.id);
+                setLatestAdminToast(null);
+              }}
+              className="w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center"
+              aria-label="Dismiss alert"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Navigation Tabs */}
       <div className="inline-flex bg-white border border-champagne/45 rounded-2xl p-1 gap-1 overflow-x-auto max-w-full">
         {[
           { id: 'overview', label: 'Overview & Privacy' },
           { id: 'owners', label: `Business Owners (${businesses.length})` },
+          { id: 'catalogs', label: 'Catalogs & Inventory' },
           { id: 'guests', label: `Guests & Contacts (${uniqueGuestRows.length})` },
           { id: 'bookings', label: `All Bookings (${bookings.length})` },
           {
@@ -717,6 +979,28 @@ export function PlatformAdminDashboard({
                               >
                                 Workspace
                               </button>
+                              {onSaveBrandDocumentPatch && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setCatalogBrandSlug(biz.brand);
+                                      setTab('catalogs');
+                                    }}
+                                    className="px-2.5 min-h-[34px] rounded-xl bg-sunburst/80 hover:bg-sunburst text-xs font-bold text-espresso inline-flex items-center gap-1"
+                                  >
+                                    <Package className="w-3 h-3" />
+                                    <span>Edit Catalog</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSeoModalSlug(biz.brand)}
+                                    className="px-2.5 min-h-[34px] rounded-xl bg-cream border border-champagne/50 text-xs font-bold text-espresso hover:bg-sunburst/35"
+                                  >
+                                    SEO &amp; llms.txt
+                                  </button>
+                                </>
+                              )}
                               {(biz.email || biz.whatsapp) && (
                                 <button
                                   type="button"
@@ -1088,6 +1372,86 @@ export function PlatformAdminDashboard({
           )}
         </div>
       )}
+
+      {/* TAB 5B: PLATFORM CATALOGS & INVENTORY EDITOR */}
+      {tab === 'catalogs' && onSaveBrandDocumentPatch && (() => {
+        const selectedBiz =
+          businesses.find((b) => b.brand === catalogBrandSlug) || businesses[0];
+        const slug = selectedBiz?.brand || catalogBrandSlug;
+        const activeDoc =
+          brandDocuments?.[slug] ||
+          selectedBiz?.brandDocument ||
+          buildDefaultBrandDocument(
+            selectedBiz || {
+              uid: '',
+              businessName: slug,
+              brand: slug,
+              category: 'Other Service',
+              whatsapp: '',
+              email: '',
+            }
+          );
+        const mediaList = catalogMediaByBrand[slug] || [];
+        return (
+          <div className="space-y-4">
+            <div className="bg-white rounded-2xl border border-champagne/55 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-espresso">
+                  Platform Catalogs &amp; Inventory Editor
+                </h2>
+                <p className="text-xs text-slate">
+                  Edit services, products, descriptions, stock status, variants, and Cloudflare R2 photos for any brand storefront.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Choose brand catalog to edit"
+                  value={slug}
+                  onChange={(e) => setCatalogBrandSlug(e.target.value)}
+                  className="h-10 px-3 rounded-xl bg-cream border border-champagne/55 text-xs font-bold text-espresso focus:outline-none focus:border-champagne"
+                >
+                  {businesses.map((b) => (
+                    <option key={b.brand} value={b.brand}>
+                      {b.businessName} ({b.brand})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => onPreviewBrandPage(slug)}
+                  className="px-3 min-h-[40px] rounded-xl bg-cream border border-champagne/55 text-xs font-bold text-espresso inline-flex items-center gap-1 hover:bg-sunburst/35"
+                >
+                  <span>Preview</span>
+                  <ArrowUpRight className="w-3.5 h-3.5 text-champagne" />
+                </button>
+              </div>
+            </div>
+
+            <CatalogAndMediaPanel
+              business={
+                selectedBiz || {
+                  uid: activeDoc.ownerUid || '',
+                  businessName: activeDoc.businessName,
+                  brand: slug,
+                  category: activeDoc.category,
+                  whatsapp: activeDoc.businessInfo.whatsapp,
+                  email: activeDoc.businessInfo.email,
+                }
+              }
+              brandDoc={activeDoc}
+              brandMedia={mediaList}
+              onSaveBrandDocumentPatch={onSaveBrandDocumentPatch}
+              onUpdateBrandMedia={(patch) => onUpdateBrandMedia?.(slug, patch)}
+              onMediaUploaded={(rec) =>
+                setCatalogMediaByBrand((prev) => ({
+                  ...prev,
+                  [slug]: [rec, ...(prev[slug] || [])],
+                }))
+              }
+            />
+          </div>
+        );
+      })()}
 
       {/* TAB 6: MAIN ADMINS GOVERNANCE */}
       {tab === 'admins' && (
@@ -1488,6 +1852,33 @@ export function PlatformAdminDashboard({
                     )
                       .trim()
                       .toLowerCase();
+                    if (assignBrandRole === 'guest') {
+                      if (!onAdminRevokeUserToGuest) return;
+                      setUserManagerNotice(null);
+                      setUserActionBusyKey(`assign:${assignModalUser.uid}`);
+                      void onAdminRevokeUserToGuest({
+                        targetUser: assignModalUser,
+                        brandSlug: chosenSlug || undefined,
+                      })
+                        .then(() => {
+                          setUserManagerNotice({
+                            ok: true,
+                            text: `Updated ${assignModalUser.email} to Guest / Loyalty User role ✓`,
+                          });
+                          setAssignModalUser(null);
+                        })
+                        .catch((err) => {
+                          setUserManagerNotice({
+                            ok: false,
+                            text:
+                              err instanceof Error
+                                ? err.message
+                                : 'Could not update user to Guest role.',
+                          });
+                        })
+                        .finally(() => setUserActionBusyKey(null));
+                      return;
+                    }
                     if (!chosenSlug) {
                       setUserManagerNotice({
                         ok: false,
@@ -1562,12 +1953,15 @@ export function PlatformAdminDashboard({
                     </label>
                     <select
                       value={assignBrandRole}
-                      onChange={(e) => setAssignBrandRole(e.target.value as BrandTeamRole)}
+                      onChange={(e) =>
+                        setAssignBrandRole(e.target.value as BrandTeamRole | 'guest')
+                      }
                       className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne"
                     >
                       <option value="brand_admin">Brand Admin (Full CRM, Catalog &amp; Settings)</option>
                       <option value="staff">Staff (Bookings &amp; Live Chat; Read-Only Catalog)</option>
                       <option value="primary_owner">Primary Owner (Full Ownership + Team Control)</option>
+                      <option value="guest">Guest / Revoke to Loyalty User</option>
                     </select>
                   </div>
 
@@ -1625,6 +2019,120 @@ export function PlatformAdminDashboard({
         datasetLabel={sheetsMode === 'bookings' ? 'Platform Bookings' : 'Platform Directory'}
         onClose={() => setSheetsMode(null)}
       />
+
+      {seoModalSlug && onSaveBrandDocumentPatch && (() => {
+        const targetBiz = businesses.find((b) => b.brand === seoModalSlug);
+        const targetDoc =
+          brandDocuments?.[seoModalSlug] ||
+          targetBiz?.brandDocument ||
+          buildDefaultBrandDocument(
+            targetBiz || {
+              uid: '',
+              businessName: seoModalSlug,
+              brand: seoModalSlug,
+              category: 'Other Service',
+              whatsapp: '',
+              email: '',
+            }
+          );
+        return (
+          <div className="fixed inset-0 z-50 bg-espresso/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-cream rounded-3xl border-2 border-champagne max-w-5xl w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-[11px] font-mono font-bold text-champagne">
+                    Admin SEO &amp; AI Discovery Control
+                  </div>
+                  <h3 className="text-base font-bold text-espresso">
+                    {targetDoc.businessName} ({targetDoc.brandSlug}.hvslot.com)
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSeoModalSlug(null)}
+                  className="w-9 h-9 rounded-xl bg-white border border-champagne/50 flex items-center justify-center text-espresso"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <SeoAndLlmsCard
+                brandDoc={targetDoc}
+                onSaveBrandDocumentPatch={onSaveBrandDocumentPatch}
+              />
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Persistent Floating Bottom-Right Admin Live Chat Button */}
+      {!adminChatDrawerOpen && (
+        <button
+          type="button"
+          onClick={() => setAdminChatDrawerOpen(true)}
+          className="no-print fixed bottom-5 right-5 z-40 px-4 min-h-[44px] rounded-2xl bg-espresso text-sunburst border border-champagne shadow-xl font-bold text-xs inline-flex items-center gap-2 hover:brightness-110 transition"
+        >
+          <MessageCircle className="w-4 h-4" />
+          <span>Live Chat</span>
+          {adminUnreadChatCount > 0 && (
+            <span className="px-1.5 py-0.5 rounded bg-sunburst text-espresso text-[10px] font-bold tabular-nums">
+              {adminUnreadChatCount}
+            </span>
+          )}
+        </button>
+      )}
+
+      {/* Multi-Brand Platform Admin Live Chat Slide-Over Drawer */}
+      {adminChatDrawerOpen && (() => {
+        const fallbackBiz = businesses[0] || {
+          uid: '',
+          businessName: 'HVSlot Partner',
+          brand: 'henryvoselects',
+          category: 'Other Service' as const,
+          whatsapp: '',
+          email: '',
+        };
+        const fallbackDoc =
+          brandDocuments?.[fallbackBiz.brand] ||
+          fallbackBiz.brandDocument ||
+          buildDefaultBrandDocument(fallbackBiz);
+        return (
+          <div
+            className="no-print fixed inset-0 z-50 flex justify-end bg-espresso/45 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Platform Admin Live Chat Drawer"
+          >
+            <div className="w-full max-w-5xl bg-cream h-full flex flex-col border-l border-champagne/50 shadow-2xl">
+              <div className="px-4 py-3 bg-espresso text-white flex items-center justify-between gap-3 shrink-0">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-sunburst">
+                    Platform Admin · All Brands Live Chat
+                  </div>
+                  <div className="text-sm font-bold">HVSlot Concierge &amp; Escalation Inbox</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAdminChatDrawerOpen(false)}
+                  className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center"
+                  aria-label="Close Platform Live Chat drawer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-4">
+                <LiveChatInboxPanel
+                  brandDoc={fallbackDoc}
+                  brandDocsMap={brandDocuments}
+                  isPlatformAdminMode
+                  initialThreadId={adminFocusedThreadId}
+                  bookings={bookings}
+                  onThreadsUpdated={setAdminUnreadChatCount}
+                />
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </section>
   );
 }

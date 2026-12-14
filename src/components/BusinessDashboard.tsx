@@ -1,13 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  Bell,
+  BellOff,
   Calendar,
   Download,
   ExternalLink,
   FileSpreadsheet,
   Loader2,
+  MessageCircle,
   MessageSquare,
   Search,
   Star,
+  Volume2,
+  VolumeX,
+  X,
 } from 'lucide-react';
 import { BUSINESS_CATEGORIES } from '../data/i18n';
 import {
@@ -18,6 +24,13 @@ import {
   isGoogleAccountOwner,
   saveMonthlyCsvToGoogleDrive,
 } from '../services/bookingExport';
+import {
+  markBrandNotificationRead,
+  playNotificationChime,
+  subscribeToBrandChatThreads,
+  subscribeToBrandNotifications,
+  triggerDesktopNotification,
+} from '../services/chatService';
 import { buildBookingSheetRows } from '../services/googleSheets';
 import {
   buildPrivateWorkspaceUrl,
@@ -33,10 +46,12 @@ import type {
   BookingStatus,
   BrandDocument,
   BrandMediaRecord,
+  BrandNotificationRecord,
   BrandTeamRole,
   BrandUpdatePost,
   BusinessCategory,
   BusinessProfile,
+  GuestChatThread,
   GuestProfile,
   GuestReview,
   MediaAttachment,
@@ -50,6 +65,7 @@ import { MemberFollowUpPanel } from './MemberFollowUpPanel';
 import { CatalogAndMediaPanel } from './workspace/CatalogAndMediaPanel';
 import { LiveChatInboxPanel } from './workspace/LiveChatInboxPanel';
 import { PostBookingCrmPanel } from './workspace/PostBookingCrmPanel';
+import { SeoAndLlmsCard } from './workspace/SeoAndLlmsCard';
 import { TeamAndBrandAdminsPanel } from './workspace/TeamAndBrandAdminsPanel';
 import { UpdatesCmsPanel } from './workspace/UpdatesCmsPanel';
 
@@ -165,11 +181,51 @@ export function BusinessDashboard({
   const canEditBrandSlug =
     resolvedRole === 'primary_owner' || resolvedRole === 'platform_admin';
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTabId>('bookings');
+  const [activeTab, setActiveTab] = useState<WorkspaceTabId>(() => {
+    if (typeof window === 'undefined') return 'bookings';
+    const raw = (new URLSearchParams(window.location.search).get('tab') || '').toLowerCase();
+    if (
+      raw === 'bookings' ||
+      raw === 'chat' ||
+      raw === 'members' ||
+      raw === 'team' ||
+      raw === 'updates' ||
+      raw === 'catalog' ||
+      raw === 'reviews' ||
+      raw === 'settings'
+    ) {
+      return raw;
+    }
+    return 'bookings';
+  });
+  const [focusedThreadId, setFocusedThreadId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return (new URLSearchParams(window.location.search).get('thread') || '').trim() || null;
+  });
+  const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | BookingStatus>('ALL');
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
   const [unreadChatThreadsCount, setUnreadChatThreadsCount] = useState(0);
+  const [liveThreads, setLiveThreads] = useState<GuestChatThread[]>([]);
+  const [latestToastNotif, setLatestToastNotif] = useState<BrandNotificationRecord | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('hvslot_sound_enabled');
+      if (saved !== null) return saved === 'true';
+    } catch {
+      // Ignore storage error
+    }
+    return brandDoc.notificationSettings?.soundEnabled ?? true;
+  });
+  const [desktopEnabled, setDesktopEnabled] = useState<boolean>(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      return Notification.permission === 'granted' && (brandDoc.notificationSettings?.desktopEnabled ?? true);
+    }
+    return false;
+  });
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const notifBootstrappedRef = useRef(false);
 
   useEffect(() => {
     if (activeTab === 'team' && !canViewTeamTab) {
@@ -179,7 +235,73 @@ export function BusinessDashboard({
 
   useEffect(() => {
     setSelectedCode(null);
+    notifBootstrappedRef.current = false;
+    seenNotifIdsRef.current = new Set();
+    setLatestToastNotif(null);
   }, [business.brand]);
+
+  useEffect(() => {
+    const unsubThreads = subscribeToBrandChatThreads(business.brand, (threads) => {
+      setLiveThreads(threads);
+      setUnreadChatThreadsCount(
+        threads.filter((t) => t.unreadForStaff || t.needsHumanReply).length
+      );
+    });
+    const unsubNotifs = subscribeToBrandNotifications(business.brand, (items) => {
+      if (!notifBootstrappedRef.current) {
+        items.forEach((n) => seenNotifIdsRef.current.add(n.id));
+        notifBootstrappedRef.current = true;
+        return;
+      }
+      const freshUnread = items.find((n) => !n.read && !seenNotifIdsRef.current.has(n.id));
+      items.forEach((n) => seenNotifIdsRef.current.add(n.id));
+      if (freshUnread) {
+        setLatestToastNotif(freshUnread);
+        if (soundEnabled) {
+          playNotificationChime();
+        }
+        if (desktopEnabled) {
+          triggerDesktopNotification(
+            `${business.businessName} — ${freshUnread.guestName}`,
+            freshUnread.messagePreview,
+            () => {
+              setFocusedThreadId(freshUnread.threadId);
+              setActiveTab('chat');
+            }
+          );
+        }
+      }
+    });
+    return () => {
+      unsubThreads();
+      unsubNotifs();
+    };
+  }, [business.brand, business.businessName, soundEnabled, desktopEnabled]);
+
+  const handleToggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    try {
+      localStorage.setItem('hvslot_sound_enabled', String(next));
+    } catch {
+      // Ignore storage error
+    }
+    if (next) playNotificationChime();
+  };
+
+  const handleToggleDesktopAlerts = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (desktopEnabled) {
+      setDesktopEnabled(false);
+      return;
+    }
+    if (Notification.permission === 'granted') {
+      setDesktopEnabled(true);
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    setDesktopEnabled(perm === 'granted');
+  };
 
   const [exportMonth, setExportMonth] = useState<string>(() => getCurrentMonthToken());
   const [csvFeedback, setCsvFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -374,6 +496,122 @@ export function BusinessDashboard({
       onPreviewBrandPage={onPreviewBrandPage}
       onSignOut={onSignOut}
     >
+      {/* Persistent Live Chat Quick Bar (visible across all workspace tabs) */}
+      <div className="no-print mb-4 bg-white rounded-2xl border border-champagne/55 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setActiveTab('chat')}
+            className="inline-flex items-center gap-2 px-3 min-h-[34px] rounded-xl bg-sunburst hover:brightness-95 text-xs font-bold text-espresso transition"
+          >
+            <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+            <span>Live Chat</span>
+            {unreadChatThreadsCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-espresso text-sunburst text-[10px] font-bold tabular-nums">
+                {unreadChatThreadsCount}
+              </span>
+            )}
+          </button>
+          <span className="text-[11px] text-slate truncate">
+            {liveThreads.some((t) => t.needsHumanReply)
+              ? `${liveThreads.filter((t) => t.needsHumanReply).length} guest conversation(s) requesting staff reply`
+              : `${liveThreads.length} visitor thread(s) synced`}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleToggleSound}
+            className={`px-2.5 min-h-[32px] rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition ${
+              soundEnabled
+                ? 'bg-cream border-champagne/60 text-espresso'
+                : 'bg-white border-champagne/30 text-slate'
+            }`}
+            title="Toggle new message chime"
+          >
+            {soundEnabled ? (
+              <Volume2 className="w-3.5 h-3.5 text-champagne" />
+            ) : (
+              <VolumeX className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden sm:inline">{soundEnabled ? 'Sound On' : 'Sound Off'}</span>
+          </button>
+
+          {typeof window !== 'undefined' && 'Notification' in window && (
+            <button
+              type="button"
+              onClick={() => void handleToggleDesktopAlerts()}
+              className={`px-2.5 min-h-[32px] rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition ${
+                desktopEnabled
+                  ? 'bg-cream border-champagne/60 text-espresso'
+                  : 'bg-white border-champagne/30 text-slate'
+              }`}
+              title="Toggle browser desktop notifications"
+            >
+              {desktopEnabled ? (
+                <Bell className="w-3.5 h-3.5 text-champagne" />
+              ) : (
+                <BellOff className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {desktopEnabled ? 'Desktop Alerts On' : 'Enable Desktop Alerts'}
+              </span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Non-blocking Real-Time Visitor Alert Toast */}
+      {latestToastNotif && (
+        <div className="no-print mb-4 rounded-2xl bg-espresso text-white border border-champagne px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-sunburst">
+              {latestToastNotif.type === 'escalation'
+                ? 'Human Reply Requested'
+                : latestToastNotif.type === 'booking_alert'
+                  ? 'New Booking Alert'
+                  : 'New Storefront Message'}
+            </div>
+            <div className="text-xs font-bold truncate">
+              {latestToastNotif.guestName}:{' '}
+              <span className="font-normal text-white/90">{latestToastNotif.messagePreview}</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                void markBrandNotificationRead(business.brand, latestToastNotif.id);
+                if (latestToastNotif.type === 'booking_alert') {
+                  const matched = brandBookings.find((b) => b.code === latestToastNotif.threadId);
+                  if (matched) openBookingDetail(matched);
+                  else setActiveTab('bookings');
+                } else {
+                  setFocusedThreadId(latestToastNotif.threadId);
+                  setActiveTab('chat');
+                }
+                setLatestToastNotif(null);
+              }}
+              className="px-3 min-h-[32px] rounded-lg bg-sunburst text-espresso text-xs font-bold"
+            >
+              Reply Now
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void markBrandNotificationRead(business.brand, latestToastNotif.id);
+                setLatestToastNotif(null);
+              }}
+              className="w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center"
+              aria-label="Dismiss alert"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Pending Setup Notice for Newly Requested Subdomains */}
       {brandDoc.status === 'pending_setup' && (
         <div className="no-print mb-5 rounded-2xl bg-sunburst/25 border border-champagne p-4 text-xs text-espresso flex flex-wrap items-center justify-between gap-3">
@@ -655,6 +893,7 @@ export function BusinessDashboard({
         <LiveChatInboxPanel
           brandDoc={brandDoc}
           bookings={brandBookings}
+          initialThreadId={focusedThreadId}
           onOpenBookingDrawer={(booking) => openBookingDetail(booking)}
           onThreadsUpdated={setUnreadChatThreadsCount}
         />
@@ -1105,6 +1344,12 @@ export function BusinessDashboard({
             </div>
           </div>
         </div>
+
+        <SeoAndLlmsCard
+          brandDoc={brandDoc}
+          readOnly={isStaffRole}
+          onSaveBrandDocumentPatch={onSaveBrandDocumentPatch}
+        />
         </div>
       )}
 
@@ -1118,6 +1363,63 @@ export function BusinessDashboard({
         datasetLabel="Monthly Bookings"
         onClose={() => setSheetsSyncOpen(false)}
       />
+
+      {/* Persistent Floating Bottom-Right Live Chat Drawer Toggle */}
+      {activeTab !== 'chat' && !chatDrawerOpen && (
+        <button
+          type="button"
+          onClick={() => setChatDrawerOpen(true)}
+          className="no-print fixed bottom-20 lg:bottom-5 right-5 z-40 px-4 min-h-[44px] rounded-2xl bg-espresso text-sunburst border border-champagne shadow-xl font-bold text-xs inline-flex items-center gap-2 hover:brightness-110 transition"
+        >
+          <MessageCircle className="w-4 h-4" />
+          <span>Live Chat</span>
+          {unreadChatThreadsCount > 0 && (
+            <span className="px-1.5 py-0.5 rounded bg-sunburst text-espresso text-[10px] font-bold tabular-nums">
+              {unreadChatThreadsCount}
+            </span>
+          )}
+        </button>
+      )}
+
+      {chatDrawerOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 flex justify-end bg-espresso/45 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Live Chat Quick Drawer"
+        >
+          <div className="w-full max-w-4xl bg-cream h-full flex flex-col border-l border-champagne/50 shadow-2xl">
+            <div className="px-4 py-3 bg-espresso text-white flex items-center justify-between gap-3 shrink-0">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-sunburst">
+                  {business.brand}.hvslot.com · Live Guest Concierge
+                </div>
+                <div className="text-sm font-bold">{business.businessName} — Quick Reply Drawer</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChatDrawerOpen(false)}
+                className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center"
+                aria-label="Close Live Chat drawer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4">
+              <LiveChatInboxPanel
+                brandDoc={brandDoc}
+                bookings={brandBookings}
+                initialThreadId={focusedThreadId}
+                onOpenBookingDrawer={(booking) => {
+                  setChatDrawerOpen(false);
+                  openBookingDetail(booking);
+                }}
+                onThreadsUpdated={setUnreadChatThreadsCount}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </AuthenticatedAppShell>
   );
 }

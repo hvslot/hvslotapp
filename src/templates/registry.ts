@@ -22,8 +22,9 @@ export interface BrandTemplateProps {
   bookings: BookingRecord[];
   reviews: GuestReview[];
   updates: BrandUpdatePost[];
-  guestSession: ({ role: 'guest' } & GuestProfile) | null;
+  guestSession?: ({ role: 'guest' } & GuestProfile) | null;
   initialMode?: BookingIntentMode;
+  initialItemCode?: string;
   initialUpdateId?: string;
   initialReviewCode?: string;
   initialLookupCode?: string;

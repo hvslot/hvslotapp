@@ -199,7 +199,8 @@ service cloud.firestore {
           'businessName', 'category', 'templateId', 'status', 'subdomainStatus',
           'enabledModes', 'themeTokens', 'businessInfo', 'services', 'products',
           'media', 'reviewMode', 'gmapsUrl', 'googleMapsReviewUrl', 'logoUrl',
-          'logoAttachment', 'catalogMedia', 'catalogUrls', 'createdAt', 'updatedAt'
+          'logoAttachment', 'catalogMedia', 'catalogUrls', 'notificationSettings',
+          'createdAt', 'updatedAt'
         ])
         && isValidBrandSlug(data.brand) && data.brand == slug
         && (!('brandSlug' in data) || (isValidBrandSlug(data.brandSlug) && data.brandSlug == slug))
@@ -217,7 +218,7 @@ service cloud.firestore {
         && (!('subdomainStatus' in data) || data.subdomainStatus in ['active', 'pending'])
         && (!('enabledModes' in data) || (data.enabledModes is list && data.enabledModes.size() <= 3))
         && (!('themeTokens' in data) || (data.themeTokens is map && data.themeTokens.size() <= 10))
-        && (!('businessInfo' in data) || (data.businessInfo is map && data.businessInfo.size() <= 20))
+        && (!('businessInfo' in data) || (data.businessInfo is map && data.businessInfo.size() <= 30))
         && (!('services' in data) || (data.services is list && data.services.size() <= 50))
         && (!('products' in data) || (data.products is list && data.products.size() <= 50))
         && (!('media' in data) || (data.media is map && data.media.size() <= 10))
@@ -228,6 +229,7 @@ service cloud.firestore {
         && (!('logoAttachment' in data) || isValidAttachment(data.logoAttachment))
         && (!('catalogMedia' in data) || (data.catalogMedia is map && data.catalogMedia.size() <= 30))
         && (!('catalogUrls' in data) || (data.catalogUrls is map && data.catalogUrls.size() <= 30))
+        && (!('notificationSettings' in data) || (data.notificationSettings is map && data.notificationSettings.size() <= 10))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -268,8 +270,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'brandSlug', 'ownerUid', 'guestSessionUid', 'guestName',
           'guestContact', 'reconfirmChannel', 'bookingCode', 'status',
-          'unreadForStaff', 'lastMessagePreview', 'lastMessageAt',
-          'createdAt', 'updatedAt'
+          'unreadForStaff', 'needsHumanReply', 'agentPaused', 'lang',
+          'lastMessagePreview', 'lastMessageAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id) && data.id == threadId
         && isValidBrandSlug(data.brandSlug) && data.brandSlug == brandSlug
@@ -281,6 +283,9 @@ service cloud.firestore {
         && (!('bookingCode' in data) || (data.bookingCode is string && data.bookingCode.size() <= 24))
         && data.status in ['open', 'resolved']
         && data.unreadForStaff is bool
+        && (!('needsHumanReply' in data) || data.needsHumanReply is bool)
+        && (!('agentPaused' in data) || data.agentPaused is bool)
+        && (!('lang' in data) || data.lang in ['en', 'vi', 'ko', 'ja'])
         && (!('lastMessagePreview' in data) || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 300))
         && (!('lastMessageAt' in data) || (data.lastMessageAt is string && data.lastMessageAt.size() <= 64))
         && data.createdAt is timestamp
@@ -297,6 +302,27 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidBrandNotification(data, brandSlug, notifId) {
+      return data.keys().hasAll([
+          'id', 'brandSlug', 'threadId', 'guestName',
+          'messagePreview', 'type', 'read', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'brandSlug', 'ownerUid', 'threadId', 'guestName',
+          'guestContact', 'messagePreview', 'type', 'read', 'createdAt'
+        ])
+        && isValidId(data.id) && data.id == notifId
+        && isValidBrandSlug(data.brandSlug) && data.brandSlug == brandSlug
+        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128))
+        && isValidId(data.threadId)
+        && data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 100
+        && (!('guestContact' in data) || (data.guestContact is string && data.guestContact.size() <= 80))
+        && data.messagePreview is string && data.messagePreview.size() <= 300
+        && data.type in ['new_message', 'escalation', 'booking_alert']
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
     function isValidBooking(data, bookingCode) {
       return data.keys().hasAll([
           'code', 'brandSlug', 'guestName', 'contact', 'type', 'item',
@@ -306,7 +332,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'code', 'refCode', 'brandSlug', 'ownerUid', 'guestUid', 'guestSessionUid',
           'guestName', 'contact', 'countryCode', 'channel', 'reconfirmChannel', 'mode',
-          'type', 'item', 'productRefCode', 'options', 'guestCount', 'preferences',
+          'type', 'item', 'items', 'estimatedTotal', 'productRefCode', 'options', 'guestCount', 'preferences',
           'datetime', 'address', 'total', 'status', 'visits', 'staffNote',
           'assignedStaff', 'assignedStationOrTable', 'confirmedTimeWindow', 'changeNotes',
           'unreadForStaff', 'messages', 'attachments', 'createdAt', 'updatedAt'
@@ -325,6 +351,8 @@ service cloud.firestore {
         && (!('mode' in data) || data.mode in ['booking', 'preorder', 'inquiry'])
         && data.type in ['Service', 'Pre-Order']
         && data.item is string && data.item.size() >= 1 && data.item.size() <= 400
+        && (!('items' in data) || (data.items is list && data.items.size() <= 30))
+        && (!('estimatedTotal' in data) || (data.estimatedTotal is number && data.estimatedTotal >= 0))
         && (!('productRefCode' in data) || (data.productRefCode is string && data.productRefCode.size() <= 40))
         && (!('options' in data) || (data.options is string && data.options.size() <= 300))
         && (!('guestCount' in data) || (data.guestCount is number && data.guestCount >= 1 && data.guestCount <= 50))
@@ -472,12 +500,12 @@ service cloud.firestore {
         && isValidId(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().uid == existing().uid
-        && incoming().role == existing().role
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
           (
             request.auth.uid == userId
+            && incoming().role == existing().role
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'businessName', 'brandSlug', 'brandSlugs', 'category', 'whatsapp', 'email',
               'name', 'contact', 'logoAttachment', 'updatedAt'
@@ -486,8 +514,9 @@ service cloud.firestore {
           || (
             isPrimaryAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'brandSlug', 'brandSlugs', 'businessName', 'category', 'updatedAt'
+              'role', 'brandSlug', 'brandSlugs', 'businessName', 'category', 'updatedAt'
             ])
+            && (incoming().role == existing().role || (userId != request.auth.uid && incoming().role in ['business', 'guest']))
           )
         );
     }
@@ -564,6 +593,14 @@ service cloud.firestore {
         );
     }
 
+    match /{path=**}/chatThreads/{threadId} {
+      allow get, list: if isAdmin();
+    }
+
+    match /{path=**}/notifications/{notifId} {
+      allow get, list: if isAdmin();
+    }
+
     // 5. Public Brand Storefronts + Subcollections (invites, media, updates, chatThreads)
     match /brands/{brandSlug} {
       allow get: if isValidId(brandSlug);
@@ -602,7 +639,7 @@ service cloud.firestore {
               'businessInfo', 'services', 'products', 'media',
               'reviewMode', 'gmapsUrl', 'googleMapsReviewUrl',
               'logoUrl', 'logoAttachment', 'catalogMedia', 'catalogUrls',
-              'updatedAt'
+              'notificationSettings', 'updatedAt'
             ])
           )
           // Primary Owner can manage storefront copy/catalog AND teamMembers / adminUids (keeping ownerUid immutable)
@@ -615,7 +652,7 @@ service cloud.firestore {
               'themeTokens', 'businessInfo', 'services', 'products', 'media',
               'reviewMode', 'gmapsUrl', 'googleMapsReviewUrl',
               'logoUrl', 'logoAttachment', 'catalogMedia', 'catalogUrls',
-              'updatedAt'
+              'notificationSettings', 'updatedAt'
             ])
           )
           // Brand Admin can manage storefront copy/catalog/media/reviews (cannot alter ownerUid, adminUids, teamMembers, or publish gates)
@@ -627,7 +664,7 @@ service cloud.firestore {
               'themeTokens', 'businessInfo', 'services', 'products', 'media',
               'reviewMode', 'gmapsUrl', 'googleMapsReviewUrl',
               'logoUrl', 'logoAttachment', 'catalogMedia', 'catalogUrls',
-              'updatedAt'
+              'notificationSettings', 'updatedAt'
             ])
           )
           // Invited user atomically adding ONLY themselves when claiming a matching pending invite
@@ -824,7 +861,8 @@ service cloud.firestore {
           )
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'guestName', 'guestContact', 'reconfirmChannel', 'bookingCode',
-            'status', 'unreadForStaff', 'lastMessagePreview', 'lastMessageAt', 'updatedAt'
+            'status', 'unreadForStaff', 'needsHumanReply', 'agentPaused', 'lang',
+            'lastMessagePreview', 'lastMessageAt', 'updatedAt'
           ]);
 
         match /messages/{messageId} {
@@ -860,6 +898,39 @@ service cloud.firestore {
               )
             );
         }
+      }
+
+      match /notifications/{notifId} {
+        allow get: if isSignedIn()
+          && isValidId(brandSlug)
+          && isValidId(notifId)
+          && (
+            isAdmin()
+            || isBrandTeamMember(brandSlug)
+            || existing().ownerUid == request.auth.uid
+          );
+        allow list: if isSignedIn()
+          && isValidId(brandSlug)
+          && (
+            isAdmin()
+            || isBrandTeamMember(brandSlug)
+            || resource.data.ownerUid == request.auth.uid
+          );
+        allow create: if isSignedIn()
+          && isValidId(brandSlug)
+          && isValidId(notifId)
+          && isValidBrandNotification(incoming(), brandSlug, notifId)
+          && incoming().createdAt == request.time;
+        allow update: if isSignedIn()
+          && isValidId(brandSlug)
+          && isValidId(notifId)
+          && (isAdmin() || isBrandTeamMember(brandSlug))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+          && incoming().read is bool;
+        allow delete: if isSignedIn()
+          && isValidId(brandSlug)
+          && isValidId(notifId)
+          && (isAdmin() || isBrandTeamMember(brandSlug));
       }
     }
 

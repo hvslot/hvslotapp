@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, ExternalLink, Megaphone, Sparkles, X } from 'lucide-react';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { isUpdateActive } from '../../services/updateService';
 import type { BrandUpdatePost } from '../../types/hvslot';
 
@@ -18,6 +19,7 @@ export function PinnedAnnouncementBar({
   onTriggerOffer: (post: BrandUpdatePost) => void;
   onOpenDetail: (post: BrandUpdatePost) => void;
 }) {
+  const { t } = useLanguage();
   const pinnedPost = updates.find((u) => u.pinned && isUpdateActive(u));
   if (!pinnedPost) return null;
 
@@ -30,7 +32,9 @@ export function PinnedAnnouncementBar({
           className="flex items-center gap-2 min-w-0 text-left hover:text-sunburst transition"
         >
           <Megaphone className="w-3.5 h-3.5 text-sunburst shrink-0" />
-          <span className="font-bold text-sunburst shrink-0 hidden sm:inline">Update:</span>
+          <span className="font-bold text-sunburst shrink-0 hidden sm:inline">
+            {t.updates.pinnedBadge}:
+          </span>
           <span className="font-medium truncate">{pinnedPost.title}</span>
         </button>
 
@@ -41,7 +45,7 @@ export function PinnedAnnouncementBar({
             rel="noopener noreferrer"
             className="shrink-0 inline-flex items-center gap-1 font-bold text-sunburst hover:underline whitespace-nowrap"
           >
-            <span>{pinnedPost.ctaLabel || 'Open'}</span>
+            <span>{pinnedPost.ctaLabel || t.common.viewDetails}</span>
             <ExternalLink className="w-3 h-3" />
           </a>
         ) : (
@@ -50,7 +54,7 @@ export function PinnedAnnouncementBar({
             onClick={() => onTriggerOffer(pinnedPost)}
             className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded bg-sunburst text-espresso font-bold text-[11px] hover:brightness-95 transition whitespace-nowrap"
           >
-            <span>{pinnedPost.ctaLabel || 'Book Offer'}</span>
+            <span>{pinnedPost.ctaLabel || t.common.bookNow}</span>
             <ArrowRight className="w-3 h-3" />
           </button>
         )}
@@ -64,7 +68,8 @@ export function UpdatesShowcase({
   initialOpenUpdateId,
   onTriggerOffer,
 }: UpdatesShowcaseProps) {
-  const activePosts = updates.filter((u) => isUpdateActive(u)).slice(0, 3);
+  const { t } = useLanguage();
+  const activePosts = updates.filter((u) => isUpdateActive(u)).slice(0, 4);
   const [selectedPost, setSelectedPost] = useState<BrandUpdatePost | null>(null);
 
   useEffect(() => {
@@ -76,15 +81,15 @@ export function UpdatesShowcase({
   if (activePosts.length === 0) return null;
 
   return (
-    <section className="space-y-4">
-      <div className="flex items-baseline justify-between gap-3 border-b border-champagne/25 pb-2">
+    <section id="news" className="scroll-mt-32 space-y-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-champagne/25 pb-2">
         <div className="flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-champagne shrink-0" />
           <h2 className="text-lg font-bold text-espresso tracking-tight">
-            Latest Updates &amp; Seasonal Offers
+            {t.updates.heading}
           </h2>
         </div>
-        <span className="text-xs text-slate tabular-nums">{activePosts.length} active</span>
+        <span className="text-xs text-slate">{t.updates.subheading}</span>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -107,10 +112,10 @@ export function UpdatesShowcase({
               <div className="p-4 space-y-2">
                 <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate">
                   <span className="uppercase tracking-wider text-champagne">
-                    {post.pinned ? 'Featured Announcement' : 'Brand Update'}
+                    {post.pinned ? t.updates.pinnedBadge : t.nav.news}
                   </span>
                   {post.expiresAt && (
-                    <span className="tabular-nums">Until {post.expiresAt.slice(0, 10)}</span>
+                    <span className="tabular-nums">{post.expiresAt.slice(0, 10)}</span>
                   )}
                 </div>
                 <h3 className="text-base font-bold text-espresso leading-snug">{post.title}</h3>
@@ -124,7 +129,7 @@ export function UpdatesShowcase({
                 onClick={() => setSelectedPost(post)}
                 className="text-xs font-semibold text-espresso hover:text-champagne transition"
               >
-                Read details
+                {t.common.viewDetails}
               </button>
 
               {post.ctaType === 'link' && post.externalUrl ? (
@@ -134,7 +139,7 @@ export function UpdatesShowcase({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-cream border border-champagne/50 text-xs font-bold text-espresso hover:border-champagne transition"
                 >
-                  <span>{post.ctaLabel || 'Learn More'}</span>
+                  <span>{post.ctaLabel || t.common.viewDetails}</span>
                   <ExternalLink className="w-3 h-3 text-champagne" />
                 </a>
               ) : (
@@ -143,7 +148,7 @@ export function UpdatesShowcase({
                   onClick={() => onTriggerOffer(post)}
                   className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-sunburst hover:brightness-95 text-xs font-bold text-espresso transition"
                 >
-                  <span>{post.ctaLabel || 'Book Offer'}</span>
+                  <span>{post.ctaLabel || t.common.bookNow}</span>
                   <ArrowRight className="w-3 h-3" />
                 </button>
               )}
@@ -173,7 +178,7 @@ export function UpdatesShowcase({
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <div className="text-[11px] font-bold uppercase tracking-wider text-champagne">
-                    {selectedPost.pinned ? 'Featured Announcement' : 'Storefront Update'}
+                    {selectedPost.pinned ? t.updates.pinnedBadge : t.nav.news}
                   </div>
                   <h3 className="text-xl font-bold text-espresso mt-1 leading-snug">
                     {selectedPost.title}
@@ -182,7 +187,7 @@ export function UpdatesShowcase({
                 <button
                   type="button"
                   onClick={() => setSelectedPost(null)}
-                  aria-label="Close update details"
+                  aria-label={t.common.close}
                   className="w-9 h-9 rounded-lg border border-champagne/35 flex items-center justify-center text-slate hover:text-espresso shrink-0"
                 >
                   <X className="w-4 h-4" />
@@ -199,7 +204,7 @@ export function UpdatesShowcase({
                   onClick={() => setSelectedPost(null)}
                   className="min-h-[40px] px-4 rounded-xl border border-champagne/45 text-xs font-semibold text-espresso"
                 >
-                  Close
+                  {t.common.close}
                 </button>
                 {selectedPost.ctaType === 'link' && selectedPost.externalUrl ? (
                   <a
@@ -208,7 +213,7 @@ export function UpdatesShowcase({
                     rel="noopener noreferrer"
                     className="min-h-[40px] px-4 rounded-xl bg-sunburst text-espresso font-bold text-xs inline-flex items-center gap-1.5"
                   >
-                    <span>{selectedPost.ctaLabel || 'Visit Link'}</span>
+                    <span>{selectedPost.ctaLabel || t.common.viewDetails}</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 ) : (
@@ -221,7 +226,7 @@ export function UpdatesShowcase({
                     }}
                     className="min-h-[40px] px-4 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center gap-1.5"
                   >
-                    <span>{selectedPost.ctaLabel || 'Book Offer'}</span>
+                    <span>{selectedPost.ctaLabel || t.common.bookNow}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 )}

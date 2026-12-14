@@ -14,12 +14,15 @@ import {
   resolveEffectiveBrandDocument,
   saveBrandDocumentPatchToFirebase,
 } from './services/brandService';
+import { createBrandNotification } from './services/chatService';
 import { auth } from './services/firebaseClient';
 import type { GoogleContactItem } from './services/googleContacts';
+import { LanguageProvider } from './i18n/LanguageContext';
 import {
   acceptPendingBrandInvitesForUser,
   adminAssignUserToBrand,
   adminRevokeUserFromBrand,
+  adminSetUserAsGuestFromBrand,
   resolveUserBrandRole,
 } from './services/teamService';
 import {
@@ -134,6 +137,7 @@ export default function App() {
         reviewCode: '',
         lookupCode: '',
         inviteBrand: '',
+        itemCode: '',
       };
     }
     const p = new URLSearchParams(window.location.search);
@@ -143,6 +147,7 @@ export default function App() {
       reviewCode: normalizeUrlBookingCode(p.get('review')),
       lookupCode: normalizeUrlBookingCode(p.get('code')),
       inviteBrand: sanitizeSlug(p.get('inviteBrand') || '', true),
+      itemCode: (p.get('item') || '').trim(),
     };
   });
 
@@ -711,6 +716,7 @@ export default function App() {
         reviewCode: normalizeUrlBookingCode(p.get('review')),
         lookupCode: normalizeUrlBookingCode(p.get('code')),
         inviteBrand: sanitizeSlug(p.get('inviteBrand') || '', true),
+        itemCode: (p.get('item') || '').trim(),
       });
     };
     window.addEventListener('popstate', handlePopState);
@@ -724,7 +730,7 @@ export default function App() {
 
   const navigateToPublicBrand = (
     brandSlug: string,
-    extraParams?: { code?: string; mode?: BookingIntentMode }
+    extraParams?: { code?: string; mode?: BookingIntentMode; item?: string }
   ) => {
     const clean = sanitizeSlug(brandSlug, true) || 'henryvoselects';
     const url = new URL(window.location.href);
@@ -733,6 +739,7 @@ export default function App() {
       const target = new URL(`https://${clean}.hvslot.com`);
       if (extraParams?.mode) target.searchParams.set('mode', extraParams.mode);
       if (extraParams?.code) target.searchParams.set('code', extraParams.code);
+      if (extraParams?.item) target.searchParams.set('item', extraParams.item);
       window.location.assign(target.toString());
       return;
     }
@@ -744,6 +751,8 @@ export default function App() {
     else url.searchParams.delete('mode');
     if (extraParams?.code) url.searchParams.set('code', extraParams.code);
     else url.searchParams.delete('code');
+    if (extraParams?.item) url.searchParams.set('item', extraParams.item);
+    else url.searchParams.delete('item');
     window.history.pushState({}, '', url.toString());
     setUrlParamsState({
       mode: extraParams?.mode,
@@ -751,6 +760,7 @@ export default function App() {
       reviewCode: '',
       lookupCode: extraParams?.code || '',
       inviteBrand: '',
+      itemCode: extraParams?.item || '',
     });
     setHostContext({ mode: 'brand', brandSlug: clean, previewParams: true });
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -875,7 +885,7 @@ export default function App() {
   // Sync dynamic SEO / <meta name="robots"> / JSON-LD based on View Type
   useEffect(() => {
     if (hostContext.mode === 'brand') {
-      applyPublicBrandSeo(publicBrandDoc, lang);
+      applyPublicBrandSeo(publicBrandDoc, lang, urlParamsState.itemCode || undefined);
       return;
     }
     if (hostContext.mode === 'portal_admin') {
@@ -896,7 +906,7 @@ export default function App() {
       'HVSlot Portal — app.hvslot.com',
       'Sign in or request a booking storefront on HVSlot.'
     );
-  }, [hostContext, publicBrandDoc, lang]);
+  }, [hostContext, publicBrandDoc, lang, urlParamsState.itemCode]);
 
   const handleAuthSubmit = async (
     action: AuthAction,
@@ -992,32 +1002,6 @@ export default function App() {
     updateSession(null);
   };
 
-  const handleRegisterGuestDuringBooking = async (params: {
-    brandSlug: string;
-    name: string;
-    email: string;
-    contact: string;
-    password: string;
-  }): Promise<AuthResult> => {
-    const res = await onHvslotAuth(
-      'register',
-      'guest',
-      {
-        brandSlug: params.brandSlug,
-        name: params.name,
-        email: params.email,
-        contact: params.contact,
-        password: params.password,
-      },
-      dbRef.current,
-      updateDb
-    );
-    if (res.ok && res.session) {
-      updateSession(res.session);
-    }
-    return res;
-  };
-
   const handleCreateBooking = (record: BookingRecord) => {
     const cur = dbRef.current;
     const ownerProfile = resolveBrandProfile(cur, record.brandSlug);
@@ -1030,6 +1014,15 @@ export default function App() {
     saveBookingToFirebase(enrichedRecord).catch((err) =>
       console.error('Failed to save booking to Firestore:', err)
     );
+    void createBrandNotification({
+      brandSlug: enrichedRecord.brandSlug,
+      ownerUid: enrichedRecord.ownerUid,
+      threadId: enrichedRecord.code,
+      guestName: enrichedRecord.guestName,
+      guestContact: enrichedRecord.contact,
+      messagePreview: `${enrichedRecord.type}: ${enrichedRecord.item} (${enrichedRecord.datetime})`,
+      type: 'booking_alert',
+    });
   };
 
   const handleSendGuestMessage = (code: string, text: string) => {
@@ -1477,11 +1470,14 @@ export default function App() {
     }
   };
 
-  const handleUpdateBrandMedia = (patch: {
-    logoAttachment?: MediaAttachment | null;
-    catalogMedia?: Record<string, MediaAttachment>;
-  }) => {
-    const targetBrand = activeWorkspaceBrand;
+  const handleUpdateBrandMedia = (
+    patch: {
+      logoAttachment?: MediaAttachment | null;
+      catalogMedia?: Record<string, MediaAttachment>;
+    },
+    brandSlugOverride?: string
+  ) => {
+    const targetBrand = brandSlugOverride || activeWorkspaceBrand;
     if (!targetBrand || !hasBrandAccess(targetBrand) || (!isAdminSession && isActiveStaffOnly)) {
       return;
     }
@@ -1528,7 +1524,7 @@ export default function App() {
       updateBrandStorefrontInFirebase(targetBiz.brand, patch).catch((err) =>
         console.error('Failed to update brand media in Firestore:', err)
       );
-      if ('logoAttachment' in patch) {
+      if ('logoAttachment' in patch && !brandSlugOverride) {
         updateUserLogoInFirebase(auth.currentUser.uid, patch.logoAttachment ?? null).catch(
           (err) => console.error('Failed to update user logo in Firestore:', err)
         );
@@ -1607,6 +1603,16 @@ export default function App() {
     }
   };
 
+  const handleAdminRevokeUserToGuest = async (params: {
+    targetUser: RegisteredUserSummary;
+    brandSlug?: string;
+  }) => {
+    await adminSetUserAsGuestFromBrand(params);
+    if (auth.currentUser) {
+      await loadPlatformAdminData(auth.currentUser);
+    }
+  };
+
   const handleGrantCoAdmin = async (params: {
     uid?: string;
     email: string;
@@ -1667,40 +1673,39 @@ export default function App() {
     });
   };
 
-  // =========================================================================
-  // VIEW TYPE 1: PUBLIC STOREFRONT SHELL (https://[brand].hvslot.com)
-  // Clean consumer website — zero login required, zero SaaS sidebar, zero CRM.
-  // =========================================================================
-  if (isBrandMode) {
-    if (publicBrandDoc.status === 'pending_setup') {
-      return <PendingSetupScreen brandDoc={publicBrandDoc} />;
+  const renderActiveView = () => {
+    // =========================================================================
+    // VIEW TYPE 1: PUBLIC STOREFRONT SHELL (https://[brand].hvslot.com)
+    // Clean consumer website — zero login required, zero SaaS sidebar, zero CRM.
+    // =========================================================================
+    if (isBrandMode) {
+      if (publicBrandDoc.status === 'pending_setup') {
+        return <PendingSetupScreen brandDoc={publicBrandDoc} />;
+      }
+
+      const TemplateComponent = resolveBrandTemplate(publicBrandDoc.templateId);
+
+      return (
+        <TemplateComponent
+          brandDoc={publicBrandDoc}
+          lang={lang}
+          onChangeLang={setLang}
+          bookings={db.bookings.filter((b) => b.brandSlug === publicBrandDoc.brandSlug)}
+          reviews={db.reviews.filter((r) => r.brandSlug === publicBrandDoc.brandSlug)}
+          updates={(db.updates || []).filter((u) => u.brandSlug === publicBrandDoc.brandSlug)}
+          initialMode={urlParamsState.mode}
+          initialItemCode={urlParamsState.itemCode || undefined}
+          initialUpdateId={urlParamsState.updateId || undefined}
+          initialReviewCode={urlParamsState.reviewCode || undefined}
+          initialLookupCode={urlParamsState.lookupCode || undefined}
+          onCreateBooking={handleCreateBooking}
+          onSendBookingMessage={handleSendGuestMessage}
+          onAddAttachment={handleAddBookingAttachment}
+          onLookupRemoteCode={handleLookupRemoteCode}
+          onSubmitReview={handleSubmitReview}
+        />
+      );
     }
-
-    const guestSession = session?.role === 'guest' ? session : null;
-    const TemplateComponent = resolveBrandTemplate(publicBrandDoc.templateId);
-
-    return (
-      <TemplateComponent
-        brandDoc={publicBrandDoc}
-        lang={lang}
-        onChangeLang={setLang}
-        bookings={db.bookings.filter((b) => b.brandSlug === publicBrandDoc.brandSlug)}
-        reviews={db.reviews.filter((r) => r.brandSlug === publicBrandDoc.brandSlug)}
-        updates={(db.updates || []).filter((u) => u.brandSlug === publicBrandDoc.brandSlug)}
-        guestSession={guestSession}
-        initialMode={urlParamsState.mode}
-        initialUpdateId={urlParamsState.updateId || undefined}
-        initialReviewCode={urlParamsState.reviewCode || undefined}
-        initialLookupCode={urlParamsState.lookupCode || undefined}
-        onCreateBooking={handleCreateBooking}
-        onSignUpAndBook={handleRegisterGuestDuringBooking}
-        onSendBookingMessage={handleSendGuestMessage}
-        onAddAttachment={handleAddBookingAttachment}
-        onLookupRemoteCode={handleLookupRemoteCode}
-        onSubmitReview={handleSubmitReview}
-      />
-    );
-  }
 
   // =========================================================================
   // VIEW TYPE 2A: PRIMARY ADMIN CONSOLE (https://app.hvslot.com/admin)
@@ -1827,7 +1832,11 @@ export default function App() {
           onRevokeCoAdmin={handleRevokeCoAdmin}
           onAdminAssignUserToBrand={handleAdminAssignUserToBrand}
           onAdminRevokeUserFromBrand={handleAdminRevokeUserFromBrand}
+          onAdminRevokeUserToGuest={handleAdminRevokeUserToGuest}
           onImportContactToCrm={handleImportContactToCrm}
+          brandDocuments={db.brandDocuments}
+          onSaveBrandDocumentPatch={handleSaveBrandDocumentPatch}
+          onUpdateBrandMedia={(slug, patch) => handleUpdateBrandMedia(patch, slug)}
           onSignOut={handleSignOut}
         />
       </div>
@@ -2153,7 +2162,11 @@ export default function App() {
           onRevokeCoAdmin={handleRevokeCoAdmin}
           onAdminAssignUserToBrand={handleAdminAssignUserToBrand}
           onAdminRevokeUserFromBrand={handleAdminRevokeUserFromBrand}
+          onAdminRevokeUserToGuest={handleAdminRevokeUserToGuest}
           onImportContactToCrm={handleImportContactToCrm}
+          brandDocuments={db.brandDocuments}
+          onSaveBrandDocumentPatch={handleSaveBrandDocumentPatch}
+          onUpdateBrandMedia={(slug, patch) => handleUpdateBrandMedia(patch, slug)}
           onSignOut={handleSignOut}
         />
       </div>
@@ -2305,5 +2318,12 @@ export default function App() {
         </div>
       </main>
     </div>
+  );
+  };
+
+  return (
+    <LanguageProvider controlledLang={lang} onLangChange={setLang}>
+      {renderActiveView()}
+    </LanguageProvider>
   );
 }

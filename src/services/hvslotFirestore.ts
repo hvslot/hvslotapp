@@ -229,6 +229,9 @@ function hydrateBrandProfileFromFirestoreData(
         : defaultDoc.media,
       reviewMode: baseProfile.reviewMode || 'builtin',
       googleMapsReviewUrl: baseProfile.gmapsUrl || defaultDoc.googleMapsReviewUrl,
+      notificationSettings:
+        (d.notificationSettings as BrandDocument['notificationSettings']) ||
+        defaultDoc.notificationSettings,
     };
   }
 
@@ -653,6 +656,22 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
       mode: record.mode,
       type: record.type,
       item: String(record.item || 'Booking').slice(0, 400),
+      items: Array.isArray(record.items)
+        ? record.items.slice(0, 30).map((it) => ({
+            id: String(it.id || '').slice(0, 80),
+            kind: it.kind === 'product' ? 'product' : 'service',
+            refCode: String(it.refCode || '').slice(0, 40),
+            name: String(it.name || '').slice(0, 140),
+            variantLabel: String(it.variantLabel || '').slice(0, 120),
+            unitPrice: Math.max(0, Number(it.unitPrice) || 0),
+            quantity: Math.min(99, Math.max(1, Number(it.quantity) || 1)),
+            lineTotal: Math.max(0, Number(it.lineTotal) || 0),
+          }))
+        : undefined,
+      estimatedTotal:
+        typeof record.estimatedTotal === 'number' && Number.isFinite(record.estimatedTotal)
+          ? Math.max(0, record.estimatedTotal)
+          : undefined,
       productRefCode: record.productRefCode
         ? String(record.productRefCode).slice(0, 40)
         : undefined,

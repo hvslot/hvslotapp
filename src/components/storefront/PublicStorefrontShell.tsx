@@ -1,5 +1,7 @@
-import type { ReactNode } from 'react';
-import { Calendar, MapPin, MessageCircle, Phone, Search } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { Calendar, Mail, MapPin, MessageCircle, Phone, Search, ShieldCheck, X } from 'lucide-react';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { getLocalizedBusinessInfoText } from '../../i18n/translations';
 import { buildTelUrl, buildWhatsAppReconfirmUrl } from '../../services/bookingService';
 import type { BrandDocument, LangCode } from '../../types/hvslot';
 
@@ -8,28 +10,52 @@ interface PublicStorefrontShellProps {
   lang: LangCode;
   onChangeLang: (lang: LangCode) => void;
   onOpenChat: (tab?: 'chat' | 'lookup') => void;
+  cartSummary?: { count: number; totalLabel: string };
+  hasUpdates?: boolean;
   topAnnouncement?: ReactNode;
   leftContent: ReactNode;
   rightStickyCard: ReactNode;
 }
 
+type LegalModalId =
+  | 'about'
+  | 'terms'
+  | 'privacy'
+  | 'bookingPolicy'
+  | 'cancellationPolicy'
+  | 'shippingPolicy'
+  | 'contact';
+
 const LANGS: LangCode[] = ['en', 'vi', 'ko', 'ja'];
 
 export function PublicStorefrontShell({
   brandDoc,
-  lang,
+  lang: controlledLang,
   onChangeLang,
   onOpenChat,
+  cartSummary,
+  hasUpdates = true,
   topAnnouncement,
   leftContent,
   rightStickyCard,
 }: PublicStorefrontShellProps) {
-  const { businessName, brandSlug, businessInfo, media } = brandDoc;
+  const { lang: contextLang, setLang, t } = useLanguage();
+  const activeLang = controlledLang || contextLang;
+  const [activeLegalModal, setActiveLegalModal] = useState<LegalModalId | null>(null);
+
+  const { businessName, brandSlug, businessInfo, media, enabledModes, products } = brandDoc;
+  const localizedInfo = getLocalizedBusinessInfoText(businessInfo, activeLang);
+
   const whatsappUrl = buildWhatsAppReconfirmUrl(
     businessInfo.whatsapp || businessInfo.phone,
     `Hi ${businessName} (${brandSlug}.hvslot.com), I have a question from your booking page.`
   );
   const telUrl = buildTelUrl(businessInfo.phone || businessInfo.whatsapp);
+
+  const handleLanguageSwitch = (code: LangCode) => {
+    setLang(code);
+    onChangeLang(code);
+  };
 
   const scrollToBookingPanel = () => {
     const el = document.getElementById('booking-panel');
@@ -38,15 +64,86 @@ export function PublicStorefrontShell({
     }
   };
 
+  const hasPhysicalGoods =
+    enabledModes.includes('preorder') || products.some((p) => p.isActive !== false);
+
+  const anchorNavItems = [
+    { href: '#home', label: t.nav.home },
+    {
+      href: '#catalog',
+      label:
+        brandDoc.services.length > 0 && brandDoc.products.length === 0
+          ? t.nav.services
+          : brandDoc.products.length > 0 && brandDoc.services.length === 0
+            ? t.nav.products
+            : t.nav.catalog,
+    },
+    {
+      href: '#book',
+      label:
+        enabledModes.includes('preorder') && !enabledModes.includes('booking')
+          ? t.nav.preorder
+          : t.nav.book,
+    },
+    ...(hasUpdates ? [{ href: '#news', label: t.nav.news }] : []),
+    { href: '#reviews', label: t.nav.reviews },
+    { href: '#faq', label: t.nav.faq },
+    { href: '#contact', label: t.nav.contact },
+  ];
+
+  const legalLinks: { id: LegalModalId; label: string }[] = [
+    { id: 'about', label: t.footer.links.about },
+    { id: 'terms', label: t.footer.links.terms },
+    { id: 'privacy', label: t.footer.links.privacy },
+    { id: 'bookingPolicy', label: t.footer.links.bookingPolicy },
+    { id: 'cancellationPolicy', label: t.footer.links.cancellationPolicy },
+    ...(hasPhysicalGoods ? [{ id: 'shippingPolicy' as const, label: t.footer.links.shippingPolicy }] : []),
+    { id: 'contact', label: t.footer.links.contact },
+  ];
+
+  const renderLegalModalBody = (id: LegalModalId) => {
+    switch (id) {
+      case 'about':
+        return { title: t.footer.modals.aboutTitle, paragraphs: t.footer.modals.aboutBody };
+      case 'terms':
+        return { title: t.footer.modals.termsTitle, paragraphs: t.footer.modals.termsBody };
+      case 'privacy':
+        return { title: t.footer.modals.privacyTitle, paragraphs: t.footer.modals.privacyBody };
+      case 'bookingPolicy':
+        return {
+          title: t.footer.modals.bookingPolicyTitle,
+          paragraphs: t.footer.modals.bookingPolicyBody,
+        };
+      case 'cancellationPolicy':
+        return {
+          title: t.footer.modals.cancellationTitle,
+          paragraphs: t.footer.modals.cancellationBody,
+        };
+      case 'shippingPolicy':
+        return {
+          title: t.footer.modals.shippingTitle,
+          paragraphs: [
+            ...t.footer.modals.shippingBody,
+            ...(localizedInfo.shippingPolicyNote ? [localizedInfo.shippingPolicyNote] : []),
+          ],
+        };
+      case 'contact':
+        return {
+          title: t.footer.modals.contactTitle,
+          paragraphs: [t.footer.modals.contactIntro],
+        };
+    }
+  };
+
   return (
     <div className="min-h-[100dvh] flex flex-col bg-cream text-espresso">
-      {/* Optional Max-1 Pinned Announcement Bar (<= 40px) */}
+      {/* Optional Max-1 Pinned Announcement Bar */}
       {topAnnouncement}
 
-      {/* Clean Public Consumer Header — Zero SaaS Sidebar / Zero Owner Sign-In / Zero CRM Links */}
+      {/* Clean Public Consumer Header — Zero SaaS Sidebar / Zero Owner Sign-In */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-champagne/30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+          <a href="#home" className="flex items-center gap-3 min-w-0">
             {media.logoUrl ? (
               <img
                 src={media.logoUrl}
@@ -69,10 +166,10 @@ export function PublicStorefrontShell({
                   <span className="truncate">{businessInfo.location}</span>
                 </span>
                 <span>·</span>
-                <span className="shrink-0">{businessInfo.hours}</span>
+                <span className="shrink-0">{localizedInfo.hours}</span>
               </div>
             </div>
-          </div>
+          </a>
 
           <div className="flex items-center gap-2 shrink-0">
             {/* Language Switcher EN | VI | KO | JA */}
@@ -85,9 +182,9 @@ export function PublicStorefrontShell({
                 <button
                   key={code}
                   type="button"
-                  onClick={() => onChangeLang(code)}
+                  onClick={() => handleLanguageSwitch(code)}
                   className={`px-2 py-1 rounded text-[11px] font-bold uppercase transition ${
-                    lang === code
+                    activeLang === code
                       ? 'bg-espresso text-white'
                       : 'text-slate hover:text-espresso'
                   }`}
@@ -103,7 +200,7 @@ export function PublicStorefrontShell({
               className="hidden sm:inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg bg-cream border border-champagne/45 hover:border-champagne text-xs font-bold text-espresso transition"
             >
               <Search className="w-3.5 h-3.5 text-champagne" />
-              <span>Track HVS-#</span>
+              <span>{t.common.trackCode}</span>
             </button>
 
             <a
@@ -113,7 +210,7 @@ export function PublicStorefrontShell({
               className="hidden sm:inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-lg bg-sunburst hover:brightness-95 text-xs font-bold text-espresso transition"
             >
               <MessageCircle className="w-3.5 h-3.5" />
-              <span>WhatsApp</span>
+              <span>{t.common.directWhatsapp}</span>
             </a>
 
             <a
@@ -126,31 +223,98 @@ export function PublicStorefrontShell({
             </a>
           </div>
         </div>
+
+        {/* Sticky All-In-One Anchor Sub-Nav */}
+        <nav
+          aria-label="Section navigation"
+          className="border-t border-champagne/20 bg-cream/90 backdrop-blur-sm"
+        >
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-10 flex items-center gap-1 overflow-x-auto no-scrollbar">
+            {anchorNavItems.map((item) => (
+              <a
+                key={item.href}
+                href={item.href}
+                className="px-3 py-1 rounded-md text-xs font-semibold text-espresso/85 hover:text-espresso hover:bg-white transition whitespace-nowrap shrink-0"
+              >
+                {item.label}
+              </a>
+            ))}
+          </div>
+        </nav>
       </header>
 
       {/* Main Content Area — Desktop >=1024px: 62% / 38% Sticky Right Card */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-6 pb-24 lg:pb-14">
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,62%)_minmax(0,38%)] gap-8 items-start">
           <div className="min-w-0 space-y-10">{leftContent}</div>
-          <aside className="min-w-0 lg:sticky lg:top-[88px]">{rightStickyCard}</aside>
+          <aside id="book" className="min-w-0 scroll-mt-28 lg:sticky lg:top-[116px]">
+            {rightStickyCard}
+          </aside>
         </div>
       </main>
 
-      {/* Clean Public Storefront Footer */}
-      <footer className="border-t border-champagne/25 bg-white pb-20 lg:pb-8">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-slate">
-          <div>
-            <strong className="text-espresso">{businessName}</strong> · {businessInfo.location}
+      {/* Rich Transparent Legal & Merchant Footer */}
+      <footer id="contact" className="scroll-mt-32 border-t border-champagne/30 bg-white pb-20 lg:pb-10">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-5 text-xs text-slate">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-champagne/20 pb-4">
+            <div className="space-y-1">
+              <div className="text-sm font-bold text-espresso">{businessName}</div>
+              <div>
+                {t.common.locationLabel}: {businessInfo.location} · {t.common.openHours}:{' '}
+                {localizedInfo.hours}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <a
+                href={whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 font-bold text-espresso hover:text-champagne"
+              >
+                <MessageCircle className="w-3.5 h-3.5 text-champagne" />
+                <span>
+                  {t.common.directWhatsapp}: {businessInfo.whatsapp || businessInfo.phone}
+                </span>
+              </a>
+              {businessInfo.email && (
+                <a
+                  href={`mailto:${businessInfo.email}`}
+                  className="inline-flex items-center gap-1.5 font-semibold text-espresso hover:text-champagne"
+                >
+                  <Mail className="w-3.5 h-3.5 text-champagne" />
+                  <span>{businessInfo.email}</span>
+                </a>
+              )}
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-4">
-            <span>{businessInfo.hours}</span>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 leading-relaxed">
+            <p className="flex items-start gap-2">
+              <ShieldCheck className="w-4 h-4 text-champagne shrink-0 mt-0.5" />
+              <span>{t.footer.partnerDisclosure}</span>
+            </p>
+            <p>{t.footer.zeroOnlinePaymentRule}</p>
+            <p>{t.footer.privacySummary}</p>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-champagne/20">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              {legalLinks.map((link) => (
+                <button
+                  key={link.id}
+                  type="button"
+                  onClick={() => setActiveLegalModal(link.id)}
+                  className="font-semibold text-espresso hover:text-champagne underline underline-offset-2"
+                >
+                  {link.label}
+                </button>
+              ))}
+            </div>
             <a
-              href={whatsappUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+              href="https://hvslot.com/"
               className="font-semibold text-espresso hover:text-champagne"
             >
-              WhatsApp {businessInfo.whatsapp}
+              {t.footer.poweredBy}
             </a>
           </div>
         </div>
@@ -163,7 +327,7 @@ export function PublicStorefrontShell({
         className="hidden lg:inline-flex fixed bottom-6 right-6 z-30 items-center gap-2 min-h-[44px] px-4 rounded-xl bg-espresso text-white font-bold text-xs shadow-lg border border-champagne/40 hover:brightness-110 transition"
       >
         <MessageCircle className="w-4 h-4 text-sunburst" />
-        <span>Live Chat · No Login</span>
+        <span>{t.common.liveChatAndTrack}</span>
       </button>
 
       {/* Mobile Sticky Bottom Quick-Action Bar (< 1024px, compact <= 64px height) */}
@@ -171,10 +335,15 @@ export function PublicStorefrontShell({
         <button
           type="button"
           onClick={scrollToBookingPanel}
-          className="flex-1 min-h-[44px] px-3 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5 transition"
+          className="flex-1 min-h-[44px] px-3 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5 transition tabular-nums"
         >
           <Calendar className="w-4 h-4 shrink-0" />
-          <span>Book / Pre-Order</span>
+          <span className="truncate">
+            {hasPhysicalGoods && !enabledModes.includes('booking')
+              ? t.common.preorderNow
+              : t.common.bookNow}
+            {cartSummary && cartSummary.count > 0 ? ` (${cartSummary.count})` : ''}
+          </span>
         </button>
         <button
           type="button"
@@ -182,7 +351,7 @@ export function PublicStorefrontShell({
           className="min-h-[44px] px-3.5 rounded-xl bg-espresso text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition"
         >
           <MessageCircle className="w-4 h-4 text-sunburst shrink-0" />
-          <span>Live Chat</span>
+          <span>{t.common.liveChat}</span>
         </button>
         <a
           href={whatsappUrl}
@@ -190,9 +359,94 @@ export function PublicStorefrontShell({
           rel="noopener noreferrer"
           className="min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/55 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1 shrink-0 transition"
         >
-          <span>WhatsApp</span>
+          <span>{t.common.directWhatsapp}</span>
         </a>
       </div>
+
+      {/* Accessible Policy / Legal / Contact Modal */}
+      {activeLegalModal && (
+        <div
+          className="fixed inset-0 z-50 bg-espresso/50 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={renderLegalModalBody(activeLegalModal).title}
+        >
+          <div className="max-w-lg w-full bg-white rounded-2xl border border-champagne/50 p-6 space-y-4 shadow-xl">
+            <div className="flex items-start justify-between gap-3 border-b border-champagne/20 pb-3">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-champagne">
+                  {businessName}
+                </div>
+                <h3 className="text-lg font-bold text-espresso mt-0.5">
+                  {renderLegalModalBody(activeLegalModal).title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveLegalModal(null)}
+                aria-label={t.common.close}
+                className="w-8 h-8 rounded-lg border border-champagne/35 flex items-center justify-center text-slate hover:text-espresso shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs sm:text-sm text-slate leading-relaxed max-h-[60vh] overflow-y-auto">
+              {renderLegalModalBody(activeLegalModal).paragraphs.map((p) => (
+                <p key={p}>{p}</p>
+              ))}
+
+              {activeLegalModal === 'contact' && (
+                <div className="rounded-xl bg-cream border border-champagne/30 p-3.5 space-y-2 text-xs text-espresso">
+                  <div>
+                    <strong>{t.common.locationLabel}:</strong> {businessInfo.location}
+                  </div>
+                  <div>
+                    <strong>{t.common.openHours}:</strong> {localizedInfo.hours}
+                  </div>
+                  <div>
+                    <strong>{t.common.directWhatsapp}:</strong>{' '}
+                    <a
+                      href={whatsappUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline font-bold"
+                    >
+                      {businessInfo.whatsapp || businessInfo.phone}
+                    </a>
+                  </div>
+                  {businessInfo.phone && (
+                    <div>
+                      <strong>Phone:</strong>{' '}
+                      <a href={telUrl} className="underline font-semibold">
+                        {businessInfo.phone}
+                      </a>
+                    </div>
+                  )}
+                  {businessInfo.email && (
+                    <div>
+                      <strong>Email:</strong>{' '}
+                      <a href={`mailto:${businessInfo.email}`} className="underline font-semibold">
+                        {businessInfo.email}
+                      </a>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-champagne/20">
+              <button
+                type="button"
+                onClick={() => setActiveLegalModal(null)}
+                className="min-h-[38px] px-4 rounded-xl bg-espresso text-white text-xs font-bold"
+              >
+                {t.common.close}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

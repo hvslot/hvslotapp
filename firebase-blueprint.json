@@ -49,6 +49,7 @@
         "logoAttachment": { "type": "object" },
         "catalogMedia": { "type": "object" },
         "catalogUrls": { "type": "object" },
+        "notificationSettings": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -93,6 +94,9 @@
         "bookingCode": { "type": "string", "maxLength": 24 },
         "status": { "type": "string", "enum": ["open", "resolved"] },
         "unreadForStaff": { "type": "boolean" },
+        "needsHumanReply": { "type": "boolean" },
+        "agentPaused": { "type": "boolean" },
+        "lang": { "type": "string", "enum": ["en", "vi", "ko", "ja"] },
         "lastMessagePreview": { "type": "string", "maxLength": 300 },
         "lastMessageAt": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -132,6 +136,8 @@
         "mode": { "type": "string", "enum": ["booking", "preorder", "inquiry"] },
         "type": { "type": "string", "enum": ["Service", "Pre-Order"] },
         "item": { "type": "string", "maxLength": 400 },
+        "items": { "type": "array" },
+        "estimatedTotal": { "type": "number" },
         "productRefCode": { "type": "string", "maxLength": 40 },
         "options": { "type": "string", "maxLength": 300 },
         "guestCount": { "type": "number" },
@@ -263,6 +269,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "brandSlug", "brandRole", "status", "invitedBy", "invitedAt", "createdAt", "updatedAt"]
+    },
+    "BrandNotification": {
+      "title": "BrandNotification",
+      "description": "Instant staff & admin alert notifications triggered by live chat messages and human escalations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "brandSlug": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "threadId": { "type": "string", "maxLength": 128 },
+        "guestName": { "type": "string", "maxLength": 100 },
+        "guestContact": { "type": "string", "maxLength": 80 },
+        "messagePreview": { "type": "string", "maxLength": 300 },
+        "type": { "type": "string", "enum": ["new_message", "escalation", "booking_alert"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "brandSlug", "threadId", "guestName", "messagePreview", "type", "read", "createdAt"]
     }
   },
   "firestore": {
@@ -301,6 +325,10 @@
     "/brands/{brandSlug}/chatThreads/{threadId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/GuestChatThreadMessage" },
       "description": "Messages belonging to a guest live chat thread."
+    },
+    "/brands/{brandSlug}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/BrandNotification" },
+      "description": "Real-time notifications for brand team and Root Admin when guests request assistance or send live messages."
     },
     "/bookings/{bookingCode}": {
       "schema": { "$ref": "#/entities/BookingRecord" },
