@@ -190,9 +190,35 @@ export interface BrandBusinessInfo {
   shippingPolicyNote?: string;
 }
 
+export type BrandTeamRole = 'primary_owner' | 'brand_admin' | 'staff';
+
+export type InviteStatus = 'pending' | 'accepted' | 'revoked';
+
+export interface BrandTeamMember {
+  uid: string;
+  email: string;
+  name: string;
+  brandRole: BrandTeamRole;
+  addedBy: string;
+  addedAt: string;
+}
+
+export interface BrandInviteRecord {
+  email: string;
+  name?: string;
+  brandSlug: string;
+  brandName?: string;
+  brandRole: Exclude<BrandTeamRole, 'primary_owner'>;
+  status: InviteStatus;
+  invitedBy: string;
+  invitedAt: string;
+}
+
 export interface BrandDocument {
   brandSlug: string;
   ownerUid?: string;
+  adminUids?: string[];
+  teamMembers?: Record<string, BrandTeamMember>;
   businessName: string;
   category: BusinessCategory;
   templateId: BrandTemplateId;
@@ -260,8 +286,11 @@ export interface GuestChatThreadMessage {
 
 export interface BusinessProfile {
   uid?: string;
+  adminUids?: string[];
+  teamMembers?: Record<string, BrandTeamMember>;
   businessName: string;
   brand: string;
+  brandSlugs?: string[];
   category: BusinessCategory;
   whatsapp: string;
   email: string;
@@ -284,6 +313,7 @@ export interface GuestProfile {
   email?: string;
   contact: string;
   pin?: string;
+  brandSlugs?: string[];
 }
 
 export interface AdminProfile {
@@ -293,6 +323,20 @@ export interface AdminProfile {
   isPrimary?: boolean;
   addedBy?: string;
   createdAt?: string;
+  brandSlugs?: string[];
+}
+
+export interface RegisteredUserSummary {
+  uid: string;
+  email: string;
+  name: string;
+  role: 'business' | 'guest' | 'admin';
+  brandSlug?: string;
+  brandSlugs: string[];
+  businessName?: string;
+  category?: string;
+  whatsapp?: string;
+  contact?: string;
 }
 
 export interface AdminInviteRecord {
@@ -363,4 +407,9 @@ export interface AuthResult {
   session?: AuthSession;
   needsBusinessOnboarding?: boolean;
   pendingEmail?: string;
+  acceptedInvites?: {
+    brandSlug: string;
+    brandName: string;
+    brandRole: string;
+  }[];
 }

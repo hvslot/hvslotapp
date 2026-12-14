@@ -23,11 +23,13 @@ import type {
   BookingRecord,
   BookingStatus,
   BrandPublishStatus,
+  BrandTeamRole,
   BrandTemplateId,
   BusinessProfile,
   GuestProfile,
   GuestReview,
   MemberFollowUpRecord,
+  RegisteredUserSummary,
   SubdomainStatus,
 } from '../types/hvslot';
 import {
@@ -68,6 +70,16 @@ interface PlatformAdminDashboardProps {
     name: string;
   }) => Promise<{ ok: boolean; message: string }>;
   onRevokeCoAdmin: (params: { uid?: string; inviteId?: string; email: string }) => Promise<void>;
+  allUsers?: RegisteredUserSummary[];
+  onAdminAssignUserToBrand?: (params: {
+    targetUser: RegisteredUserSummary;
+    brandSlug: string;
+    brandRole: BrandTeamRole;
+  }) => Promise<void>;
+  onAdminRevokeUserFromBrand?: (params: {
+    targetUser: RegisteredUserSummary;
+    brandSlug: string;
+  }) => Promise<void>;
   onImportContactToCrm?: (contact: GoogleContactItem, brandSlug: string) => void;
   onSignOut: () => void;
 }
@@ -92,6 +104,7 @@ export function PlatformAdminDashboard({
   followUps,
   coAdmins,
   adminInvites,
+  allUsers = [],
   refreshing = false,
   onRefreshAll,
   onPreviewBrandPage,
@@ -102,15 +115,18 @@ export function PlatformAdminDashboard({
   onAdminUpdateBrandConfig,
   onGrantCoAdmin,
   onRevokeCoAdmin,
+  onAdminAssignUserToBrand,
+  onAdminRevokeUserFromBrand,
   onImportContactToCrm,
   onSignOut,
 }: PlatformAdminDashboardProps) {
   const [tab, setTab] = useState<
-    'overview' | 'owners' | 'guests' | 'bookings' | 'reviews' | 'admins'
+    'overview' | 'owners' | 'guests' | 'bookings' | 'reviews' | 'admins' | 'users_admin'
   >('overview');
   const [brandSavingSlug, setBrandSavingSlug] = useState<string | null>(null);
   const [ownerSearch, setOwnerSearch] = useState('');
   const [guestSearch, setGuestSearch] = useState('');
+  const [userSearch, setUserSearch] = useState('');
   const [bookingSearch, setBookingSearch] = useState('');
   const [bookingBrandFilter, setBookingBrandFilter] = useState('ALL');
   const [bookingStatusFilter, setBookingStatusFilter] = useState<'ALL' | BookingStatus>('ALL');
@@ -126,6 +142,16 @@ export function PlatformAdminDashboard({
     inviteId?: string;
     email: string;
   } | null>(null);
+
+  // Global Users & Brand Admins assignment modal state
+  const [assignModalUser, setAssignModalUser] = useState<RegisteredUserSummary | null>(null);
+  const [assignBrandSlug, setAssignBrandSlug] = useState('');
+  const [assignCustomSlug, setAssignCustomSlug] = useState('');
+  const [assignBrandRole, setAssignBrandRole] = useState<BrandTeamRole>('brand_admin');
+  const [userActionBusyKey, setUserActionBusyKey] = useState<string | null>(null);
+  const [userManagerNotice, setUserManagerNotice] = useState<{ ok: boolean; text: string } | null>(
+    null
+  );
 
   // Google Contacts & Sheets modals
   const [contactsImportOpen, setContactsImportOpen] = useState(false);
@@ -260,6 +286,19 @@ export function PlatformAdminDashboard({
     });
   }, [reviews, reviewFilter]);
 
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return allUsers;
+    return allUsers.filter(
+      (u) =>
+        u.name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.role.toLowerCase().includes(q) ||
+        (u.brandSlug || '').toLowerCase().includes(q) ||
+        u.brandSlugs.some((slug) => slug.toLowerCase().includes(q))
+    );
+  }, [allUsers, userSearch]);
+
   const pendingReviewsCount = reviews.filter((r) => !r.approved).length;
   const activeAdminsTotal = 1 + coAdmins.filter((a) => !a.isPrimary).length;
 
@@ -374,6 +413,9 @@ export function PlatformAdminDashboard({
             label: `Reviews${pendingReviewsCount > 0 ? ` (${pendingReviewsCount} Pending)` : ''}`,
           },
           { id: 'admins', label: `Main Admins (${activeAdminsTotal})` },
+          ...(isPrimaryAdmin
+            ? [{ id: 'users_admin', label: `Users & Brand Admins (${allUsers.length})` }]
+            : []),
         ].map((item) => (
           <button
             key={item.id}
@@ -1242,6 +1284,315 @@ export function PlatformAdminDashboard({
               </form>
             )}
           </div>
+        </div>
+      )}
+
+      {/* TAB 7: PRIMARY ADMIN GLOBAL USERS & BRAND ADMINS MANAGER */}
+      {tab === 'users_admin' && isPrimaryAdmin && (
+        <div className="space-y-4">
+          <div className="bg-white border border-champagne/55 rounded-2xl p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-espresso">
+                  Users &amp; Brand Admins Manager
+                </h2>
+                <p className="text-xs text-slate mt-0.5">
+                  Primary Admin control to assign any registered account (owner, staff, or guest) to
+                  manage one or more brands, or revoke workspace access in one click.
+                </p>
+              </div>
+              <span className="text-xs font-mono font-bold text-champagne shrink-0">
+                {allUsers.length} registered accounts
+              </span>
+            </div>
+
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="Search by user email, name, account role, or assigned brand slug..."
+                className="w-full h-10 pl-9 pr-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+              />
+            </div>
+
+            {userManagerNotice && (
+              <div
+                className={`rounded-xl border px-3.5 py-2.5 text-xs font-semibold flex items-center justify-between gap-2 ${
+                  userManagerNotice.ok
+                    ? 'bg-cream border-champagne text-espresso'
+                    : 'bg-sunburst/30 border-champagne text-espresso'
+                }`}
+              >
+                <span>{userManagerNotice.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setUserManagerNotice(null)}
+                  className="text-slate hover:text-espresso"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {filteredUsers.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-champagne/45 p-8 text-center text-xs text-slate">
+              No registered users match your search.
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl border border-champagne/55 overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead className="bg-cream border-b border-champagne/35 text-[11px] font-bold uppercase tracking-wider text-slate">
+                    <tr>
+                      <th className="py-3 px-4">User &amp; Email</th>
+                      <th className="py-3 px-3">Account Role</th>
+                      <th className="py-3 px-3">Assigned Brand Workspaces</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-champagne/20 text-xs">
+                    {filteredUsers.map((u) => {
+                      const assignedSlugs = Array.from(
+                        new Set([
+                          ...(u.brandSlugs || []),
+                          ...(u.brandSlug ? [u.brandSlug] : []),
+                        ])
+                      );
+                      return (
+                        <tr key={u.uid} className="hover:bg-cream/55 transition-colors">
+                          <td className="py-3.5 px-4">
+                            <div className="font-bold text-espresso">{u.name}</div>
+                            <div className="text-[11px] font-mono text-slate">{u.email || u.uid}</div>
+                          </td>
+                          <td className="py-3.5 px-3">
+                            <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-lg bg-cream border border-champagne/45 text-espresso">
+                              {u.role}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-3">
+                            {assignedSlugs.length === 0 ? (
+                              <span className="text-[11px] text-slate">No brand assigned</span>
+                            ) : (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {assignedSlugs.map((slug) => {
+                                  const revokeKey = `${u.uid}:${slug}`;
+                                  const revoking = userActionBusyKey === revokeKey;
+                                  return (
+                                    <span
+                                      key={slug}
+                                      className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg bg-cream border border-champagne/55 font-mono text-[11px] text-espresso"
+                                    >
+                                      <span>{slug}</span>
+                                      {onAdminRevokeUserFromBrand && (
+                                        <button
+                                          type="button"
+                                          disabled={revoking}
+                                          title={`Revoke ${u.email} from ${slug}`}
+                                          onClick={() => {
+                                            setUserManagerNotice(null);
+                                            setUserActionBusyKey(revokeKey);
+                                            void onAdminRevokeUserFromBrand({
+                                              targetUser: u,
+                                              brandSlug: slug,
+                                            })
+                                              .then(() => {
+                                                setUserManagerNotice({
+                                                  ok: true,
+                                                  text: `Revoked ${u.email} from ${slug} ✓`,
+                                                });
+                                              })
+                                              .catch((err) => {
+                                                setUserManagerNotice({
+                                                  ok: false,
+                                                  text:
+                                                    err instanceof Error
+                                                      ? err.message
+                                                      : `Could not revoke ${u.email} from ${slug}.`,
+                                                });
+                                              })
+                                              .finally(() => setUserActionBusyKey(null));
+                                          }}
+                                          className="w-5 h-5 rounded hover:bg-sunburst/60 inline-flex items-center justify-center text-espresso/80 disabled:opacity-50"
+                                        >
+                                          <X className="w-3 h-3" />
+                                        </button>
+                                      )}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-right">
+                            {onAdminAssignUserToBrand && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setUserManagerNotice(null);
+                                  setAssignModalUser(u);
+                                  setAssignBrandSlug(businesses[0]?.brand || '');
+                                  setAssignCustomSlug('');
+                                  setAssignBrandRole('brand_admin');
+                                }}
+                                className="px-3 min-h-[34px] rounded-xl bg-sunburst hover:brightness-95 text-xs font-bold text-espresso inline-flex items-center gap-1.5"
+                              >
+                                <UserPlus className="w-3.5 h-3.5" />
+                                <span>Assign to Brand</span>
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Assign User to Brand Modal */}
+          {assignModalUser && onAdminAssignUserToBrand && (
+            <div className="fixed inset-0 z-50 bg-espresso/50 backdrop-blur-xs flex items-center justify-center p-4">
+              <div className="bg-white rounded-3xl border-2 border-champagne max-w-md w-full p-5 sm:p-6 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-[11px] font-mono font-bold text-champagne">
+                      Primary Admin Assignment
+                    </div>
+                    <h3 className="text-base font-bold text-espresso mt-0.5">
+                      Assign User to Brand Workspace
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAssignModalUser(null)}
+                    className="w-8 h-8 rounded-xl bg-cream border border-champagne/40 flex items-center justify-center text-espresso"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="bg-cream rounded-xl border border-champagne/45 p-3 text-xs space-y-0.5">
+                  <div className="font-bold text-espresso">{assignModalUser.name}</div>
+                  <div className="font-mono text-slate">{assignModalUser.email}</div>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const chosenSlug = (
+                      assignBrandSlug === '__custom__' ? assignCustomSlug : assignBrandSlug
+                    )
+                      .trim()
+                      .toLowerCase();
+                    if (!chosenSlug) {
+                      setUserManagerNotice({
+                        ok: false,
+                        text: 'Please choose or enter a brand slug.',
+                      });
+                      return;
+                    }
+                    setUserManagerNotice(null);
+                    setUserActionBusyKey(`assign:${assignModalUser.uid}`);
+                    void onAdminAssignUserToBrand({
+                      targetUser: assignModalUser,
+                      brandSlug: chosenSlug,
+                      brandRole: assignBrandRole,
+                    })
+                      .then(() => {
+                        setUserManagerNotice({
+                          ok: true,
+                          text: `Assigned ${assignModalUser.email} to ${chosenSlug} as ${assignBrandRole} ✓`,
+                        });
+                        setAssignModalUser(null);
+                      })
+                      .catch((err) => {
+                        setUserManagerNotice({
+                          ok: false,
+                          text:
+                            err instanceof Error
+                              ? err.message
+                              : 'Could not assign user to brand.',
+                        });
+                      })
+                      .finally(() => setUserActionBusyKey(null));
+                  }}
+                  className="space-y-3"
+                >
+                  <div>
+                    <label className="text-xs font-bold text-espresso block mb-1">
+                      Target Brand Workspace
+                    </label>
+                    <select
+                      value={assignBrandSlug}
+                      onChange={(e) => setAssignBrandSlug(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne"
+                    >
+                      {businesses.map((b) => (
+                        <option key={b.brand} value={b.brand}>
+                          {b.businessName} ({b.brand})
+                        </option>
+                      ))}
+                      <option value="__custom__">Enter custom brand slug...</option>
+                    </select>
+                  </div>
+
+                  {assignBrandSlug === '__custom__' && (
+                    <div>
+                      <label className="text-xs font-bold text-espresso block mb-1">
+                        Custom Brand Slug
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={assignCustomSlug}
+                        onChange={(e) => setAssignCustomSlug(e.target.value)}
+                        placeholder="e.g., mynewspa"
+                        className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs font-mono text-espresso focus:outline-none focus:border-champagne"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="text-xs font-bold text-espresso block mb-1">
+                      Workspace Role
+                    </label>
+                    <select
+                      value={assignBrandRole}
+                      onChange={(e) => setAssignBrandRole(e.target.value as BrandTeamRole)}
+                      className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne"
+                    >
+                      <option value="brand_admin">Brand Admin (Full CRM, Catalog &amp; Settings)</option>
+                      <option value="staff">Staff (Bookings &amp; Live Chat; Read-Only Catalog)</option>
+                      <option value="primary_owner">Primary Owner (Full Ownership + Team Control)</option>
+                    </select>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setAssignModalUser(null)}
+                      className="px-4 min-h-[38px] rounded-xl bg-cream border border-champagne/50 text-xs font-bold text-espresso"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={userActionBusyKey === `assign:${assignModalUser.uid}`}
+                      className="px-4 min-h-[38px] rounded-xl bg-sunburst hover:brightness-95 text-xs font-bold text-espresso disabled:opacity-60"
+                    >
+                      {userActionBusyKey === `assign:${assignModalUser.uid}`
+                        ? 'Assigning...'
+                        : 'Assign Access'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

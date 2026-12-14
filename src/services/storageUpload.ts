@@ -200,11 +200,30 @@ async function verifyOwnerPermission(brandSlug: string): Promise<void> {
       getDoc(doc(db, 'users', user.uid)),
     ]);
 
-    const brandOwned = brandSnap.exists() && brandSnap.data()?.ownerUid === user.uid;
+    const brandData = brandSnap.exists() ? (brandSnap.data() as Record<string, unknown>) : null;
+    const teamMembers =
+      (brandData?.teamMembers as Record<string, { brandRole?: string }> | undefined) || undefined;
+    const memberRole = teamMembers?.[user.uid]?.brandRole;
+    const isExplicitStaff = memberRole === 'staff';
+    const brandAdminUids = Array.isArray(brandData?.adminUids)
+      ? brandData.adminUids.map((u) => String(u))
+      : [];
+    const brandOwned =
+      Boolean(brandData) &&
+      !isExplicitStaff &&
+      (brandData?.ownerUid === user.uid ||
+        brandAdminUids.includes(user.uid) ||
+        memberRole === 'primary_owner' ||
+        memberRole === 'brand_admin');
+
+    const userData = userSnap.exists() ? (userSnap.data() as Record<string, unknown>) : null;
+    const userSlugs = Array.isArray(userData?.brandSlugs)
+      ? userData.brandSlugs.map((s) => String(s))
+      : [];
     const userOwned =
-      userSnap.exists() &&
-      userSnap.data()?.role === 'business' &&
-      userSnap.data()?.brandSlug === brandSlug;
+      Boolean(userData) &&
+      !isExplicitStaff &&
+      (userData?.brandSlug === brandSlug || userSlugs.includes(brandSlug));
 
     if (brandOwned || userOwned) {
       return;
@@ -214,7 +233,7 @@ async function verifyOwnerPermission(brandSlug: string): Promise<void> {
   }
 
   throw new Error(
-    `Owner access required: only the verified owner of ${brandSlug}.hvslot.com can upload brand media.`
+    `Owner or Brand Admin access required: staff and guests cannot upload brand storefront media for ${brandSlug}.hvslot.com.`
   );
 }
 

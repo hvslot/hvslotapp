@@ -13,6 +13,7 @@ interface AuthModalProps {
   allowBusinessTab?: boolean;
   allowGuestTab?: boolean;
   brandSlug?: string;
+  inviteBrand?: string;
   prefillGuest?: { name: string; contact: string } | null;
   onClose: () => void;
   onSubmitAuth: (
@@ -29,6 +30,7 @@ export function AuthModal({
   allowBusinessTab = true,
   allowGuestTab = true,
   brandSlug,
+  inviteBrand,
   prefillGuest,
   onClose,
   onSubmitAuth,
@@ -98,6 +100,7 @@ export function AuthModal({
               category: bizCategory,
               whatsapp: bizWa,
               email: bizEmail,
+              inviteBrand: inviteBrand || undefined,
             }
           : {
               brandSlug,
@@ -151,6 +154,7 @@ export function AuthModal({
               email: bizEmail,
               identifier: bizIdentifier,
               password: bizPass,
+              inviteBrand: inviteBrand || undefined,
             }
           : {
               brandSlug,

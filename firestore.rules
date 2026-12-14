@@ -26,14 +26,91 @@ service cloud.firestore {
         );
     }
 
+    function hasBrandDoc(brandSlug) {
+      return isValidId(brandSlug)
+        && exists(/databases/$(database)/documents/brands/$(brandSlug));
+    }
+
+    function brandData(brandSlug) {
+      return get(/databases/$(database)/documents/brands/$(brandSlug)).data;
+    }
+
     function isBrandOwner(brandSlug) {
       return isSignedIn()
-        && exists(/databases/$(database)/documents/brands/$(brandSlug))
-        && get(/databases/$(database)/documents/brands/$(brandSlug)).data.ownerUid == request.auth.uid;
+        && hasBrandDoc(brandSlug)
+        && brandData(brandSlug).ownerUid == request.auth.uid;
+    }
+
+    function isBrandPrimaryOwner(brandSlug) {
+      return isSignedIn()
+        && hasBrandDoc(brandSlug)
+        && (
+          brandData(brandSlug).ownerUid == request.auth.uid
+          || (
+            'teamMembers' in brandData(brandSlug)
+            && brandData(brandSlug).teamMembers is map
+            && request.auth.uid in brandData(brandSlug).teamMembers
+            && brandData(brandSlug).teamMembers[request.auth.uid] is map
+            && brandData(brandSlug).teamMembers[request.auth.uid].brandRole == 'primary_owner'
+          )
+        );
+    }
+
+    function isBrandAdminOrOwner(brandSlug) {
+      return isBrandPrimaryOwner(brandSlug)
+        || (
+          isSignedIn()
+          && hasBrandDoc(brandSlug)
+          && 'teamMembers' in brandData(brandSlug)
+          && brandData(brandSlug).teamMembers is map
+          && request.auth.uid in brandData(brandSlug).teamMembers
+          && brandData(brandSlug).teamMembers[request.auth.uid] is map
+          && brandData(brandSlug).teamMembers[request.auth.uid].brandRole in ['primary_owner', 'brand_admin']
+        );
+    }
+
+    function isBrandTeamMember(brandSlug) {
+      return isBrandPrimaryOwner(brandSlug)
+        || (
+          isSignedIn()
+          && hasBrandDoc(brandSlug)
+          && (
+            (
+              'adminUids' in brandData(brandSlug)
+              && brandData(brandSlug).adminUids is list
+              && request.auth.uid in brandData(brandSlug).adminUids
+            )
+            || (
+              'teamMembers' in brandData(brandSlug)
+              && brandData(brandSlug).teamMembers is map
+              && request.auth.uid in brandData(brandSlug).teamMembers
+            )
+          )
+        );
+    }
+
+    function userHasBrandSlug(brandSlug) {
+      return isSignedIn()
+        && isValidBrandSlug(brandSlug)
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && 'brandSlugs' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.brandSlugs is list
+        && brandSlug in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.brandSlugs;
     }
 
     function verifiedEmailKey() {
       return request.auth.token.email.lower().replace('[^a-z0-9]', '_');
+    }
+
+    function hasAuthEmail() {
+      return isSignedIn()
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3;
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
     }
 
     function incoming() {
@@ -46,6 +123,13 @@ service cloud.firestore {
 
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidNormalizedEmailId(emailId) {
+      return emailId is string
+        && emailId.size() >= 3
+        && emailId.size() <= 160
+        && emailId.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
     }
 
     function isValidBrandSlug(slug) {
@@ -85,7 +169,7 @@ service cloud.firestore {
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'role', 'email', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'uid', 'role', 'email', 'brandSlug', 'businessName', 'category',
+          'uid', 'role', 'email', 'brandSlug', 'brandSlugs', 'businessName', 'category',
           'whatsapp', 'name', 'contact', 'logoAttachment', 'createdAt', 'updatedAt'
         ])
         && data.uid is string && data.uid == userId && data.uid.size() <= 128
@@ -93,6 +177,11 @@ service cloud.firestore {
         && (data.role != 'admin' || isAdmin())
         && data.email is string && data.email.size() <= 160
         && (!('brandSlug' in data) || isValidBrandSlug(data.brandSlug))
+        && (!('brandSlugs' in data) || (
+          data.brandSlugs is list
+          && data.brandSlugs.size() <= 30
+          && (data.brandSlugs.size() == 0 || isValidBrandSlug(data.brandSlugs[0]))
+        ))
         && (!('businessName' in data) || (data.businessName is string && data.businessName.size() <= 120))
         && (!('category' in data) || (data.category is string && data.category.size() <= 60))
         && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 40))
@@ -106,15 +195,21 @@ service cloud.firestore {
     function isValidBrandStorefront(data, slug) {
       return data.keys().hasAll(['brand', 'ownerUid', 'businessName', 'category', 'reviewMode', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'brand', 'brandSlug', 'ownerUid', 'businessName', 'category',
-          'templateId', 'status', 'subdomainStatus', 'enabledModes',
-          'themeTokens', 'businessInfo', 'services', 'products', 'media',
-          'reviewMode', 'gmapsUrl', 'googleMapsReviewUrl', 'logoUrl',
+          'brand', 'brandSlug', 'ownerUid', 'adminUids', 'teamMembers',
+          'businessName', 'category', 'templateId', 'status', 'subdomainStatus',
+          'enabledModes', 'themeTokens', 'businessInfo', 'services', 'products',
+          'media', 'reviewMode', 'gmapsUrl', 'googleMapsReviewUrl', 'logoUrl',
           'logoAttachment', 'catalogMedia', 'catalogUrls', 'createdAt', 'updatedAt'
         ])
         && isValidBrandSlug(data.brand) && data.brand == slug
         && (!('brandSlug' in data) || (isValidBrandSlug(data.brandSlug) && data.brandSlug == slug))
         && data.ownerUid is string && data.ownerUid.size() <= 128
+        && (!('adminUids' in data) || (
+          data.adminUids is list
+          && data.adminUids.size() <= 50
+          && (data.adminUids.size() == 0 || data.adminUids[0] is string)
+        ))
+        && (!('teamMembers' in data) || (data.teamMembers is map && data.teamMembers.size() <= 50))
         && data.businessName is string && data.businessName.size() <= 120
         && data.category is string && data.category.size() <= 60
         && (!('templateId' in data) || data.templateId in ['default', 'rosiewellnessspa', 'henryvoselects'])
@@ -337,6 +432,27 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidBrandInvite(data, brandSlug, inviteEmail) {
+      return data.keys().hasAll([
+          'email', 'brandSlug', 'brandRole', 'status',
+          'invitedBy', 'invitedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'email', 'name', 'brandSlug', 'brandName', 'brandRole',
+          'status', 'invitedBy', 'invitedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidNormalizedEmailId(data.email) && data.email == inviteEmail
+        && (!('name' in data) || (data.name is string && data.name.size() <= 100))
+        && isValidBrandSlug(data.brandSlug) && data.brandSlug == brandSlug
+        && (!('brandName' in data) || (data.brandName is string && data.brandName.size() <= 120))
+        && data.brandRole in ['brand_admin', 'staff']
+        && data.status in ['pending', 'accepted', 'revoked']
+        && data.invitedBy is string && data.invitedBy.size() >= 1 && data.invitedBy.size() <= 160
+        && data.invitedAt is string && data.invitedAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // 3. Startup Connection Check Document
     match /test/connection {
       allow get: if true;
@@ -354,16 +470,26 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isSignedIn()
         && isValidId(userId)
-        && request.auth.uid == userId
         && isValidUserProfile(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().role == existing().role
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'businessName', 'brandSlug', 'category', 'whatsapp', 'email',
-          'name', 'contact', 'logoAttachment', 'updatedAt'
-        ]);
+        && (
+          (
+            request.auth.uid == userId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'businessName', 'brandSlug', 'brandSlugs', 'category', 'whatsapp', 'email',
+              'name', 'contact', 'logoAttachment', 'updatedAt'
+            ])
+          )
+          || (
+            isPrimaryAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'brandSlug', 'brandSlugs', 'businessName', 'category', 'updatedAt'
+            ])
+          )
+        );
     }
 
     // 4b. Platform Main Admins & Pre-Authorized Invites (Primary Admin managed)
@@ -423,7 +549,22 @@ service cloud.firestore {
         );
     }
 
-    // 5. Public Brand Storefronts + Subcollections (media, updates, chatThreads)
+    // 4c. CollectionGroup read access for pending Brand Team Invites (matched strictly to signed-in email)
+    match /{path=**}/invites/{inviteEmail} {
+      allow get: if isSignedIn()
+        && isValidNormalizedEmailId(inviteEmail)
+        && (
+          isAdmin()
+          || (hasAuthEmail() && authEmailLower() == existing().email)
+        );
+      allow list: if isSignedIn()
+        && (
+          isAdmin()
+          || (hasAuthEmail() && authEmailLower() == resource.data.email)
+        );
+    }
+
+    // 5. Public Brand Storefronts + Subcollections (invites, media, updates, chatThreads)
     match /brands/{brandSlug} {
       allow get: if isValidId(brandSlug);
       allow list: if resource.data.reviewMode == 'builtin'
@@ -433,6 +574,7 @@ service cloud.firestore {
         && isValidId(brandSlug)
         && isValidBrandStorefront(incoming(), brandSlug)
         && incoming().ownerUid == request.auth.uid
+        && (!('adminUids' in incoming()) || request.auth.uid in incoming().adminUids)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
@@ -446,14 +588,15 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && isValidId(brandSlug)
         && isValidBrandStorefront(incoming(), brandSlug)
-        && incoming().ownerUid == existing().ownerUid
         && incoming().brand == existing().brand
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
+          // Primary Admin (vothanhnien@gmail.com) can manage all fields including ownerUid, teamMembers, status & templateId
           (
             isPrimaryAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerUid', 'adminUids', 'teamMembers',
               'brandSlug', 'businessName', 'category', 'templateId',
               'status', 'subdomainStatus', 'enabledModes', 'themeTokens',
               'businessInfo', 'services', 'products', 'media',
@@ -462,8 +605,23 @@ service cloud.firestore {
               'updatedAt'
             ])
           )
+          // Primary Owner can manage storefront copy/catalog AND teamMembers / adminUids (keeping ownerUid immutable)
           || (
-            existing().ownerUid == request.auth.uid
+            isBrandPrimaryOwner(brandSlug)
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'adminUids', 'teamMembers',
+              'brandSlug', 'businessName', 'category', 'enabledModes',
+              'themeTokens', 'businessInfo', 'services', 'products', 'media',
+              'reviewMode', 'gmapsUrl', 'googleMapsReviewUrl',
+              'logoUrl', 'logoAttachment', 'catalogMedia', 'catalogUrls',
+              'updatedAt'
+            ])
+          )
+          // Brand Admin can manage storefront copy/catalog/media/reviews (cannot alter ownerUid, adminUids, teamMembers, or publish gates)
+          || (
+            isBrandAdminOrOwner(brandSlug)
+            && incoming().ownerUid == existing().ownerUid
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'brandSlug', 'businessName', 'category', 'enabledModes',
               'themeTokens', 'businessInfo', 'services', 'products', 'media',
@@ -472,7 +630,71 @@ service cloud.firestore {
               'updatedAt'
             ])
           )
+          // Invited user atomically adding ONLY themselves when claiming a matching pending invite
+          || (
+            hasAuthEmail()
+            && exists(/databases/$(database)/documents/brands/$(brandSlug)/invites/$(authEmailLower()))
+            && get(/databases/$(database)/documents/brands/$(brandSlug)/invites/$(authEmailLower())).data.status == 'pending'
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['adminUids', 'teamMembers', 'updatedAt'])
+            && 'adminUids' in incoming()
+            && request.auth.uid in incoming().adminUids
+            && (!('adminUids' in existing()) || incoming().adminUids.hasAll(existing().adminUids))
+            && 'teamMembers' in incoming()
+            && request.auth.uid in incoming().teamMembers
+            && incoming().teamMembers[request.auth.uid] is map
+            && incoming().teamMembers[request.auth.uid].brandRole == get(/databases/$(database)/documents/brands/$(brandSlug)/invites/$(authEmailLower())).data.brandRole
+          )
         );
+
+      match /invites/{inviteEmail} {
+        allow get: if isSignedIn()
+          && isValidId(brandSlug)
+          && isValidNormalizedEmailId(inviteEmail)
+          && (
+            isAdmin()
+            || isBrandAdminOrOwner(brandSlug)
+            || (hasAuthEmail() && authEmailLower() == inviteEmail)
+          );
+        allow list: if isSignedIn()
+          && isValidId(brandSlug)
+          && (
+            isAdmin()
+            || isBrandAdminOrOwner(brandSlug)
+            || (hasAuthEmail() && authEmailLower() == resource.data.email)
+          );
+        allow create: if isSignedIn()
+          && isValidId(brandSlug)
+          && isValidNormalizedEmailId(inviteEmail)
+          && isValidBrandInvite(incoming(), brandSlug, inviteEmail)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isPrimaryAdmin() || isAdmin() || isBrandPrimaryOwner(brandSlug));
+        allow update: if isSignedIn()
+          && isValidId(brandSlug)
+          && isValidNormalizedEmailId(inviteEmail)
+          && isValidBrandInvite(incoming(), brandSlug, inviteEmail)
+          && incoming().email == existing().email
+          && incoming().brandSlug == existing().brandSlug
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isPrimaryAdmin()
+            || isAdmin()
+            || isBrandPrimaryOwner(brandSlug)
+            || (
+              hasAuthEmail()
+              && authEmailLower() == existing().email
+              && existing().status == 'pending'
+              && incoming().status == 'accepted'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+          );
+        allow delete: if isSignedIn()
+          && isValidId(brandSlug)
+          && isValidNormalizedEmailId(inviteEmail)
+          && (isPrimaryAdmin() || isAdmin() || isBrandPrimaryOwner(brandSlug));
+      }
 
       match /media/{mediaId} {
         allow get: if isValidId(brandSlug)
@@ -484,7 +706,7 @@ service cloud.firestore {
               && (
                 existing().uploadedBy == request.auth.uid
                 || isAdmin()
-                || isBrandOwner(brandSlug)
+                || isBrandTeamMember(brandSlug)
               )
             )
           );
@@ -494,7 +716,7 @@ service cloud.firestore {
             && (
               resource.data.uploadedBy == request.auth.uid
               || isAdmin()
-              || isBrandOwner(brandSlug)
+              || isBrandTeamMember(brandSlug)
             )
           );
         allow create: if isValidId(brandSlug)
@@ -509,7 +731,7 @@ service cloud.firestore {
                 incoming().folder == 'attachments'
                 || isAdmin()
                 || !exists(/databases/$(database)/documents/brands/$(brandSlug))
-                || isBrandOwner(brandSlug)
+                || isBrandAdminOrOwner(brandSlug)
               )
             )
             || (
@@ -524,7 +746,7 @@ service cloud.firestore {
           && (
             isAdmin()
             || existing().uploadedBy == request.auth.uid
-            || isBrandOwner(brandSlug)
+            || isBrandAdminOrOwner(brandSlug)
           );
       }
 
@@ -534,18 +756,18 @@ service cloud.firestore {
           && (
             existing().published == true
             || isAdmin()
-            || isBrandOwner(brandSlug)
+            || isBrandTeamMember(brandSlug)
           );
         allow list: if resource.data.published == true
           || isAdmin()
-          || isBrandOwner(brandSlug);
+          || isBrandTeamMember(brandSlug);
         allow create: if isSignedIn()
           && isValidId(brandSlug)
           && isValidId(updateId)
           && isValidBrandUpdate(incoming(), brandSlug, updateId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && (isPrimaryAdmin() || isBrandOwner(brandSlug));
+          && (isPrimaryAdmin() || isAdmin() || isBrandAdminOrOwner(brandSlug));
         allow update: if isSignedIn()
           && isValidId(brandSlug)
           && isValidId(updateId)
@@ -554,11 +776,11 @@ service cloud.firestore {
           && incoming().brandSlug == existing().brandSlug
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && (isPrimaryAdmin() || isBrandOwner(brandSlug));
+          && (isPrimaryAdmin() || isAdmin() || isBrandAdminOrOwner(brandSlug));
         allow delete: if isSignedIn()
           && isValidId(brandSlug)
           && isValidId(updateId)
-          && (isPrimaryAdmin() || isBrandOwner(brandSlug));
+          && (isPrimaryAdmin() || isAdmin() || isBrandAdminOrOwner(brandSlug));
       }
 
       match /chatThreads/{threadId} {
@@ -569,14 +791,14 @@ service cloud.firestore {
             existing().guestSessionUid == request.auth.uid
             || existing().ownerUid == request.auth.uid
             || isAdmin()
-            || isBrandOwner(brandSlug)
+            || isBrandTeamMember(brandSlug)
           );
         allow list: if isSignedIn()
           && (
             resource.data.guestSessionUid == request.auth.uid
             || resource.data.ownerUid == request.auth.uid
             || isAdmin()
-            || isBrandOwner(brandSlug)
+            || isBrandTeamMember(brandSlug)
           );
         allow create: if isSignedIn()
           && isValidId(brandSlug)
@@ -598,7 +820,7 @@ service cloud.firestore {
             existing().guestSessionUid == request.auth.uid
             || existing().ownerUid == request.auth.uid
             || isAdmin()
-            || isBrandOwner(brandSlug)
+            || isBrandTeamMember(brandSlug)
           )
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'guestName', 'guestContact', 'reconfirmChannel', 'bookingCode',
@@ -614,7 +836,7 @@ service cloud.firestore {
               get(/databases/$(database)/documents/brands/$(brandSlug)/chatThreads/$(threadId)).data.guestSessionUid == request.auth.uid
               || get(/databases/$(database)/documents/brands/$(brandSlug)/chatThreads/$(threadId)).data.ownerUid == request.auth.uid
               || isAdmin()
-              || isBrandOwner(brandSlug)
+              || isBrandTeamMember(brandSlug)
             );
           allow create: if isSignedIn()
             && isValidId(brandSlug)
@@ -633,7 +855,7 @@ service cloud.firestore {
                 && (
                   get(/databases/$(database)/documents/brands/$(brandSlug)/chatThreads/$(threadId)).data.ownerUid == request.auth.uid
                   || isAdmin()
-                  || isBrandOwner(brandSlug)
+                  || isBrandTeamMember(brandSlug)
                 )
               )
             );
@@ -641,11 +863,16 @@ service cloud.firestore {
       }
     }
 
-    // 6. Bookings, Pre-Orders & Inquiries (Guest create/get by code; Owner/Guest/Admin scoped list)
+    // 6. Bookings, Pre-Orders & Inquiries (Guest create/get by code; Owner/Team/Guest/Admin scoped list)
     match /bookings/{bookingCode} {
       allow get: if isValidId(bookingCode);
       allow list: if isSignedIn()
-        && (resource.data.ownerUid == request.auth.uid || resource.data.guestUid == request.auth.uid || isAdmin());
+        && (
+          resource.data.ownerUid == request.auth.uid
+          || resource.data.guestUid == request.auth.uid
+          || userHasBrandSlug(resource.data.brandSlug)
+          || isAdmin()
+        );
       allow create: if isValidId(bookingCode)
         && isValidBooking(incoming(), bookingCode)
         && incoming().createdAt == request.time
@@ -672,10 +899,14 @@ service cloud.firestore {
             && incoming().staffNote == existing().staffNote
           )
           ||
-          // Action 2: Brand Owner or Admin CRM status / staff / reschedule / note / reply update
+          // Action 2: Brand Owner, Brand Admin, Staff, or Admin CRM status / staff / reschedule / note / reply update
           (
             isSignedIn()
-            && (existing().ownerUid == request.auth.uid || isAdmin())
+            && (
+              existing().ownerUid == request.auth.uid
+              || isBrandTeamMember(existing().brandSlug)
+              || isAdmin()
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'staffNote', 'unreadForStaff', 'messages',
               'datetime', 'assignedStaff', 'assignedStationOrTable',
@@ -685,12 +916,29 @@ service cloud.firestore {
         );
     }
 
-    // 7. Guest Reviews (Approved public list, or Brand Owner / Admin moderation & reply)
+    // 7. Guest Reviews (Approved public list, or Brand Owner / Brand Admin / Admin moderation & reply)
     match /reviews/{reviewId} {
       allow get: if isValidId(reviewId)
-        && (existing().approved == true || (isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin())));
+        && (
+          existing().approved == true
+          || (
+            isSignedIn()
+            && (
+              existing().ownerUid == request.auth.uid
+              || isBrandTeamMember(existing().brandSlug)
+              || isAdmin()
+            )
+          )
+        );
       allow list: if resource.data.approved == true
-        || (isSignedIn() && (resource.data.ownerUid == request.auth.uid || isAdmin()));
+        || (
+          isSignedIn()
+          && (
+            resource.data.ownerUid == request.auth.uid
+            || userHasBrandSlug(resource.data.brandSlug)
+            || isAdmin()
+          )
+        );
       allow create: if isValidId(reviewId)
         && isValidReview(incoming())
         && incoming().approved == false
@@ -706,7 +954,11 @@ service cloud.firestore {
       allow update: if isSignedIn()
         && isValidId(reviewId)
         && isValidReview(incoming())
-        && (existing().ownerUid == request.auth.uid || isAdmin())
+        && (
+          existing().ownerUid == request.auth.uid
+          || isBrandAdminOrOwner(existing().brandSlug)
+          || isAdmin()
+        )
         && incoming().brandSlug == existing().brandSlug
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
@@ -715,13 +967,22 @@ service cloud.firestore {
         ]);
     }
 
-    // 8. Member Follow-Up CRM Records (Brand Owner & Admin scoped)
+    // 8. Customers & Follow-Ups CRM Records (Brand Team & Admin scoped)
     match /memberFollowUps/{followUpId} {
       allow get: if isSignedIn()
         && isValidId(followUpId)
-        && (existing().ownerUid == request.auth.uid || existing().memberUid == request.auth.uid || isAdmin());
+        && (
+          existing().ownerUid == request.auth.uid
+          || existing().memberUid == request.auth.uid
+          || isBrandTeamMember(existing().brandSlug)
+          || isAdmin()
+        );
       allow list: if isSignedIn()
-        && (resource.data.ownerUid == request.auth.uid || isAdmin());
+        && (
+          resource.data.ownerUid == request.auth.uid
+          || userHasBrandSlug(resource.data.brandSlug)
+          || isAdmin()
+        );
       allow create: if isSignedIn()
         && isValidId(followUpId)
         && isValidMemberFollowUp(incoming(), followUpId)
@@ -729,12 +990,12 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
+            isBrandAdminOrOwner(incoming().brandSlug)
+          )
+          || (
             'ownerUid' in incoming()
             && incoming().ownerUid == request.auth.uid
-            && (
-              !exists(/databases/$(database)/documents/brands/$(incoming().brandSlug))
-              || isBrandOwner(incoming().brandSlug)
-            )
+            && !exists(/databases/$(database)/documents/brands/$(incoming().brandSlug))
           )
           || isAdmin()
           || (
@@ -762,7 +1023,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            (existing().ownerUid == request.auth.uid || isAdmin())
+            (
+              existing().ownerUid == request.auth.uid
+              || isBrandAdminOrOwner(existing().brandSlug)
+              || isAdmin()
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'memberName', 'memberEmail', 'memberContact', 'isRegisteredMember',
               'followUpStatus', 'priority', 'preferredChannel', 'nextFollowUpDate',

@@ -22,6 +22,7 @@ interface UpdatesCmsPanelProps {
   onUpsertUpdate: (post: BrandUpdatePost) => Promise<void>;
   onDeleteUpdate: (brandSlug: string, updateId: string) => Promise<void>;
   onMediaUploaded?: (record: BrandMediaRecord) => void;
+  readOnly?: boolean;
 }
 
 export function UpdatesCmsPanel({
@@ -30,6 +31,7 @@ export function UpdatesCmsPanel({
   onUpsertUpdate,
   onDeleteUpdate,
   onMediaUploaded,
+  readOnly = false,
 }: UpdatesCmsPanelProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
@@ -92,7 +94,7 @@ export function UpdatesCmsPanel({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !summary.trim() || saving) return;
+    if (readOnly || !title.trim() || !summary.trim() || saving) return;
     setSaving(true);
     setFeedback('');
     try {
@@ -128,12 +130,20 @@ export function UpdatesCmsPanel({
   };
 
   return (
+    <div className="space-y-4">
+      {readOnly && (
+        <div className="rounded-2xl bg-sunburst/25 border border-champagne px-4 py-3 text-xs text-espresso font-medium">
+          <strong>Read-Only View (Staff Role):</strong> You can preview active storefront promos. Ask a{' '}
+          <strong>Brand Admin</strong> or <strong>Primary Owner</strong> to publish, edit, or delete updates.
+        </div>
+      )}
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       {/* Left: Editor Form */}
       <form
         onSubmit={(e) => void handleSubmit(e)}
         className="lg:col-span-6 bg-white rounded-2xl border border-champagne/65 p-5 space-y-4"
       >
+        <fieldset disabled={readOnly} className="space-y-4">
         <div className="flex items-center justify-between gap-2 pb-2 border-b border-champagne/25">
           <div className="inline-flex items-center gap-2 text-sm font-bold text-espresso">
             <Megaphone className="w-4 h-4 text-champagne" />
@@ -280,6 +290,7 @@ export function UpdatesCmsPanel({
           helperText="800 × 450 px landscape JPG/WEBP under 1–2 MB"
           accept="image/*,.heic,.heif"
           compact
+          disabled={readOnly}
           currentFile={
             imageUrl
               ? {
@@ -326,14 +337,17 @@ export function UpdatesCmsPanel({
           </div>
         )}
 
-        <button
-          type="submit"
-          disabled={saving}
-          className="w-full h-11 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5 transition disabled:opacity-60"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{saving ? 'Saving...' : editingId ? 'Save Update' : 'Publish Update'}</span>
-        </button>
+        {!readOnly && (
+          <button
+            type="submit"
+            disabled={saving}
+            className="w-full h-11 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5 transition disabled:opacity-60"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{saving ? 'Saving...' : editingId ? 'Save Update' : 'Publish Update'}</span>
+          </button>
+        )}
+        </fieldset>
       </form>
 
       {/* Right: Existing Updates List */}
@@ -391,30 +405,33 @@ export function UpdatesCmsPanel({
                     CTA: <strong className="text-espresso">{post.ctaLabel}</strong>
                     {post.expiresAt ? ` · Ends ${post.expiresAt.slice(0, 10)}` : ''}
                   </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => startEdit(post)}
-                      className="px-2.5 min-h-[30px] rounded-lg bg-cream border border-champagne/45 text-xs font-bold text-espresso inline-flex items-center gap-1 hover:border-champagne"
-                    >
-                      <Edit3 className="w-3 h-3 text-champagne" />
-                      <span>Edit</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void onDeleteUpdate(post.brandSlug, post.id)}
-                      className="px-2.5 min-h-[30px] rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-slate hover:text-espresso inline-flex items-center gap-1"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      <span>Delete</span>
-                    </button>
-                  </div>
+                  {!readOnly && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => startEdit(post)}
+                        className="px-2.5 min-h-[30px] rounded-lg bg-cream border border-champagne/45 text-xs font-bold text-espresso inline-flex items-center gap-1 hover:border-champagne"
+                      >
+                        <Edit3 className="w-3 h-3 text-champagne" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void onDeleteUpdate(post.brandSlug, post.id)}
+                        className="px-2.5 min-h-[30px] rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-slate hover:text-espresso inline-flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Delete</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             );
           })
         )}
       </div>
+    </div>
     </div>
   );
 }

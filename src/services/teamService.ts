@@ -1,0 +1,600 @@
+import type { User } from 'firebase/auth';
+import {
+  arrayRemove,
+  arrayUnion,
+  collection,
+  collectionGroup,
+  deleteField,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  isOfflineFirestoreError,
+  OperationType,
+} from './firebaseClient';
+import { buildDefaultBrandDocument, SEED_BRAND_DOCUMENTS } from './catalogService';
+import type {
+  BrandDocument,
+  BrandInviteRecord,
+  BrandTeamMember,
+  BrandTeamRole,
+  BusinessProfile,
+  RegisteredUserSummary,
+} from '../types/hvslot';
+import { sanitizeBrandSlug } from '../utils/resolveBrand';
+
+export const EMAIL_REGEX = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
+
+export function normalizeInviteEmail(email: string): string {
+  return email.trim().toLowerCase().slice(0, 160);
+}
+
+export function resolveUserBrandRole(params: {
+  brand?: Pick<BusinessProfile, 'uid' | 'adminUids' | 'teamMembers'> & {
+    ownerUid?: string;
+  };
+  brandDoc?: Pick<BrandDocument, 'ownerUid' | 'adminUids' | 'teamMembers'> | null;
+  uid?: string;
+  isPlatformAdmin?: boolean;
+  userBrandSlugs?: string[];
+  brandSlug?: string;
+}): BrandTeamRole | 'platform_admin' | null {
+  if (params.isPlatformAdmin) return 'platform_admin';
+  const uid = params.uid;
+  if (!uid) return null;
+
+  const ownerUid = params.brandDoc?.ownerUid || params.brand?.uid;
+  if (ownerUid && ownerUid === uid) return 'primary_owner';
+
+  const teamMap = params.brandDoc?.teamMembers || params.brand?.teamMembers;
+  if (teamMap && teamMap[uid]?.brandRole) {
+    return teamMap[uid].brandRole;
+  }
+
+  const adminUids = params.brandDoc?.adminUids || params.brand?.adminUids || [];
+  if (adminUids.includes(uid)) {
+    return 'brand_admin';
+  }
+
+  if (params.brandSlug && params.userBrandSlugs?.includes(params.brandSlug)) {
+    return 'brand_admin';
+  }
+
+  return null;
+}
+
+export async function ensureBrandDocumentExistsForTeamAction(
+  brandSlug: string,
+  fallbackOwnerUid: string
+): Promise<boolean> {
+  const cleanSlug = sanitizeBrandSlug(brandSlug, true);
+  if (!cleanSlug || !auth.currentUser) return false;
+  const ref = doc(db, 'brands', cleanSlug);
+  const snap = await getDoc(ref);
+  if (snap.exists()) return true;
+
+  const seed = SEED_BRAND_DOCUMENTS[cleanSlug];
+  const baseDoc =
+    seed ||
+    buildDefaultBrandDocument({
+      businessName: cleanSlug
+        .split('-')
+        .filter(Boolean)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(' '),
+      brand: cleanSlug,
+      category: 'Spa & Wellness',
+      whatsapp: '+84 899 945 679',
+      email: 'hello@hvslot.com',
+      reviewMode: 'builtin',
+      gmapsUrl: 'https://maps.google.com',
+      status: 'active',
+      subdomainStatus: 'active',
+      templateId: 'default',
+    });
+
+  await setDoc(ref, {
+    brand: cleanSlug,
+    brandSlug: cleanSlug,
+    ownerUid: fallbackOwnerUid,
+    adminUids: [fallbackOwnerUid],
+    businessName: baseDoc.businessName.slice(0, 120),
+    category: baseDoc.category,
+    templateId: baseDoc.templateId,
+    status: baseDoc.status,
+    subdomainStatus: baseDoc.subdomainStatus,
+    enabledModes: baseDoc.enabledModes,
+    themeTokens: baseDoc.themeTokens,
+    businessInfo: baseDoc.businessInfo,
+    services: baseDoc.services,
+    products: baseDoc.products,
+    media: baseDoc.media,
+    reviewMode: baseDoc.reviewMode || 'builtin',
+    gmapsUrl: baseDoc.googleMapsReviewUrl || 'https://maps.google.com',
+    googleMapsReviewUrl: baseDoc.googleMapsReviewUrl || 'https://maps.google.com',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return true;
+}
+
+export async function fetchBrandTeamAndInvites(brandSlug: string): Promise<{
+  ownerUid: string;
+  adminUids: string[];
+  teamMembers: BrandTeamMember[];
+  invites: BrandInviteRecord[];
+}> {
+  const cleanSlug = sanitizeBrandSlug(brandSlug, true);
+  if (!cleanSlug || !auth.currentUser) {
+    return { ownerUid: '', adminUids: [], teamMembers: [], invites: [] };
+  }
+
+  try {
+    const [brandSnap, invitesSnap] = await Promise.all([
+      getDoc(doc(db, 'brands', cleanSlug)),
+      getDocs(query(collection(db, 'brands', cleanSlug, 'invites'), limit(60))).catch(
+        () => null
+      ),
+    ]);
+
+    let ownerUid = '';
+    let adminUids: string[] = [];
+    const membersMap = new Map<string, BrandTeamMember>();
+
+    if (brandSnap.exists()) {
+      const d = brandSnap.data() as Record<string, unknown>;
+      ownerUid = String(d.ownerUid || '');
+      adminUids = Array.isArray(d.adminUids)
+        ? d.adminUids.map((u) => String(u)).filter(Boolean)
+        : [];
+      const rawTeam = (d.teamMembers as Record<string, Record<string, unknown>>) || {};
+      Object.entries(rawTeam).forEach(([uidKey, val]) => {
+        if (!val || typeof val !== 'object') return;
+        const mUid = String(val.uid || uidKey);
+        membersMap.set(mUid, {
+          uid: mUid,
+          email: String(val.email || ''),
+          name: String(val.name || val.email || 'Team Member'),
+          brandRole: (val.brandRole as BrandTeamRole) || 'brand_admin',
+          addedBy: String(val.addedBy || ''),
+          addedAt: String(val.addedAt || ''),
+        });
+      });
+
+      if (ownerUid && !membersMap.has(ownerUid)) {
+        const info = (d.businessInfo as Record<string, unknown>) || {};
+        membersMap.set(ownerUid, {
+          uid: ownerUid,
+          email: String(info.email || ''),
+          name: String(d.businessName || cleanSlug),
+          brandRole: 'primary_owner',
+          addedBy: 'Brand Registration',
+          addedAt:
+            d.createdAt instanceof Timestamp
+              ? d.createdAt.toDate().toISOString()
+              : new Date().toISOString(),
+        });
+      }
+    }
+
+    const invites: BrandInviteRecord[] = invitesSnap
+      ? invitesSnap.docs.map((docSnap) => {
+          const d = docSnap.data() as Record<string, unknown>;
+          return {
+            email: String(d.email || docSnap.id).toLowerCase(),
+            name: typeof d.name === 'string' ? d.name : undefined,
+            brandSlug: String(d.brandSlug || cleanSlug),
+            brandName: typeof d.brandName === 'string' ? d.brandName : undefined,
+            brandRole: (d.brandRole === 'staff' ? 'staff' : 'brand_admin') as
+              | 'brand_admin'
+              | 'staff',
+            status: (d.status || 'pending') as BrandInviteRecord['status'],
+            invitedBy: String(d.invitedBy || ''),
+            invitedAt: String(d.invitedAt || ''),
+          };
+        })
+      : [];
+
+    const roleOrder: Record<BrandTeamRole, number> = {
+      primary_owner: 0,
+      brand_admin: 1,
+      staff: 2,
+    };
+    const teamMembers = Array.from(membersMap.values()).sort(
+      (a, b) => roleOrder[a.brandRole] - roleOrder[b.brandRole]
+    );
+
+    return { ownerUid, adminUids, teamMembers, invites };
+  } catch (err) {
+    if (!isOfflineFirestoreError(err)) {
+      console.warn('Could not load brand team members:', err);
+    }
+    return { ownerUid: '', adminUids: [], teamMembers: [], invites: [] };
+  }
+}
+
+export async function inviteBrandTeamMember(params: {
+  brandSlug: string;
+  brandName: string;
+  email: string;
+  name: string;
+  brandRole: 'brand_admin' | 'staff';
+  invitedBy: string;
+}): Promise<{ ok: boolean; message: string; invite?: BrandInviteRecord }> {
+  const cleanSlug = sanitizeBrandSlug(params.brandSlug, true);
+  const normalizedEmail = normalizeInviteEmail(params.email);
+  const cleanName = params.name.trim().slice(0, 100);
+  const invitedBy = (params.invitedBy || auth.currentUser?.email || 'owner')
+    .trim()
+    .toLowerCase()
+    .slice(0, 160);
+
+  if (!cleanSlug) {
+    return { ok: false, message: 'Invalid brand slug.' };
+  }
+  if (!EMAIL_REGEX.test(normalizedEmail)) {
+    return { ok: false, message: 'Please enter a valid email address.' };
+  }
+  if (!auth.currentUser) {
+    return { ok: false, message: 'Please sign in first.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const path = `brands/${cleanSlug}/invites/${normalizedEmail}`;
+  try {
+    await ensureBrandDocumentExistsForTeamAction(cleanSlug, auth.currentUser.uid);
+
+    const invitePayload: BrandInviteRecord = {
+      email: normalizedEmail,
+      ...(cleanName ? { name: cleanName } : {}),
+      brandSlug: cleanSlug,
+      brandName: params.brandName.trim().slice(0, 120) || cleanSlug,
+      brandRole: params.brandRole,
+      status: 'pending',
+      invitedBy,
+      invitedAt: nowIso,
+    };
+
+    await setDoc(doc(db, 'brands', cleanSlug, 'invites', normalizedEmail), {
+      ...invitePayload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      ok: true,
+      message: `Invite created for ${normalizedEmail} as ${
+        params.brandRole === 'brand_admin' ? 'Brand Admin' : 'Staff'
+      } ✓`,
+      invite: invitePayload,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateBrandMemberRole(params: {
+  brandSlug: string;
+  memberUid: string;
+  nextRole: 'brand_admin' | 'staff';
+}): Promise<void> {
+  const cleanSlug = sanitizeBrandSlug(params.brandSlug, true);
+  if (!cleanSlug || !params.memberUid || !auth.currentUser) return;
+  const path = `brands/${cleanSlug}`;
+  try {
+    await updateDoc(doc(db, 'brands', cleanSlug), {
+      [`teamMembers.${params.memberUid}.brandRole`]: params.nextRole,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function removeBrandTeamMember(params: {
+  brandSlug: string;
+  memberUid: string;
+}): Promise<void> {
+  const cleanSlug = sanitizeBrandSlug(params.brandSlug, true);
+  if (!cleanSlug || !params.memberUid || !auth.currentUser) return;
+  const path = `brands/${cleanSlug}`;
+  try {
+    const snap = await getDoc(doc(db, 'brands', cleanSlug));
+    if (snap.exists() && snap.data().ownerUid === params.memberUid) {
+      throw new Error('Cannot remove Primary Owner from this brand.');
+    }
+    await updateDoc(doc(db, 'brands', cleanSlug), {
+      adminUids: arrayRemove(params.memberUid),
+      [`teamMembers.${params.memberUid}`]: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function revokeBrandInvite(params: {
+  brandSlug: string;
+  email: string;
+}): Promise<void> {
+  const cleanSlug = sanitizeBrandSlug(params.brandSlug, true);
+  const normalizedEmail = normalizeInviteEmail(params.email);
+  if (!cleanSlug || !normalizedEmail || !auth.currentUser) return;
+  const path = `brands/${cleanSlug}/invites/${normalizedEmail}`;
+  try {
+    await updateDoc(doc(db, 'brands', cleanSlug, 'invites', normalizedEmail), {
+      status: 'revoked',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export interface AcceptedInviteResult {
+  brandSlug: string;
+  brandName: string;
+  brandRole: 'brand_admin' | 'staff';
+}
+
+/**
+ * Automatically accepts any pending team invitations matching `fbUser.email`
+ * (using direct doc lookup for `?inviteBrand=` hint + collectionGroup query).
+ * Updates `brands/{brandSlug}` (adminUids, teamMembers), `invites/{email}` (status='accepted'),
+ * and `users/{uid}` (brandSlugs, preserving existing guest or business role).
+ */
+export async function acceptPendingBrandInvitesForUser(
+  fbUser: User | null,
+  inviteBrandHint?: string | null
+): Promise<AcceptedInviteResult[]> {
+  if (!fbUser || fbUser.isAnonymous || !fbUser.email) return [];
+  const emailLower = normalizeInviteEmail(fbUser.email);
+  if (!EMAIL_REGEX.test(emailLower)) return [];
+
+  const pendingByBrand = new Map<string, BrandInviteRecord>();
+
+  const cleanHint = sanitizeBrandSlug(inviteBrandHint || '', true);
+  if (cleanHint) {
+    try {
+      const hintSnap = await getDoc(doc(db, 'brands', cleanHint, 'invites', emailLower));
+      if (hintSnap.exists()) {
+        const d = hintSnap.data() as Record<string, unknown>;
+        if (d.status === 'pending') {
+          pendingByBrand.set(cleanHint, {
+            email: emailLower,
+            name: typeof d.name === 'string' ? d.name : undefined,
+            brandSlug: cleanHint,
+            brandName: typeof d.brandName === 'string' ? d.brandName : cleanHint,
+            brandRole: d.brandRole === 'staff' ? 'staff' : 'brand_admin',
+            status: 'pending',
+            invitedBy: String(d.invitedBy || ''),
+            invitedAt: String(d.invitedAt || ''),
+          });
+        }
+      }
+    } catch {
+      // Ignore hint miss
+    }
+  }
+
+  try {
+    const cgQuery = query(
+      collectionGroup(db, 'invites'),
+      where('email', '==', emailLower),
+      limit(30)
+    );
+    const cgSnap = await getDocs(cgQuery);
+    cgSnap.docs.forEach((docSnap) => {
+      const d = docSnap.data() as Record<string, unknown>;
+      const slug = sanitizeBrandSlug(String(d.brandSlug || ''), true);
+      if (d.status === 'pending' && slug) {
+        pendingByBrand.set(slug, {
+          email: emailLower,
+          name: typeof d.name === 'string' ? d.name : undefined,
+          brandSlug: slug,
+          brandName: typeof d.brandName === 'string' ? d.brandName : slug,
+          brandRole: d.brandRole === 'staff' ? 'staff' : 'brand_admin',
+          status: 'pending',
+          invitedBy: String(d.invitedBy || ''),
+          invitedAt: String(d.invitedAt || ''),
+        });
+      }
+    });
+  } catch (err) {
+    if (!isOfflineFirestoreError(err)) {
+      console.warn('Invite collectionGroup lookup skipped:', err);
+    }
+  }
+
+  if (pendingByBrand.size === 0) return [];
+
+  const accepted: AcceptedInviteResult[] = [];
+  const nowIso = new Date().toISOString();
+
+  for (const inv of pendingByBrand.values()) {
+    try {
+      const brandRef = doc(db, 'brands', inv.brandSlug);
+      const brandSnap = await getDoc(brandRef);
+      if (!brandSnap.exists()) continue;
+
+      const memberEntry: BrandTeamMember = {
+        uid: fbUser.uid,
+        email: emailLower,
+        name: (inv.name || fbUser.displayName || emailLower.split('@')[0] || 'Team Member').slice(
+          0,
+          100
+        ),
+        brandRole: inv.brandRole,
+        addedBy: inv.invitedBy || 'owner',
+        addedAt: nowIso,
+      };
+
+      await updateDoc(brandRef, {
+        adminUids: arrayUnion(fbUser.uid),
+        [`teamMembers.${fbUser.uid}`]: memberEntry,
+        updatedAt: serverTimestamp(),
+      });
+
+      await updateDoc(doc(db, 'brands', inv.brandSlug, 'invites', emailLower), {
+        status: 'accepted',
+        updatedAt: serverTimestamp(),
+      });
+
+      accepted.push({
+        brandSlug: inv.brandSlug,
+        brandName: String(brandSnap.data().businessName || inv.brandName || inv.brandSlug),
+        brandRole: inv.brandRole,
+      });
+    } catch (err) {
+      console.warn(`Failed to auto-accept invite for ${inv.brandSlug}:`, err);
+    }
+  }
+
+  if (accepted.length === 0) return [];
+
+  const acceptedSlugs = accepted.map((a) => a.brandSlug);
+  try {
+    const userRef = doc(db, 'users', fbUser.uid);
+    const userSnap = await getDoc(userRef);
+    if (userSnap.exists()) {
+      const uData = userSnap.data() as Record<string, unknown>;
+      await updateDoc(userRef, {
+        brandSlugs: arrayUnion(...acceptedSlugs),
+        ...(!uData.brandSlug ? { brandSlug: acceptedSlugs[0] } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const displayName = (fbUser.displayName || emailLower.split('@')[0] || 'Team Member').slice(
+        0,
+        100
+      );
+      await setDoc(userRef, {
+        uid: fbUser.uid,
+        role: 'business',
+        email: emailLower,
+        name: displayName,
+        brandSlug: acceptedSlugs[0],
+        brandSlugs: acceptedSlugs,
+        businessName: accepted[0].brandName.slice(0, 120),
+        category: 'Spa & Wellness',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    console.warn('Could not sync accepted brandSlugs to user profile:', err);
+  }
+
+  return accepted;
+}
+
+/**
+ * Primary Admin (`vothanhnien@gmail.com`) global action to assign any registered user
+ * to any brand as `primary_owner`, `brand_admin`, or `staff`.
+ */
+export async function adminAssignUserToBrand(params: {
+  targetUser: RegisteredUserSummary;
+  brandSlug: string;
+  brandRole: BrandTeamRole;
+  adminEmail: string;
+}): Promise<void> {
+  const cleanSlug = sanitizeBrandSlug(params.brandSlug, true);
+  if (!cleanSlug || !auth.currentUser) return;
+  const { targetUser, brandRole, adminEmail } = params;
+
+  const brandPath = `brands/${cleanSlug}`;
+  try {
+    await ensureBrandDocumentExistsForTeamAction(cleanSlug, targetUser.uid);
+
+    const memberEntry: BrandTeamMember = {
+      uid: targetUser.uid,
+      email: targetUser.email.toLowerCase(),
+      name: (targetUser.name || targetUser.email || 'Team Member').slice(0, 100),
+      brandRole,
+      addedBy: adminEmail.toLowerCase(),
+      addedAt: new Date().toISOString(),
+    };
+
+    const brandPatch: Record<string, unknown> = {
+      adminUids: arrayUnion(targetUser.uid),
+      [`teamMembers.${targetUser.uid}`]: memberEntry,
+      updatedAt: serverTimestamp(),
+    };
+    if (brandRole === 'primary_owner') {
+      brandPatch.ownerUid = targetUser.uid;
+    }
+
+    await updateDoc(doc(db, 'brands', cleanSlug), brandPatch);
+
+    const userRef = doc(db, 'users', targetUser.uid);
+    const userSnap = await getDoc(userRef);
+    if (userSnap.exists()) {
+      const uData = userSnap.data() as Record<string, unknown>;
+      await updateDoc(userRef, {
+        brandSlugs: arrayUnion(cleanSlug),
+        ...(brandRole === 'primary_owner' || !uData.brandSlug ? { brandSlug: cleanSlug } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, brandPath);
+  }
+}
+
+export async function adminRevokeUserFromBrand(params: {
+  targetUser: RegisteredUserSummary;
+  brandSlug: string;
+}): Promise<void> {
+  const cleanSlug = sanitizeBrandSlug(params.brandSlug, true);
+  if (!cleanSlug || !auth.currentUser) return;
+  const { targetUser } = params;
+
+  try {
+    const brandRef = doc(db, 'brands', cleanSlug);
+    const brandSnap = await getDoc(brandRef);
+    if (brandSnap.exists()) {
+      const d = brandSnap.data() as Record<string, unknown>;
+      if (d.ownerUid === targetUser.uid) {
+        throw new Error(
+          `Assign another Primary Owner to ${cleanSlug} before removing ${targetUser.email}.`
+        );
+      }
+      await updateDoc(brandRef, {
+        adminUids: arrayRemove(targetUser.uid),
+        [`teamMembers.${targetUser.uid}`]: deleteField(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    const userRef = doc(db, 'users', targetUser.uid);
+    const userSnap = await getDoc(userRef);
+    if (userSnap.exists()) {
+      const uData = userSnap.data() as Record<string, unknown>;
+      const remainingSlugs = (
+        Array.isArray(uData.brandSlugs) ? uData.brandSlugs.map((s) => String(s)) : []
+      ).filter((s) => s !== cleanSlug);
+
+      const userPatch: Record<string, unknown> = {
+        brandSlugs: arrayRemove(cleanSlug),
+        updatedAt: serverTimestamp(),
+      };
+      if (uData.brandSlug === cleanSlug) {
+        userPatch.brandSlug = remainingSlugs.length > 0 ? remainingSlugs[0] : deleteField();
+      }
+      await updateDoc(userRef, userPatch);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${targetUser.uid}`);
+  }
+}

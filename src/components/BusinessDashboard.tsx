@@ -33,6 +33,7 @@ import type {
   BookingStatus,
   BrandDocument,
   BrandMediaRecord,
+  BrandTeamRole,
   BrandUpdatePost,
   BusinessCategory,
   BusinessProfile,
@@ -49,6 +50,7 @@ import { MemberFollowUpPanel } from './MemberFollowUpPanel';
 import { CatalogAndMediaPanel } from './workspace/CatalogAndMediaPanel';
 import { LiveChatInboxPanel } from './workspace/LiveChatInboxPanel';
 import { PostBookingCrmPanel } from './workspace/PostBookingCrmPanel';
+import { TeamAndBrandAdminsPanel } from './workspace/TeamAndBrandAdminsPanel';
 import { UpdatesCmsPanel } from './workspace/UpdatesCmsPanel';
 
 interface BusinessDashboardProps {
@@ -61,6 +63,12 @@ interface BusinessDashboardProps {
   guests?: GuestProfile[];
   brandMedia?: BrandMediaRecord[];
   isPlatformAdmin?: boolean;
+  currentBrandRole?: BrandTeamRole | 'platform_admin' | null;
+  accessibleBrands?: { brand: string; businessName: string }[];
+  onSwitchBrand?: (brandSlug: string) => void;
+  currentUserUid?: string;
+  currentUserEmail?: string;
+  onTeamChanged?: () => void;
   reviewMode: ReviewMode;
   gmapsUrl: string;
   onSignOut: () => void;
@@ -122,6 +130,12 @@ export function BusinessDashboard({
   guests = [],
   brandMedia = [],
   isPlatformAdmin = false,
+  currentBrandRole = null,
+  accessibleBrands = [],
+  onSwitchBrand,
+  currentUserUid = '',
+  currentUserEmail = '',
+  onTeamChanged,
   reviewMode,
   gmapsUrl,
   onSignOut,
@@ -144,11 +158,28 @@ export function BusinessDashboard({
   onUpsertFollowUp,
   onOpenAdminConsole,
 }: BusinessDashboardProps) {
+  const resolvedRole: BrandTeamRole | 'platform_admin' =
+    currentBrandRole || (isPlatformAdmin ? 'platform_admin' : 'primary_owner');
+  const isStaffRole = resolvedRole === 'staff';
+  const canViewTeamTab = !isStaffRole;
+  const canEditBrandSlug =
+    resolvedRole === 'primary_owner' || resolvedRole === 'platform_admin';
+
   const [activeTab, setActiveTab] = useState<WorkspaceTabId>('bookings');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | BookingStatus>('ALL');
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
   const [unreadChatThreadsCount, setUnreadChatThreadsCount] = useState(0);
+
+  useEffect(() => {
+    if (activeTab === 'team' && !canViewTeamTab) {
+      setActiveTab('bookings');
+    }
+  }, [activeTab, canViewTeamTab]);
+
+  useEffect(() => {
+    setSelectedCode(null);
+  }, [business.brand]);
 
   const [exportMonth, setExportMonth] = useState<string>(() => getCurrentMonthToken());
   const [csvFeedback, setCsvFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -276,24 +307,32 @@ export function BusinessDashboard({
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (savingSettings) return;
+    if (isStaffRole || savingSettings) return;
     setSettingsFeedback(null);
     setSavingSettings(true);
     try {
       const res = await onUpdateSettings('update_settings', 'business', {
         previousBrand: business.brand,
         businessName: setBizName,
-        brand: setBizSlug,
+        brand: canEditBrandSlug ? setBizSlug : business.brand,
         category: setBizCat,
         whatsapp: setBizWa,
         email: setBizEmail,
       });
       if (res.ok) {
-        await onSaveBrandDocumentPatch(sanitizeSlug(setBizSlug, true) || business.brand, {
-          businessName: setBizName.trim(),
-          category: setBizCat,
-          enabledModes: enabledModes.length > 0 ? enabledModes : ['booking'],
-        });
+        await onSaveBrandDocumentPatch(
+          (canEditBrandSlug ? sanitizeSlug(setBizSlug, true) : business.brand) || business.brand,
+          {
+            businessName: setBizName.trim(),
+            category: setBizCat,
+            enabledModes: enabledModes.length > 0 ? enabledModes : ['booking'],
+            businessInfo: {
+              ...brandDoc.businessInfo,
+              whatsapp: setBizWa.trim(),
+              email: setBizEmail.trim(),
+            },
+          }
+        );
         setSettingsFeedback({ ok: true, text: 'Business settings & storefront modes saved ✓' });
         setTimeout(() => setSettingsFeedback(null), 2800);
       } else {
@@ -308,6 +347,7 @@ export function BusinessDashboard({
   };
 
   const toggleMode = (mode: BookingIntentMode) => {
+    if (isStaffRole) return;
     setEnabledModes((prev) => {
       if (prev.includes(mode)) {
         return prev.length > 1 ? prev.filter((m) => m !== mode) : prev;
@@ -325,6 +365,9 @@ export function BusinessDashboard({
       unreadChatCount={unreadChatThreadsCount + unreadBookingsCount}
       pendingReviewsCount={pendingReviewsCount}
       subdomainStatus={brandDoc.status}
+      currentBrandRole={resolvedRole}
+      accessibleBrands={accessibleBrands}
+      onSwitchBrand={onSwitchBrand}
       isPlatformAdmin={isPlatformAdmin}
       onOpenAdminConsole={onOpenAdminConsole}
       onOpenPortalRoot={onOpenPortalRoot}
@@ -617,7 +660,7 @@ export function BusinessDashboard({
         />
       )}
 
-      {/* TAB 3: MEMBERS & FOLLOW-UP */}
+      {/* TAB 3: CUSTOMERS & FOLLOW-UPS */}
       {activeTab === 'members' && (
         <MemberFollowUpPanel
           business={business}
@@ -630,6 +673,18 @@ export function BusinessDashboard({
         />
       )}
 
+      {/* TAB 3B: TEAM & BRAND ADMINS */}
+      {activeTab === 'team' && canViewTeamTab && (
+        <TeamAndBrandAdminsPanel
+          brandSlug={business.brand}
+          brandName={business.businessName}
+          currentRole={resolvedRole}
+          currentUserEmail={currentUserEmail}
+          currentUserUid={currentUserUid}
+          onTeamChanged={onTeamChanged}
+        />
+      )}
+
       {/* TAB 4: UPDATES & PROMOS */}
       {activeTab === 'updates' && (
         <UpdatesCmsPanel
@@ -638,6 +693,7 @@ export function BusinessDashboard({
           onUpsertUpdate={onUpsertUpdate}
           onDeleteUpdate={onDeleteUpdate}
           onMediaUploaded={onMediaUploaded}
+          readOnly={isStaffRole}
         />
       )}
 
@@ -650,12 +706,20 @@ export function BusinessDashboard({
           onSaveBrandDocumentPatch={onSaveBrandDocumentPatch}
           onUpdateBrandMedia={onUpdateBrandMedia}
           onMediaUploaded={onMediaUploaded}
+          readOnly={isStaffRole}
         />
       )}
 
       {/* TAB 6: REVIEWS & OWNER REPLY */}
       {activeTab === 'reviews' && (
         <div className="space-y-4">
+          {isStaffRole && (
+            <div className="rounded-2xl bg-sunburst/25 border border-champagne px-4 py-3 text-xs text-espresso font-medium">
+              <strong>Read-Only View (Staff Role):</strong> You can inspect guest reviews. Ask a{' '}
+              <strong>Brand Admin</strong> or <strong>Primary Owner</strong> to approve reviews or reply publicly.
+            </div>
+          )}
+
           <div className="bg-white rounded-2xl border border-champagne/60 p-4 sm:p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -671,8 +735,9 @@ export function BusinessDashboard({
               <div className="inline-flex bg-cream border border-champagne/40 rounded-xl p-1 gap-1 text-xs shrink-0">
                 <button
                   type="button"
+                  disabled={isStaffRole}
                   onClick={() => onSetReviewMode('builtin')}
-                  className={`px-3.5 min-h-[36px] rounded-lg transition ${
+                  className={`px-3.5 min-h-[36px] rounded-lg transition disabled:opacity-60 ${
                     reviewMode === 'builtin'
                       ? 'bg-sunburst font-bold text-espresso'
                       : 'text-slate font-semibold'
@@ -682,8 +747,9 @@ export function BusinessDashboard({
                 </button>
                 <button
                   type="button"
+                  disabled={isStaffRole}
                   onClick={() => onSetReviewMode('google')}
-                  className={`px-3.5 min-h-[36px] rounded-lg transition ${
+                  className={`px-3.5 min-h-[36px] rounded-lg transition disabled:opacity-60 ${
                     reviewMode === 'google'
                       ? 'bg-sunburst font-bold text-espresso'
                       : 'text-slate font-semibold'
@@ -705,9 +771,10 @@ export function BusinessDashboard({
                 <input
                   id="crm-gmaps-url"
                   type="url"
+                  disabled={isStaffRole}
                   value={gmapsUrl}
                   onChange={(e) => onSetGmapsUrl(e.target.value)}
-                  className="flex-1 h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+                  className="flex-1 h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne disabled:opacity-60"
                 />
               </div>
             )}
@@ -766,6 +833,7 @@ export function BusinessDashboard({
                         <div className="flex gap-1.5">
                           <input
                             type="text"
+                            disabled={isStaffRole}
                             value={replyVal}
                             onChange={(e) =>
                               setReplyDrafts((prev) => ({
@@ -774,36 +842,40 @@ export function BusinessDashboard({
                               }))
                             }
                             placeholder="Thank the guest publicly..."
-                            className="flex-1 h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
+                            className="flex-1 h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne disabled:opacity-60"
                           />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onToggleReviewApproval(r.id, replyVal);
-                              setSavedReplyId(r.id);
-                              setTimeout(() => setSavedReplyId(null), 2000);
-                            }}
-                            className="px-3 h-9 rounded-lg bg-white border border-champagne/55 text-[11px] font-bold text-espresso hover:bg-sunburst/35"
-                          >
-                            {savedReplyId === r.id ? 'Saved ✓' : 'Save Reply'}
-                          </button>
+                          {!isStaffRole && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onToggleReviewApproval(r.id, replyVal);
+                                setSavedReplyId(r.id);
+                                setTimeout(() => setSavedReplyId(null), 2000);
+                              }}
+                              className="px-3 h-9 rounded-lg bg-white border border-champagne/55 text-[11px] font-bold text-espresso hover:bg-sunburst/35"
+                            >
+                              {savedReplyId === r.id ? 'Saved ✓' : 'Save Reply'}
+                            </button>
+                          )}
                         </div>
 
                         <div className="flex items-center justify-between pt-1">
                           <span className="text-[11px] font-bold text-espresso">
                             {r.approved ? '✓ Approved (Live)' : 'Pending Approval'}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => onToggleReviewApproval(r.id)}
-                            className={`px-3 min-h-[34px] rounded-lg text-xs font-bold transition ${
-                              r.approved
-                                ? 'bg-white border border-champagne/45 text-slate hover:text-espresso'
-                                : 'bg-sunburst text-espresso'
-                            }`}
-                          >
-                            {r.approved ? 'Hide' : 'Approve & Publish'}
-                          </button>
+                          {!isStaffRole && (
+                            <button
+                              type="button"
+                              onClick={() => onToggleReviewApproval(r.id)}
+                              className={`px-3 min-h-[34px] rounded-lg text-xs font-bold transition ${
+                                r.approved
+                                  ? 'bg-white border border-champagne/45 text-slate hover:text-espresso'
+                                  : 'bg-sunburst text-espresso'
+                              }`}
+                            >
+                              {r.approved ? 'Hide' : 'Approve & Publish'}
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -817,6 +889,14 @@ export function BusinessDashboard({
 
       {/* TAB 7: BRAND SETTINGS */}
       {activeTab === 'settings' && (
+        <div className="space-y-4">
+          {isStaffRole && (
+            <div className="rounded-2xl bg-sunburst/25 border border-champagne px-4 py-3 text-xs text-espresso font-medium">
+              <strong>Read-Only View (Staff Role):</strong> Business settings and booking modes are managed by a{' '}
+              <strong>Brand Admin</strong> or <strong>Primary Owner</strong>.
+            </div>
+          )}
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           <form
             onSubmit={handleSaveSettings}
@@ -832,7 +912,7 @@ export function BusinessDashboard({
               </p>
             </div>
 
-            <div className="space-y-3.5">
+            <fieldset disabled={isStaffRole} className="space-y-3.5">
               <div>
                 <label
                   htmlFor="set-biz-name"
@@ -845,7 +925,7 @@ export function BusinessDashboard({
                   type="text"
                   value={setBizName}
                   onChange={(e) => setSetBizName(e.target.value)}
-                  className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+                  className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne disabled:opacity-65"
                 />
               </div>
 
@@ -854,15 +934,21 @@ export function BusinessDashboard({
                   htmlFor="set-biz-slug"
                   className="text-xs font-bold text-espresso block mb-1"
                 >
-                  Brand Slug <span className="font-normal text-slate">(lowercase a-z, 0-9, -)</span>
+                  Brand Slug{' '}
+                  <span className="font-normal text-slate">
+                    {canEditBrandSlug
+                      ? '(lowercase a-z, 0-9, -)'
+                      : '(Primary Owner only)'}
+                  </span>
                 </label>
                 <input
                   id="set-biz-slug"
                   type="text"
+                  disabled={isStaffRole || !canEditBrandSlug}
                   value={setBizSlug}
                   onChange={(e) => setSetBizSlug(sanitizeSlug(e.target.value, false))}
                   onBlur={() => setSetBizSlug((prev) => sanitizeSlug(prev, true))}
-                  className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm font-mono text-espresso focus:outline-none focus:border-champagne"
+                  className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm font-mono text-espresso focus:outline-none focus:border-champagne disabled:opacity-65"
                 />
                 <div className="mt-1.5 bg-cream border border-champagne/35 rounded-xl px-3 py-2.5 text-[11px] font-mono space-y-1">
                   <div className="break-all">
@@ -891,7 +977,7 @@ export function BusinessDashboard({
                   id="set-biz-cat"
                   value={setBizCat}
                   onChange={(e) => setSetBizCat(e.target.value as BusinessCategory)}
-                  className="w-full h-11 px-3 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+                  className="w-full h-11 px-3 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne disabled:opacity-65"
                 >
                   {BUSINESS_CATEGORIES.map((cat) => (
                     <option key={cat} value={cat}>
@@ -914,7 +1000,7 @@ export function BusinessDashboard({
                     type="tel"
                     value={setBizWa}
                     onChange={(e) => setSetBizWa(e.target.value)}
-                    className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+                    className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne disabled:opacity-65"
                   />
                 </div>
                 <div>
@@ -929,7 +1015,7 @@ export function BusinessDashboard({
                     type="email"
                     value={setBizEmail}
                     onChange={(e) => setSetBizEmail(e.target.value)}
-                    className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+                    className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne disabled:opacity-65"
                   />
                 </div>
               </div>
@@ -950,7 +1036,9 @@ export function BusinessDashboard({
                     return (
                       <label
                         key={m.id}
-                        className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs cursor-pointer transition ${
+                        className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs transition ${
+                          isStaffRole ? 'cursor-default opacity-75' : 'cursor-pointer'
+                        } ${
                           checked
                             ? 'bg-sunburst/35 border-champagne font-bold text-espresso'
                             : 'bg-cream border-champagne/35 text-slate'
@@ -969,25 +1057,27 @@ export function BusinessDashboard({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <button
-                  type="submit"
-                  disabled={savingSettings}
-                  className="px-5 h-11 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs transition disabled:opacity-60"
-                >
-                  {savingSettings ? 'Saving Settings...' : 'Save Brand Settings'}
-                </button>
-                {settingsFeedback && (
-                  <span
-                    className={`text-xs font-bold ${
-                      settingsFeedback.ok ? 'text-champagne' : 'text-espresso'
-                    }`}
+              {!isStaffRole && (
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <button
+                    type="submit"
+                    disabled={savingSettings}
+                    className="px-5 h-11 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs transition disabled:opacity-60"
                   >
-                    {settingsFeedback.text}
-                  </span>
-                )}
-              </div>
-            </div>
+                    {savingSettings ? 'Saving Settings...' : 'Save Brand Settings'}
+                  </button>
+                  {settingsFeedback && (
+                    <span
+                      className={`text-xs font-bold ${
+                        settingsFeedback.ok ? 'text-champagne' : 'text-espresso'
+                      }`}
+                    >
+                      {settingsFeedback.text}
+                    </span>
+                  )}
+                </div>
+              )}
+            </fieldset>
           </form>
 
           <div className="lg:col-span-5 bg-white rounded-2xl border border-champagne/60 p-5 space-y-3 text-xs">
@@ -1014,6 +1104,7 @@ export function BusinessDashboard({
               </p>
             </div>
           </div>
+        </div>
         </div>
       )}
 

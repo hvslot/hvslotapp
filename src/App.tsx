@@ -17,11 +17,18 @@ import {
 import { auth } from './services/firebaseClient';
 import type { GoogleContactItem } from './services/googleContacts';
 import {
+  acceptPendingBrandInvitesForUser,
+  adminAssignUserToBrand,
+  adminRevokeUserFromBrand,
+  resolveUserBrandRole,
+} from './services/teamService';
+import {
   checkAdminAccessFromFirebase,
   fetchAllUsersForAdminFromFirebase,
   fetchApprovedBrandReviewsFromFirebase,
   fetchBookingByCodeFromFirebase,
   fetchBrandMediaFromFirebase,
+  fetchBrandWorkspacesBySlugsFromFirebase,
   fetchGuestBookingsFromFirebase,
   fetchOwnerBookingsFromFirebase,
   fetchOwnerFollowUpsFromFirebase,
@@ -76,6 +83,7 @@ import type {
   BrandDocument,
   BrandMediaRecord,
   BrandPublishStatus,
+  BrandTeamRole,
   BrandTemplateId,
   BrandUpdatePost,
   BusinessProfile,
@@ -86,6 +94,7 @@ import type {
   LangCode,
   MediaAttachment,
   MemberFollowUpRecord,
+  RegisteredUserSummary,
   ReviewMode,
   SubdomainStatus,
 } from './types/hvslot';
@@ -124,6 +133,7 @@ export default function App() {
         updateId: '',
         reviewCode: '',
         lookupCode: '',
+        inviteBrand: '',
       };
     }
     const p = new URLSearchParams(window.location.search);
@@ -132,6 +142,7 @@ export default function App() {
       updateId: (p.get('update') || '').trim(),
       reviewCode: normalizeUrlBookingCode(p.get('review')),
       lookupCode: normalizeUrlBookingCode(p.get('code')),
+      inviteBrand: sanitizeSlug(p.get('inviteBrand') || '', true),
     };
   });
 
@@ -147,6 +158,8 @@ export default function App() {
   });
   const [coAdmins, setCoAdmins] = useState<AdminProfile[]>([]);
   const [adminInvites, setAdminInvites] = useState<AdminInviteRecord[]>([]);
+  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUserSummary[]>([]);
+  const [inviteNotice, setInviteNotice] = useState('');
   const [showAdminConsole, setShowAdminConsole] = useState(true);
   const [adminRefreshing, setAdminRefreshing] = useState(false);
 
@@ -162,6 +175,83 @@ export default function App() {
   const updateSession = (nextSession: AuthSession | null) => {
     setSession(nextSession);
     persistSession(nextSession);
+  };
+
+  const hydrateBrandScopedWorkspaceData = async (uid: string, brandSlug: string) => {
+    const cleanSlug = sanitizeSlug(brandSlug, true);
+    if (!uid || !cleanSlug) return;
+
+    const [
+      ownerBookings,
+      ownerReviews,
+      ownerFollowUps,
+      ownerMedia,
+      ownerUpdates,
+      remoteBrand,
+    ] = await Promise.all([
+      fetchOwnerBookingsFromFirebase(uid, false, cleanSlug).catch(() => []),
+      fetchOwnerReviewsFromFirebase(uid, false, cleanSlug).catch(() => []),
+      fetchOwnerFollowUpsFromFirebase(uid, false, cleanSlug).catch(() => []),
+      fetchBrandMediaFromFirebase(cleanSlug, false).catch(() => []),
+      fetchBrandUpdatesFromFirebase(cleanSlug, true).catch(() => []),
+      fetchPublicBrandFromFirebase(cleanSlug).catch(() => null),
+    ]);
+
+    if (ownerMedia.length > 0) {
+      setBrandMediaMap((prev) => ({ ...prev, [cleanSlug]: ownerMedia }));
+    }
+
+    const cur = dbRef.current;
+    const mergedBookings = [
+      ...ownerBookings,
+      ...cur.bookings.filter((b) => !ownerBookings.some((ob) => ob.code === b.code)),
+    ];
+    const mergedReviews = [
+      ...ownerReviews,
+      ...cur.reviews.filter((r) => !ownerReviews.some((or) => or.id === r.id)),
+    ];
+    const curFollowUps = cur.followUps || [];
+    const mergedFollowUps = [
+      ...ownerFollowUps,
+      ...curFollowUps.filter((f) => !ownerFollowUps.some((of) => of.id === f.id)),
+    ];
+    const curUpdates = cur.updates || [];
+    const mergedUpdates =
+      ownerUpdates.length > 0
+        ? [...ownerUpdates, ...curUpdates.filter((u) => u.brandSlug !== cleanSlug)]
+        : curUpdates;
+    const nextBrandDocs = { ...(cur.brandDocuments || {}) };
+    let nextBusinesses = cur.users.businesses;
+    if (remoteBrand) {
+      const existingBiz = cur.users.businesses.find((b) => b.brand === cleanSlug);
+      const mergedBiz: BusinessProfile = {
+        ...(existingBiz || {}),
+        ...remoteBrand,
+        whatsapp: existingBiz?.whatsapp || remoteBrand.whatsapp,
+        email: existingBiz?.email || remoteBrand.email,
+      };
+      nextBusinesses = [
+        ...cur.users.businesses.filter((b) => b.brand !== cleanSlug),
+        mergedBiz,
+      ];
+      if (remoteBrand.brandDocument) {
+        nextBrandDocs[cleanSlug] = remoteBrand.brandDocument;
+      }
+    }
+
+    updateDb({
+      ...cur,
+      activeBrandSlug: cleanSlug,
+      brandDocuments: nextBrandDocs,
+      updates: mergedUpdates,
+      bookings: mergedBookings,
+      reviews: mergedReviews,
+      followUps: mergedFollowUps,
+      users: {
+        ...cur.users,
+        businesses: nextBusinesses,
+      },
+    });
   };
 
   const loadPlatformAdminData = async (fbUser: FirebaseUser | null) => {
@@ -183,6 +273,7 @@ export default function App() {
           businesses: [] as BusinessProfile[],
           guests: [] as GuestProfile[],
           admins: [] as AdminProfile[],
+          allUsers: [] as RegisteredUserSummary[],
         })),
         fetchPublicBrandsListFromFirebase().catch(() => [] as BusinessProfile[]),
         fetchPlatformAdminsFromFirebase().catch(() => ({
@@ -193,6 +284,8 @@ export default function App() {
         fetchOwnerReviewsFromFirebase(fbUser.uid, true).catch(() => [] as GuestReview[]),
         fetchOwnerFollowUpsFromFirebase(fbUser.uid, true).catch(() => [] as MemberFollowUpRecord[]),
       ]);
+
+      setRegisteredUsers(allUsers.allUsers);
 
       const adminMap = new Map<string, AdminProfile>();
       allUsers.admins.forEach((a) => adminMap.set(a.uid || a.email, a));
@@ -275,6 +368,8 @@ export default function App() {
         setAdminState({ isAdmin: false, isPrimary: false });
         setCoAdmins([]);
         setAdminInvites([]);
+        setRegisteredUsers([]);
+        setInviteNotice('');
         if (!fbUser) {
           setSession((prev) => {
             if (prev?.uid) {
@@ -288,6 +383,24 @@ export default function App() {
       }
 
       try {
+        const inviteHint =
+          typeof window !== 'undefined'
+            ? sanitizeSlug(
+                new URLSearchParams(window.location.search).get('inviteBrand') || '',
+                true
+              )
+            : '';
+        const acceptedInvites = await acceptPendingBrandInvitesForUser(fbUser, inviteHint).catch(
+          () => []
+        );
+        if (acceptedInvites.length > 0) {
+          setInviteNotice(
+            `Workspace access activated for ${acceptedInvites
+              .map((a) => `${a.brandName} (${a.brandRole})`)
+              .join(', ')} ✓`
+          );
+        }
+
         const [loaded, adminStatus] = await Promise.all([
           fetchUserSessionFromFirebase(fbUser),
           checkAdminAccessFromFirebase(fbUser),
@@ -303,6 +416,7 @@ export default function App() {
                 email: (fbUser.email || '').toLowerCase(),
                 name: fbUser.displayName || 'Platform Admin',
                 isPrimary: adminStatus.isPrimary,
+                brandSlugs: [],
               }
             : null);
 
@@ -318,84 +432,90 @@ export default function App() {
         }
 
         const cur = dbRef.current;
-        if (resolvedSession.role === 'business') {
-          const [ownerBookings, ownerReviews, ownerFollowUps, ownerMedia, ownerUpdates] =
-            await Promise.all([
-              resolvedSession.uid
-                ? fetchOwnerBookingsFromFirebase(resolvedSession.uid, false).catch(() => [])
-                : Promise.resolve([]),
-              resolvedSession.uid
-                ? fetchOwnerReviewsFromFirebase(resolvedSession.uid, false).catch(() => [])
-                : Promise.resolve([]),
-              resolvedSession.uid
-                ? fetchOwnerFollowUpsFromFirebase(resolvedSession.uid, false).catch(() => [])
-                : Promise.resolve([]),
-              resolvedSession.brand
-                ? fetchBrandMediaFromFirebase(resolvedSession.brand, false).catch(() => [])
-                : Promise.resolve([]),
-              resolvedSession.brand
-                ? fetchBrandUpdatesFromFirebase(resolvedSession.brand, true).catch(() => [])
-                : Promise.resolve([]),
-            ]);
-          if (resolvedSession.brand && ownerMedia.length > 0) {
-            setBrandMediaMap((prev) => ({ ...prev, [resolvedSession.brand]: ownerMedia }));
+        const userSlugs = Array.from(
+          new Set([
+            ...(resolvedSession.brandSlugs || []),
+            ...(resolvedSession.role === 'business' && resolvedSession.brand
+              ? [resolvedSession.brand]
+              : []),
+          ])
+        );
+
+        if (userSlugs.length > 0) {
+          const workspaceBrands = await fetchBrandWorkspacesBySlugsFromFirebase(userSlugs).catch(
+            () => []
+          );
+          if (workspaceBrands.length > 0) {
+            const latest = dbRef.current;
+            const nextBrandDocs = { ...(latest.brandDocuments || {}) };
+            const bizMap = new Map(latest.users.businesses.map((b) => [b.brand, b]));
+            workspaceBrands.forEach((wb) => {
+              const existing = bizMap.get(wb.brand);
+              bizMap.set(wb.brand, {
+                ...(existing || {}),
+                ...wb,
+                whatsapp: existing?.whatsapp || wb.whatsapp,
+                email: existing?.email || wb.email,
+              });
+              if (wb.brandDocument) {
+                nextBrandDocs[wb.brand] = wb.brandDocument;
+              }
+            });
+            updateDb({
+              ...latest,
+              brandDocuments: nextBrandDocs,
+              users: {
+                ...latest.users,
+                businesses: Array.from(bizMap.values()),
+              },
+            });
           }
-          const mergedBookings = [
-            ...ownerBookings,
-            ...cur.bookings.filter((b) => !ownerBookings.some((ob) => ob.code === b.code)),
-          ];
-          const mergedReviews = [
-            ...ownerReviews,
-            ...cur.reviews.filter((r) => !ownerReviews.some((or) => or.id === r.id)),
-          ];
-          const curFollowUps = cur.followUps || [];
-          const mergedFollowUps = [
-            ...ownerFollowUps,
-            ...curFollowUps.filter((f) => !ownerFollowUps.some((of) => of.id === f.id)),
-          ];
-          const curUpdates = cur.updates || [];
-          const mergedUpdates =
-            ownerUpdates.length > 0
-              ? [
-                  ...ownerUpdates,
-                  ...curUpdates.filter((u) => u.brandSlug !== resolvedSession.brand),
-                ]
-              : curUpdates;
-          const nextBrandDocs = { ...(cur.brandDocuments || {}) };
-          if (resolvedSession.brandDocument) {
-            nextBrandDocs[resolvedSession.brand] = resolvedSession.brandDocument;
+
+          const currentCtx = detectHostContext();
+          const initialBrandSlug =
+            currentCtx.mode === 'portal_workspace' && userSlugs.includes(currentCtx.routeSlug)
+              ? currentCtx.routeSlug
+              : (resolvedSession.role === 'business' && resolvedSession.brand) || userSlugs[0];
+
+          if (resolvedSession.role === 'business') {
+            const latestCur = dbRef.current;
+            const nextBrandDocs = { ...(latestCur.brandDocuments || {}) };
+            if (resolvedSession.brandDocument) {
+              nextBrandDocs[resolvedSession.brand] = resolvedSession.brandDocument;
+            }
+            updateDb({
+              ...latestCur,
+              activeBrandSlug: initialBrandSlug,
+              brandDocuments: nextBrandDocs,
+              users: {
+                ...latestCur.users,
+                businesses: [
+                  ...latestCur.users.businesses.filter((b) => b.brand !== resolvedSession.brand),
+                  resolvedSession,
+                ],
+              },
+            });
           }
-          updateDb({
-            ...cur,
-            activeBrandSlug: resolvedSession.brand,
-            brandDocuments: nextBrandDocs,
-            updates: mergedUpdates,
-            bookings: mergedBookings,
-            reviews: mergedReviews,
-            followUps: mergedFollowUps,
-            users: {
-              ...cur.users,
-              businesses: [
-                ...cur.users.businesses.filter((b) => b.brand !== resolvedSession.brand),
-                resolvedSession,
-              ],
-            },
-          });
-        } else if (resolvedSession.role === 'guest') {
+
+          await hydrateBrandScopedWorkspaceData(fbUser.uid, initialBrandSlug);
+        }
+
+        if (resolvedSession.role === 'guest') {
           const guestBookings = resolvedSession.uid
             ? await fetchGuestBookingsFromFirebase(resolvedSession.uid).catch(() => [])
             : [];
+          const latestCur = dbRef.current;
           const mergedBookings = [
             ...guestBookings,
-            ...cur.bookings.filter((b) => !guestBookings.some((gb) => gb.code === b.code)),
+            ...latestCur.bookings.filter((b) => !guestBookings.some((gb) => gb.code === b.code)),
           ];
           updateDb({
-            ...cur,
+            ...latestCur,
             bookings: mergedBookings,
             users: {
-              ...cur.users,
+              ...latestCur.users,
               guests: [
-                ...cur.users.guests.filter(
+                ...latestCur.users.guests.filter(
                   (g) => g.uid !== resolvedSession.uid && g.email !== resolvedSession.email
                 ),
                 resolvedSession,
@@ -419,7 +539,12 @@ export default function App() {
         ? hostContext.routeSlug
         : '';
   const isHydratingBrandStorefront = hostContext.mode === 'brand';
-  const signedInOwnerBrand = session?.role === 'business' ? session.brand : '';
+  const sessionBrandSlugs = Array.from(
+    new Set([
+      ...(session?.brandSlugs || []),
+      ...(session?.role === 'business' && session.brand ? [session.brand] : []),
+    ])
+  );
   const canReadDraftUpdates =
     !isHydratingBrandStorefront &&
     Boolean(
@@ -427,7 +552,7 @@ export default function App() {
         !auth.currentUser.isAnonymous &&
         (adminState.isAdmin ||
           session?.role === 'admin' ||
-          (signedInOwnerBrand && signedInOwnerBrand === hydrationBrandSlug))
+          (hydrationBrandSlug && sessionBrandSlugs.includes(hydrationBrandSlug)))
     );
   useEffect(() => {
     if (!hydrationBrandSlug) return;
@@ -553,6 +678,16 @@ export default function App() {
     };
   }, [hostContext.mode]);
 
+  // Re-hydrate scoped bookings/reviews/follow-ups/media when a multi-brand team user switches workspace
+  const workspaceRouteSlug = hostContext.mode === 'portal_workspace' ? hostContext.routeSlug : '';
+  useEffect(() => {
+    if (!workspaceRouteSlug || adminState.isAdmin) return;
+    const fbUser = auth.currentUser;
+    if (!fbUser || fbUser.isAnonymous) return;
+    if (!sessionBrandSlugs.includes(workspaceRouteSlug)) return;
+    void hydrateBrandScopedWorkspaceData(fbUser.uid, workspaceRouteSlug);
+  }, [workspaceRouteSlug, session?.uid, adminState.isAdmin]);
+
   // Hydrate deep-linked ?code=HVS-XXXXXX booking on fresh devices
   useEffect(() => {
     if (!activePublicSlug || !urlParamsState.lookupCode) return;
@@ -575,6 +710,7 @@ export default function App() {
         updateId: (p.get('update') || '').trim(),
         reviewCode: normalizeUrlBookingCode(p.get('review')),
         lookupCode: normalizeUrlBookingCode(p.get('code')),
+        inviteBrand: sanitizeSlug(p.get('inviteBrand') || '', true),
       });
     };
     window.addEventListener('popstate', handlePopState);
@@ -614,6 +750,7 @@ export default function App() {
       updateId: '',
       reviewCode: '',
       lookupCode: extraParams?.code || '',
+      inviteBrand: '',
     });
     setHostContext({ mode: 'brand', brandSlug: clean, previewParams: true });
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -701,12 +838,33 @@ export default function App() {
       ? db.users.businesses.find((b) => b.brand === session.brand) || session
       : null;
 
+  const userBrandSlugs = Array.from(
+    new Set([
+      ...(session?.brandSlugs || []),
+      ...(signedInBusiness?.brand ? [signedInBusiness.brand] : []),
+    ])
+  );
+
   const brandBusiness = isBrandMode
     ? resolveBrandProfile(db, hostContext.brandSlug)
-    : signedInBusiness || db.users.businesses[0];
+    : signedInBusiness ||
+      (userBrandSlugs[0] ? resolveBrandProfile(db, userBrandSlugs[0]) : db.users.businesses[0]);
 
   const isAdminSession =
     !isBrandMode && (adminState.isAdmin || session?.role === 'admin');
+
+  const accessibleBrands: { brand: string; businessName: string }[] = isAdminSession
+    ? db.users.businesses.map((b) => ({ brand: b.brand, businessName: b.businessName }))
+    : userBrandSlugs.map((slug) => {
+        const resolved = resolveBrandProfile(db, slug);
+        return { brand: slug, businessName: resolved.businessName };
+      });
+
+  const hasBrandAccess = (targetSlug?: string) =>
+    Boolean(
+      isAdminSession ||
+        (targetSlug ? userBrandSlugs.includes(targetSlug) : userBrandSlugs.length > 0)
+    );
 
   const publicBrandDoc: BrandDocument = resolveEffectiveBrandDocument(
     db,
@@ -746,7 +904,11 @@ export default function App() {
     payload: AuthPayload
   ): Promise<AuthResult> => {
     const effectiveRole: AuthRole = isBrandMode ? 'guest' : role;
-    const res = await onHvslotAuth(action, effectiveRole, payload, db, updateDb);
+    const enrichedPayload: AuthPayload = {
+      ...payload,
+      inviteBrand: payload.inviteBrand || urlParamsState.inviteBrand || undefined,
+    };
+    const res = await onHvslotAuth(action, effectiveRole, enrichedPayload, db, updateDb);
     if (!res.ok || !res.session) {
       return {
         ok: false,
@@ -758,28 +920,66 @@ export default function App() {
     updateSession(res.session);
     setAuthModalOpen(false);
 
+    if (res.acceptedInvites && res.acceptedInvites.length > 0) {
+      setInviteNotice(
+        `Team invite accepted for ${res.acceptedInvites
+          .map((a) => `${a.brandName} (${a.brandRole})`)
+          .join(', ')} ✓`
+      );
+    }
+
     if (res.session.role === 'admin' && !isBrandMode) {
       setAdminState({ isAdmin: true, isPrimary: Boolean(res.session.isPrimary) });
       setShowAdminConsole(true);
       if (auth.currentUser) {
         void loadPlatformAdminData(auth.currentUser);
       }
-    } else if (res.session.role === 'business' && !isBrandMode) {
+    } else if (!isBrandMode && (res.session.role === 'business' || (res.session.brandSlugs?.length || 0) > 0)) {
       if (auth.currentUser) {
         void loadPlatformAdminData(auth.currentUser);
+        const slugs = Array.from(
+          new Set([
+            ...(res.session.brandSlugs || []),
+            ...(res.session.role === 'business' && res.session.brand ? [res.session.brand] : []),
+          ])
+        );
+        if (slugs.length > 0) {
+          void fetchBrandWorkspacesBySlugsFromFirebase(slugs).then((workspaces) => {
+            if (workspaces.length === 0) return;
+            const cur = dbRef.current;
+            const bizMap = new Map(cur.users.businesses.map((b) => [b.brand, b]));
+            const nextDocs = { ...(cur.brandDocuments || {}) };
+            workspaces.forEach((wb) => {
+              bizMap.set(wb.brand, { ...(bizMap.get(wb.brand) || {}), ...wb });
+              if (wb.brandDocument) nextDocs[wb.brand] = wb.brandDocument;
+            });
+            updateDb({
+              ...cur,
+              brandDocuments: nextDocs,
+              users: { ...cur.users, businesses: Array.from(bizMap.values()) },
+            });
+          });
+        }
       }
+
+      const targetWorkspace =
+        res.session.role === 'business'
+          ? res.session.brand
+          : res.acceptedInvites?.[0]?.brandSlug || res.session.brandSlugs?.[0] || '';
+
       if (action === 'update_settings') {
         if (
+          res.session.role === 'business' &&
           hostContext.mode === 'portal_workspace' &&
           hostContext.routeSlug !== res.session.brand
         ) {
           navigateToPrivateWorkspace(res.session.brand);
         }
-      } else if (hostContext.mode === 'portal_root') {
-        navigateToPrivateWorkspace(res.session.brand);
+      } else if (hostContext.mode === 'portal_root' && targetWorkspace) {
+        navigateToPrivateWorkspace(targetWorkspace);
       }
     }
-    return { ok: true };
+    return { ok: true, session: res.session, acceptedInvites: res.acceptedInvites };
   };
 
   const handleSignOut = async () => {
@@ -787,6 +987,8 @@ export default function App() {
     setAdminState({ isAdmin: false, isPrimary: false });
     setCoAdmins([]);
     setAdminInvites([]);
+    setRegisteredUsers([]);
+    setInviteNotice('');
     updateSession(null);
   };
 
@@ -942,16 +1144,32 @@ export default function App() {
   const activeWorkspaceBrand =
     hostContext.mode === 'portal_workspace'
       ? hostContext.routeSlug
-      : signedInBusiness?.brand || '';
+      : signedInBusiness?.brand || userBrandSlugs[0] || '';
+
+  const activeWorkspaceProfile = activeWorkspaceBrand
+    ? resolveBrandProfile(db, activeWorkspaceBrand)
+    : undefined;
+  const activeWorkspaceDoc = activeWorkspaceBrand
+    ? db.brandDocuments?.[activeWorkspaceBrand] || activeWorkspaceProfile?.brandDocument || null
+    : null;
+  const activeWorkspaceRole = resolveUserBrandRole({
+    brand: activeWorkspaceProfile,
+    brandDoc: activeWorkspaceDoc,
+    uid: session?.uid || auth.currentUser?.uid,
+    isPlatformAdmin: isAdminSession,
+    userBrandSlugs,
+    brandSlug: activeWorkspaceBrand,
+  });
+  const isActiveStaffOnly = activeWorkspaceRole === 'staff';
 
   const handleUpdateBookingStatus = (
     code: string,
     status: BookingStatus,
     brandSlugOverride?: string
   ) => {
-    if (!signedInBusiness && !isAdminSession) return;
     const scopedBrand =
-      brandSlugOverride || (!isAdminSession ? signedInBusiness?.brand : undefined);
+      brandSlugOverride || (!isAdminSession ? activeWorkspaceBrand : undefined);
+    if (!hasBrandAccess(scopedBrand)) return;
     updateDb({
       ...db,
       bookings: db.bookings.map((b) =>
@@ -966,8 +1184,8 @@ export default function App() {
   };
 
   const handleUpdateBookingDetails = (code: string, patch: Partial<BookingRecord>) => {
-    if (!signedInBusiness && !isAdminSession) return;
-    const scopedBrand = isAdminSession ? undefined : signedInBusiness?.brand;
+    const scopedBrand = isAdminSession ? undefined : activeWorkspaceBrand;
+    if (!hasBrandAccess(scopedBrand)) return;
     updateDb({
       ...db,
       bookings: db.bookings.map((b) =>
@@ -984,8 +1202,8 @@ export default function App() {
   };
 
   const handleOpenStaffChat = (code: string) => {
-    if (!signedInBusiness && !isAdminSession) return;
-    const scopedBrand = isAdminSession ? undefined : signedInBusiness?.brand;
+    const scopedBrand = isAdminSession ? undefined : activeWorkspaceBrand;
+    if (!hasBrandAccess(scopedBrand)) return;
     updateDb({
       ...db,
       bookings: db.bookings.map((b) =>
@@ -1002,8 +1220,8 @@ export default function App() {
   };
 
   const handleSendStaffReply = (code: string, text: string) => {
-    if (!signedInBusiness && !isAdminSession) return;
-    const scopedBrand = isAdminSession ? undefined : signedInBusiness?.brand;
+    const scopedBrand = isAdminSession ? undefined : activeWorkspaceBrand;
+    if (!hasBrandAccess(scopedBrand)) return;
     const target = db.bookings.find(
       (b) => b.code === code && (!scopedBrand || b.brandSlug === scopedBrand)
     );
@@ -1027,8 +1245,8 @@ export default function App() {
   };
 
   const handleSaveStaffNote = (code: string, staffNote: string) => {
-    if (!signedInBusiness && !isAdminSession) return;
-    const scopedBrand = isAdminSession ? undefined : signedInBusiness?.brand;
+    const scopedBrand = isAdminSession ? undefined : activeWorkspaceBrand;
+    if (!hasBrandAccess(scopedBrand)) return;
     updateDb({
       ...db,
       bookings: db.bookings.map((b) =>
@@ -1046,7 +1264,7 @@ export default function App() {
 
   const handleSetReviewMode = (reviewMode: ReviewMode) => {
     const targetBrand = activeWorkspaceBrand;
-    if (!targetBrand || (!signedInBusiness && !isAdminSession)) return;
+    if (!targetBrand || !hasBrandAccess(targetBrand) || isActiveStaffOnly) return;
     const curDocs = db.brandDocuments || {};
     const existingDoc = curDocs[targetBrand];
     updateDb({
@@ -1071,7 +1289,7 @@ export default function App() {
 
   const handleSetGmapsUrl = (gmapsUrl: string) => {
     const targetBrand = activeWorkspaceBrand;
-    if (!targetBrand || (!signedInBusiness && !isAdminSession)) return;
+    if (!targetBrand || !hasBrandAccess(targetBrand) || isActiveStaffOnly) return;
     const cleanUrl = gmapsUrl.trim() || 'https://maps.google.com';
     const curDocs = db.brandDocuments || {};
     const existingDoc = curDocs[targetBrand];
@@ -1103,7 +1321,6 @@ export default function App() {
     brandSlugOrReply?: string,
     optionalOwnerReply?: string
   ) => {
-    if (!signedInBusiness && !isAdminSession) return;
     // Allow both (id, brandSlugOverride) from PlatformAdminDashboard and (id, ownerReply) from BusinessDashboard
     const hasExplicitBrand =
       optionalOwnerReply !== undefined ||
@@ -1112,8 +1329,10 @@ export default function App() {
     const scopedBrand = hasExplicitBrand
       ? brandSlugOrReply
       : !isAdminSession
-        ? signedInBusiness?.brand
+        ? activeWorkspaceBrand
         : undefined;
+    if (!hasBrandAccess(scopedBrand)) return;
+    if (!isAdminSession && isActiveStaffOnly) return;
     const ownerReply = hasExplicitBrand ? optionalOwnerReply : brandSlugOrReply;
 
     const target = db.reviews.find(
@@ -1147,6 +1366,7 @@ export default function App() {
     brandSlug: string,
     patch: Partial<BrandDocument>
   ) => {
+    if (!hasBrandAccess(brandSlug) || (!isAdminSession && isActiveStaffOnly)) return;
     const cur = dbRef.current;
     const existingDoc = resolveEffectiveBrandDocument(cur, brandSlug, signedInBusiness);
     const nextDoc: BrandDocument = {
@@ -1171,6 +1391,8 @@ export default function App() {
                 ...b,
                 businessName: nextDoc.businessName,
                 category: nextDoc.category,
+                whatsapp: nextDoc.businessInfo.whatsapp || b.whatsapp,
+                email: nextDoc.businessInfo.email || b.email,
                 enabledModes: nextDoc.enabledModes,
                 brandDocument: nextDoc,
               }
@@ -1231,6 +1453,7 @@ export default function App() {
   };
 
   const handleUpsertUpdate = async (post: BrandUpdatePost) => {
+    if (!hasBrandAccess(post.brandSlug) || (!isAdminSession && isActiveStaffOnly)) return;
     const cur = dbRef.current;
     const list = cur.updates || [];
     updateDb({
@@ -1243,6 +1466,7 @@ export default function App() {
   };
 
   const handleDeleteUpdate = async (brandSlug: string, updateId: string) => {
+    if (!hasBrandAccess(brandSlug) || (!isAdminSession && isActiveStaffOnly)) return;
     const cur = dbRef.current;
     updateDb({
       ...cur,
@@ -1258,9 +1482,10 @@ export default function App() {
     catalogMedia?: Record<string, MediaAttachment>;
   }) => {
     const targetBrand = activeWorkspaceBrand;
-    const targetBiz =
-      db.users.businesses.find((b) => b.brand === targetBrand) || signedInBusiness;
-    if (!targetBiz || (!signedInBusiness && !isAdminSession)) return;
+    if (!targetBrand || !hasBrandAccess(targetBrand) || (!isAdminSession && isActiveStaffOnly)) {
+      return;
+    }
+    const targetBiz = resolveBrandProfile(db, targetBrand);
     const nextLogo =
       'logoAttachment' in patch ? patch.logoAttachment ?? undefined : targetBiz.logoAttachment;
     const nextCatalog =
@@ -1312,7 +1537,7 @@ export default function App() {
   };
 
   const handleUpsertFollowUp = (record: MemberFollowUpRecord) => {
-    if (!signedInBusiness && !isAdminSession) return;
+    if (!hasBrandAccess(record.brandSlug)) return;
     const targetOwnerUid =
       record.ownerUid ||
       db.users.businesses.find((b) => b.brand === record.brandSlug)?.uid ||
@@ -1331,6 +1556,54 @@ export default function App() {
       upsertMemberFollowUpToFirebase(enriched).catch((err) =>
         console.error('Failed to save member follow-up to Firestore:', err)
       );
+    }
+  };
+
+  const handleTeamChanged = (brandSlug: string) => {
+    void fetchPublicBrandFromFirebase(brandSlug).then((remoteBrand) => {
+      if (!remoteBrand) return;
+      const cur = dbRef.current;
+      const nextDocs = { ...(cur.brandDocuments || {}) };
+      if (remoteBrand.brandDocument) {
+        nextDocs[brandSlug] = remoteBrand.brandDocument;
+      }
+      updateDb({
+        ...cur,
+        brandDocuments: nextDocs,
+        users: {
+          ...cur.users,
+          businesses: [
+            ...cur.users.businesses.filter((b) => b.brand !== brandSlug),
+            remoteBrand,
+          ],
+        },
+      });
+    });
+  };
+
+  const handleAdminAssignUserToBrand = async (params: {
+    targetUser: RegisteredUserSummary;
+    brandSlug: string;
+    brandRole: BrandTeamRole;
+  }) => {
+    await adminAssignUserToBrand({
+      targetUser: params.targetUser,
+      brandSlug: params.brandSlug,
+      brandRole: params.brandRole,
+      adminEmail: auth.currentUser?.email || PLATFORM_ADMIN_EMAIL,
+    });
+    if (auth.currentUser) {
+      await loadPlatformAdminData(auth.currentUser);
+    }
+  };
+
+  const handleAdminRevokeUserFromBrand = async (params: {
+    targetUser: RegisteredUserSummary;
+    brandSlug: string;
+  }) => {
+    await adminRevokeUserFromBrand(params);
+    if (auth.currentUser) {
+      await loadPlatformAdminData(auth.currentUser);
     }
   };
 
@@ -1457,6 +1730,7 @@ export default function App() {
           <PortalLandingView
             businesses={db.users.businesses}
             portalSubtitle="app.hvslot.com/admin · Primary Admin Sign-In"
+            inviteBrand={urlParamsState.inviteBrand}
             onSubmitAuth={handleAuthSubmit}
             onPreviewBrandPage={(slug) => navigateToPublicBrand(slug)}
           />
@@ -1465,6 +1739,7 @@ export default function App() {
     }
 
     if (!isAdminSession) {
+      const fallbackSlug = signedInBusiness?.brand || userBrandSlugs[0];
       return (
         <div className="min-h-[100dvh] flex flex-col bg-cream text-espresso">
           <main className="flex-1 w-full max-w-lg mx-auto px-4 sm:px-6 pt-12 pb-14">
@@ -1488,13 +1763,13 @@ export default function App() {
                 </div>
               </div>
               <div className="flex flex-wrap gap-2">
-                {signedInBusiness && (
+                {fallbackSlug && (
                   <button
                     type="button"
-                    onClick={() => navigateToPrivateWorkspace(signedInBusiness.brand)}
+                    onClick={() => navigateToPrivateWorkspace(fallbackSlug)}
                     className="h-10 px-4 rounded-xl bg-sunburst text-espresso font-bold text-xs"
                   >
-                    Go to {signedInBusiness.brand} Workspace
+                    Go to {fallbackSlug} Workspace
                   </button>
                 )}
                 <button
@@ -1527,6 +1802,7 @@ export default function App() {
           followUps={db.followUps || []}
           coAdmins={coAdmins}
           adminInvites={adminInvites}
+          allUsers={registeredUsers}
           refreshing={adminRefreshing}
           onRefreshAll={() => {
             if (auth.currentUser) void loadPlatformAdminData(auth.currentUser);
@@ -1549,6 +1825,8 @@ export default function App() {
           onAdminUpdateBrandConfig={handleAdminUpdateBrandConfig}
           onGrantCoAdmin={handleGrantCoAdmin}
           onRevokeCoAdmin={handleRevokeCoAdmin}
+          onAdminAssignUserToBrand={handleAdminAssignUserToBrand}
+          onAdminRevokeUserFromBrand={handleAdminRevokeUserFromBrand}
           onImportContactToCrm={handleImportContactToCrm}
           onSignOut={handleSignOut}
         />
@@ -1561,20 +1839,13 @@ export default function App() {
   // =========================================================================
   if (hostContext.mode === 'portal_workspace') {
     const routeSlug = hostContext.routeSlug;
-    const isAuthorizedOwner = Boolean(
-      isAdminSession || (signedInBusiness && signedInBusiness.brand === routeSlug)
-    );
+    const isAuthorizedOwner = Boolean(isAdminSession || userBrandSlugs.includes(routeSlug));
     const isWrongOwner = Boolean(
-      !isAdminSession && signedInBusiness && signedInBusiness.brand !== routeSlug
+      session && !isAuthorizedOwner && (signedInBusiness || userBrandSlugs.length > 0)
     );
-    const workspaceBusiness =
-      signedInBusiness && signedInBusiness.brand === routeSlug
-        ? signedInBusiness
-        : isAdminSession
-          ? resolveBrandProfile(db, routeSlug)
-          : null;
+    const workspaceBusiness = isAuthorizedOwner ? resolveBrandProfile(db, routeSlug) : null;
 
-    if (!session || (!signedInBusiness && !isAdminSession)) {
+    if (!session || (!isAuthorizedOwner && !isWrongOwner)) {
       return (
         <div className="min-h-[100dvh] flex flex-col bg-cream text-espresso">
           <header className="h-14 bg-white border-b border-champagne/30 px-4 sm:px-6 flex items-center justify-between">
@@ -1600,6 +1871,7 @@ export default function App() {
             routeSlug={routeSlug}
             businesses={db.users.businesses}
             isGuestSignedIn={session?.role === 'guest'}
+            inviteBrand={urlParamsState.inviteBrand}
             onSubmitAuth={handleAuthSubmit}
             onSignOutGuest={handleSignOut}
             onPreviewPublicBrand={(slug) => navigateToPublicBrand(slug)}
@@ -1609,12 +1881,18 @@ export default function App() {
       );
     }
 
-    if (isWrongOwner && signedInBusiness) {
+    if (isWrongOwner) {
+      const signedInLabel =
+        session?.role === 'guest'
+          ? `${session.name}${session.email ? ` (${session.email})` : ''}`
+          : signedInBusiness?.businessName || auth.currentUser?.email || 'Team Member';
       return (
         <div className="min-h-[100dvh] flex flex-col bg-cream text-espresso">
           <WorkspaceAccessDenied
             routeSlug={routeSlug}
             signedInBusiness={signedInBusiness}
+            signedInLabel={signedInLabel}
+            accessibleBrands={accessibleBrands}
             onGoToOwnWorkspace={navigateToPrivateWorkspace}
             onSignOut={handleSignOut}
           />
@@ -1628,6 +1906,14 @@ export default function App() {
         workspaceBusiness.brand,
         workspaceBusiness
       );
+      const workspaceBrandRole = resolveUserBrandRole({
+        brand: workspaceBusiness,
+        brandDoc: workspaceBrandDoc,
+        uid: session?.uid || auth.currentUser?.uid,
+        isPlatformAdmin: isAdminSession,
+        userBrandSlugs,
+        brandSlug: workspaceBusiness.brand,
+      });
       const brandScopedGuests = isAdminSession
         ? db.users.guests
         : db.users.guests.filter(
@@ -1648,44 +1934,69 @@ export default function App() {
           );
 
       return (
-        <BusinessDashboard
-          business={workspaceBusiness}
-          brandDoc={workspaceBrandDoc}
-          bookings={db.bookings.filter((b) => b.brandSlug === workspaceBusiness.brand)}
-          reviews={db.reviews.filter((r) => r.brandSlug === workspaceBusiness.brand)}
-          updates={(db.updates || []).filter((u) => u.brandSlug === workspaceBusiness.brand)}
-          followUps={
-            isAdminSession
-              ? db.followUps || []
-              : (db.followUps || []).filter((f) => f.brandSlug === workspaceBusiness.brand)
-          }
-          guests={brandScopedGuests}
-          brandMedia={brandMediaMap[workspaceBusiness.brand] || []}
-          isPlatformAdmin={isAdminSession}
-          reviewMode={workspaceBrandDoc.reviewMode ?? db.reviewMode}
-          gmapsUrl={workspaceBrandDoc.googleMapsReviewUrl ?? db.gmapsUrl}
-          onSignOut={handleSignOut}
-          onPreviewBrandPage={(slug) => navigateToPublicBrand(slug)}
-          onOpenPortalRoot={navigateToPortalRoot}
-          onUpdateStatus={handleUpdateBookingStatus}
-          onUpdateBookingDetails={handleUpdateBookingDetails}
-          onOpenChat={handleOpenStaffChat}
-          onSendStaffReply={handleSendStaffReply}
-          onSaveStaffNote={handleSaveStaffNote}
-          onSetReviewMode={handleSetReviewMode}
-          onSetGmapsUrl={handleSetGmapsUrl}
-          onToggleReviewApproval={(id, ownerReply) =>
-            handleToggleReviewApproval(id, ownerReply)
-          }
-          onUpdateSettings={handleAuthSubmit}
-          onSaveBrandDocumentPatch={handleSaveBrandDocumentPatch}
-          onUpsertUpdate={handleUpsertUpdate}
-          onDeleteUpdate={handleDeleteUpdate}
-          onUpdateBrandMedia={handleUpdateBrandMedia}
-          onMediaUploaded={handleMediaUploaded}
-          onUpsertFollowUp={handleUpsertFollowUp}
-          onOpenAdminConsole={isAdminSession ? navigateToAdminConsole : undefined}
-        />
+        <>
+          {inviteNotice && (
+            <div className="bg-sunburst/30 border-b border-champagne px-4 py-2 text-xs font-semibold text-espresso flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-champagne shrink-0" />
+                <span>{inviteNotice}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setInviteNotice('')}
+                className="text-xs font-bold underline shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+          <BusinessDashboard
+            business={workspaceBusiness}
+            brandDoc={workspaceBrandDoc}
+            bookings={db.bookings.filter((b) => b.brandSlug === workspaceBusiness.brand)}
+            reviews={db.reviews.filter((r) => r.brandSlug === workspaceBusiness.brand)}
+            updates={(db.updates || []).filter((u) => u.brandSlug === workspaceBusiness.brand)}
+            followUps={
+              isAdminSession
+                ? db.followUps || []
+                : (db.followUps || []).filter((f) => f.brandSlug === workspaceBusiness.brand)
+            }
+            guests={brandScopedGuests}
+            brandMedia={brandMediaMap[workspaceBusiness.brand] || []}
+            isPlatformAdmin={isAdminSession}
+            currentBrandRole={workspaceBrandRole}
+            accessibleBrands={accessibleBrands}
+            onSwitchBrand={(slug) => navigateToPrivateWorkspace(slug)}
+            currentUserUid={session?.uid || auth.currentUser?.uid || ''}
+            currentUserEmail={
+              (session && 'email' in session ? session.email : auth.currentUser?.email) || ''
+            }
+            onTeamChanged={() => handleTeamChanged(workspaceBusiness.brand)}
+            reviewMode={workspaceBrandDoc.reviewMode ?? db.reviewMode}
+            gmapsUrl={workspaceBrandDoc.googleMapsReviewUrl ?? db.gmapsUrl}
+            onSignOut={handleSignOut}
+            onPreviewBrandPage={(slug) => navigateToPublicBrand(slug)}
+            onOpenPortalRoot={navigateToPortalRoot}
+            onUpdateStatus={handleUpdateBookingStatus}
+            onUpdateBookingDetails={handleUpdateBookingDetails}
+            onOpenChat={handleOpenStaffChat}
+            onSendStaffReply={handleSendStaffReply}
+            onSaveStaffNote={handleSaveStaffNote}
+            onSetReviewMode={handleSetReviewMode}
+            onSetGmapsUrl={handleSetGmapsUrl}
+            onToggleReviewApproval={(id, ownerReply) =>
+              handleToggleReviewApproval(id, ownerReply)
+            }
+            onUpdateSettings={handleAuthSubmit}
+            onSaveBrandDocumentPatch={handleSaveBrandDocumentPatch}
+            onUpsertUpdate={handleUpsertUpdate}
+            onDeleteUpdate={handleDeleteUpdate}
+            onUpdateBrandMedia={handleUpdateBrandMedia}
+            onMediaUploaded={handleMediaUploaded}
+            onUpsertFollowUp={handleUpsertFollowUp}
+            onOpenAdminConsole={isAdminSession ? navigateToAdminConsole : undefined}
+          />
+        </>
       );
     }
   }
@@ -1749,6 +2060,7 @@ export default function App() {
 
         <PortalLandingView
           businesses={db.users.businesses}
+          inviteBrand={urlParamsState.inviteBrand}
           onSubmitAuth={handleAuthSubmit}
           onPreviewBrandPage={(slug) => navigateToPublicBrand(slug)}
         />
@@ -1759,6 +2071,7 @@ export default function App() {
           initialMode={authInitialMode}
           allowBusinessTab={true}
           allowGuestTab={false}
+          inviteBrand={urlParamsState.inviteBrand}
           prefillGuest={loyaltyPrefill}
           onClose={() => setAuthModalOpen(false)}
           onSubmitAuth={handleAuthSubmit}
@@ -1820,6 +2133,7 @@ export default function App() {
           followUps={db.followUps || []}
           coAdmins={coAdmins}
           adminInvites={adminInvites}
+          allUsers={registeredUsers}
           refreshing={adminRefreshing}
           onRefreshAll={() => {
             if (auth.currentUser) void loadPlatformAdminData(auth.currentUser);
@@ -1837,6 +2151,8 @@ export default function App() {
           onAdminUpdateBrandConfig={handleAdminUpdateBrandConfig}
           onGrantCoAdmin={handleGrantCoAdmin}
           onRevokeCoAdmin={handleRevokeCoAdmin}
+          onAdminAssignUserToBrand={handleAdminAssignUserToBrand}
+          onAdminRevokeUserFromBrand={handleAdminRevokeUserFromBrand}
           onImportContactToCrm={handleImportContactToCrm}
           onSignOut={handleSignOut}
         />
@@ -1844,74 +2160,109 @@ export default function App() {
     );
   }
 
-  if (signedInBusiness) {
+  const rootWorkspaceSlug = signedInBusiness?.brand || userBrandSlugs[0] || '';
+  if (rootWorkspaceSlug) {
+    const rootWorkspaceBiz = resolveBrandProfile(db, rootWorkspaceSlug);
     const signedBrandDoc = resolveEffectiveBrandDocument(
       db,
-      signedInBusiness.brand,
-      signedInBusiness
+      rootWorkspaceBiz.brand,
+      rootWorkspaceBiz
     );
+    const rootWorkspaceRole = resolveUserBrandRole({
+      brand: rootWorkspaceBiz,
+      brandDoc: signedBrandDoc,
+      uid: session?.uid || auth.currentUser?.uid,
+      isPlatformAdmin: isAdminSession,
+      userBrandSlugs,
+      brandSlug: rootWorkspaceBiz.brand,
+    });
     const brandScopedGuests = isAdminSession
       ? db.users.guests
       : db.users.guests.filter(
           (g) =>
             db.bookings.some(
               (b) =>
-                b.brandSlug === signedInBusiness.brand &&
+                b.brandSlug === rootWorkspaceBiz.brand &&
                 ((g.uid && b.guestUid === g.uid) ||
                   (g.email && b.contact.toLowerCase() === g.email.toLowerCase()) ||
                   (g.contact && b.contact.toLowerCase() === g.contact.toLowerCase()))
             ) ||
             (db.followUps || []).some(
               (f) =>
-                f.brandSlug === signedInBusiness.brand &&
+                f.brandSlug === rootWorkspaceBiz.brand &&
                 ((g.uid && f.memberUid === g.uid) ||
                   (g.email && f.memberEmail?.toLowerCase() === g.email.toLowerCase()))
             )
         );
 
     return (
-      <BusinessDashboard
-        business={signedInBusiness}
-        brandDoc={signedBrandDoc}
-        bookings={db.bookings.filter((b) => b.brandSlug === signedInBusiness.brand)}
-        reviews={db.reviews.filter((r) => r.brandSlug === signedInBusiness.brand)}
-        updates={(db.updates || []).filter((u) => u.brandSlug === signedInBusiness.brand)}
-        followUps={
-          isAdminSession
-            ? db.followUps || []
-            : (db.followUps || []).filter((f) => f.brandSlug === signedInBusiness.brand)
-        }
-        guests={brandScopedGuests}
-        brandMedia={brandMediaMap[signedInBusiness.brand] || []}
-        isPlatformAdmin={isAdminSession}
-        reviewMode={signedBrandDoc.reviewMode ?? db.reviewMode}
-        gmapsUrl={signedBrandDoc.googleMapsReviewUrl ?? db.gmapsUrl}
-        onSignOut={handleSignOut}
-        onPreviewBrandPage={(slug) => navigateToPublicBrand(slug)}
-        onOpenPortalRoot={navigateToPortalRoot}
-        onUpdateStatus={handleUpdateBookingStatus}
-        onUpdateBookingDetails={handleUpdateBookingDetails}
-        onOpenChat={handleOpenStaffChat}
-        onSendStaffReply={handleSendStaffReply}
-        onSaveStaffNote={handleSaveStaffNote}
-        onSetReviewMode={handleSetReviewMode}
-        onSetGmapsUrl={handleSetGmapsUrl}
-        onToggleReviewApproval={(id, ownerReply) =>
-          handleToggleReviewApproval(id, ownerReply)
-        }
-        onUpdateSettings={handleAuthSubmit}
-        onSaveBrandDocumentPatch={handleSaveBrandDocumentPatch}
-        onUpsertUpdate={handleUpsertUpdate}
-        onDeleteUpdate={handleDeleteUpdate}
-        onUpdateBrandMedia={handleUpdateBrandMedia}
-        onMediaUploaded={handleMediaUploaded}
-        onUpsertFollowUp={handleUpsertFollowUp}
-        onOpenAdminConsole={isAdminSession ? navigateToAdminConsole : undefined}
-      />
+      <>
+        {inviteNotice && (
+          <div className="bg-sunburst/30 border-b border-champagne px-4 py-2 text-xs font-semibold text-espresso flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-champagne shrink-0" />
+              <span>{inviteNotice}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setInviteNotice('')}
+              className="text-xs font-bold underline shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+        <BusinessDashboard
+          business={rootWorkspaceBiz}
+          brandDoc={signedBrandDoc}
+          bookings={db.bookings.filter((b) => b.brandSlug === rootWorkspaceBiz.brand)}
+          reviews={db.reviews.filter((r) => r.brandSlug === rootWorkspaceBiz.brand)}
+          updates={(db.updates || []).filter((u) => u.brandSlug === rootWorkspaceBiz.brand)}
+          followUps={
+            isAdminSession
+              ? db.followUps || []
+              : (db.followUps || []).filter((f) => f.brandSlug === rootWorkspaceBiz.brand)
+          }
+          guests={brandScopedGuests}
+          brandMedia={brandMediaMap[rootWorkspaceBiz.brand] || []}
+          isPlatformAdmin={isAdminSession}
+          currentBrandRole={rootWorkspaceRole}
+          accessibleBrands={accessibleBrands}
+          onSwitchBrand={(slug) => navigateToPrivateWorkspace(slug)}
+          currentUserUid={session?.uid || auth.currentUser?.uid || ''}
+          currentUserEmail={
+            (session && 'email' in session ? session.email : auth.currentUser?.email) || ''
+          }
+          onTeamChanged={() => handleTeamChanged(rootWorkspaceBiz.brand)}
+          reviewMode={signedBrandDoc.reviewMode ?? db.reviewMode}
+          gmapsUrl={signedBrandDoc.googleMapsReviewUrl ?? db.gmapsUrl}
+          onSignOut={handleSignOut}
+          onPreviewBrandPage={(slug) => navigateToPublicBrand(slug)}
+          onOpenPortalRoot={navigateToPortalRoot}
+          onUpdateStatus={handleUpdateBookingStatus}
+          onUpdateBookingDetails={handleUpdateBookingDetails}
+          onOpenChat={handleOpenStaffChat}
+          onSendStaffReply={handleSendStaffReply}
+          onSaveStaffNote={handleSaveStaffNote}
+          onSetReviewMode={handleSetReviewMode}
+          onSetGmapsUrl={handleSetGmapsUrl}
+          onToggleReviewApproval={(id, ownerReply) =>
+            handleToggleReviewApproval(id, ownerReply)
+          }
+          onUpdateSettings={handleAuthSubmit}
+          onSaveBrandDocumentPatch={handleSaveBrandDocumentPatch}
+          onUpsertUpdate={handleUpsertUpdate}
+          onDeleteUpdate={handleDeleteUpdate}
+          onUpdateBrandMedia={handleUpdateBrandMedia}
+          onMediaUploaded={handleMediaUploaded}
+          onUpsertFollowUp={handleUpsertFollowUp}
+          onOpenAdminConsole={isAdminSession ? navigateToAdminConsole : undefined}
+        />
+      </>
     );
   }
 
-  // Signed-in guest accessing app.hvslot.com directly
+  // Signed-in guest accessing app.hvslot.com directly (without any team/brand access)
   return (
     <div className="min-h-[100dvh] flex flex-col bg-cream text-espresso">
       <main className="flex-1 w-full max-w-xl mx-auto px-4 sm:px-6 pt-12 pb-14">
@@ -1931,7 +2282,7 @@ export default function App() {
             <span className="font-mono text-espresso">rosiewellnessspa.hvslot.com</span> or{' '}
             <span className="font-mono text-espresso">henryvoselects.hvslot.com</span>) —{' '}
             <span className="font-mono text-espresso">app.hvslot.com</span> is strictly for
-            business owners and admins.
+            business owners, invited team admins, and platform admins.
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
             <button

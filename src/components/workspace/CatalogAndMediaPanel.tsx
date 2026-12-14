@@ -32,6 +32,7 @@ interface CatalogAndMediaPanelProps {
     catalogMedia?: Record<string, MediaAttachment>;
   }) => void;
   onMediaUploaded?: (record: BrandMediaRecord) => void;
+  readOnly?: boolean;
 }
 
 function formatMediaSize(bytes?: number): string {
@@ -49,6 +50,7 @@ export function CatalogAndMediaPanel({
   onSaveBrandDocumentPatch,
   onUpdateBrandMedia,
   onMediaUploaded,
+  readOnly = false,
 }: CatalogAndMediaPanelProps) {
   const [tagline, setTagline] = useState(brandDoc.businessInfo.tagline || '');
   const [location, setLocation] = useState(brandDoc.businessInfo.location || '');
@@ -83,6 +85,7 @@ export function CatalogAndMediaPanel({
   }, [brandDoc.brandSlug]);
 
   const handleSaveAllCatalog = async () => {
+    if (readOnly) return;
     setSavingCatalog(true);
     setCatalogFeedback('');
     try {
@@ -112,6 +115,7 @@ export function CatalogAndMediaPanel({
   };
 
   const handleAddService = () => {
+    if (readOnly) return;
     const newId = `svc_${Date.now().toString(36)}`;
     setServices((prev) => [
       ...prev,
@@ -128,6 +132,7 @@ export function CatalogAndMediaPanel({
   };
 
   const handleAddProduct = () => {
+    if (readOnly) return;
     const num = products.length + 1;
     const refCode = `HVS-P${String(num).padStart(2, '0')}`;
     setProducts((prev) => [
@@ -169,9 +174,16 @@ export function CatalogAndMediaPanel({
   ];
 
   return (
+    <div className="space-y-4">
+      {readOnly && (
+        <div className="rounded-2xl bg-sunburst/25 border border-champagne px-4 py-3 text-xs text-espresso font-medium">
+          <strong>Read-Only View (Staff Role):</strong> You can browse services, products, and R2 media URLs. Ask a{' '}
+          <strong>Brand Admin</strong> or <strong>Primary Owner</strong> to edit catalog items or upload media.
+        </div>
+      )}
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       {/* Left: Catalog & Storefront Copy Editor */}
-      <div className="lg:col-span-6 space-y-5">
+      <fieldset disabled={readOnly} className="lg:col-span-6 space-y-5 min-w-0">
         <div className="bg-white rounded-2xl border border-champagne/65 p-5 space-y-4">
           <div className="flex items-center justify-between gap-2 pb-2 border-b border-champagne/25">
             <div>
@@ -183,15 +195,17 @@ export function CatalogAndMediaPanel({
                 <span className="font-mono text-espresso">{brandDoc.brandSlug}.hvslot.com</span>.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => void handleSaveAllCatalog()}
-              disabled={savingCatalog}
-              className="px-3.5 min-h-[38px] rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center gap-1.5 shrink-0 disabled:opacity-60"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>{savingCatalog ? 'Saving...' : 'Save Catalog'}</span>
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() => void handleSaveAllCatalog()}
+                disabled={savingCatalog}
+                className="px-3.5 min-h-[38px] rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center gap-1.5 shrink-0 disabled:opacity-60"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingCatalog ? 'Saving...' : 'Save Catalog'}</span>
+              </button>
+            )}
           </div>
 
           {catalogFeedback && (
@@ -512,17 +526,19 @@ export function CatalogAndMediaPanel({
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => void handleSaveAllCatalog()}
-            disabled={savingCatalog}
-            className="w-full h-11 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5"
-          >
-            <Save className="w-4 h-4" />
-            <span>{savingCatalog ? 'Saving Changes...' : 'Save Catalog & Storefront Info'}</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => void handleSaveAllCatalog()}
+              disabled={savingCatalog}
+              className="w-full h-11 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5"
+            >
+              <Save className="w-4 h-4" />
+              <span>{savingCatalog ? 'Saving Changes...' : 'Save Catalog & Storefront Info'}</span>
+            </button>
+          )}
         </div>
-      </div>
+      </fieldset>
 
       {/* Right: Cloudflare R2 Logo, Catalog Photos & Brand Media Library */}
       <div className="lg:col-span-6 bg-white rounded-2xl border border-champagne/65 p-5 space-y-5">
@@ -563,6 +579,7 @@ export function CatalogAndMediaPanel({
           targetDocPath={`brands/${business.brand}`}
           fieldName="logoUrl"
           showConfigWarning={true}
+          disabled={readOnly}
           currentFile={business.logoAttachment || null}
           onUploaded={(att) => {
             onUpdateBrandMedia?.({ logoAttachment: att });
@@ -588,6 +605,7 @@ export function CatalogAndMediaPanel({
                     helperText="800 × 600 px or 1000 × 1000 px · Under 1–2 MB recommended"
                     accept="image/*,.heic,.heif"
                     compact
+                    disabled={readOnly}
                     currentFile={currentMedia}
                     onUploaded={(att) => {
                       onUpdateBrandMedia?.({
@@ -622,6 +640,7 @@ export function CatalogAndMediaPanel({
             label="Upload Flyer, Menu, or Brand Photo"
             helperText="JPG, PNG, WEBP, HEIC or PDF menu · Max 10 MB"
             compact
+            disabled={readOnly}
             currentFile={null}
             onUploaded={(att) => onMediaUploaded?.(att)}
           />
@@ -696,6 +715,7 @@ export function CatalogAndMediaPanel({
           )}
         </div>
       </div>
+    </div>
     </div>
   );
 }

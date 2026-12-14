@@ -21,6 +21,7 @@ import { GoogleAuthButton } from './GoogleAuthButton';
 interface PortalLandingViewProps {
   businesses: BusinessProfile[];
   portalSubtitle?: string;
+  inviteBrand?: string;
   onSubmitAuth: (
     action: AuthAction,
     role: AuthRole,
@@ -32,10 +33,13 @@ interface PortalLandingViewProps {
 export function PortalLandingView({
   businesses,
   portalSubtitle = 'app.hvslot.com · Business Owners & Main Admin Portal',
+  inviteBrand = '',
   onSubmitAuth,
   onPreviewBrandPage,
 }: PortalLandingViewProps) {
+  const cleanInviteBrand = sanitizeSlug(inviteBrand, true);
   const [mode, setMode] = useState<'signin' | 'register'>('signin');
+  const [acceptInviteMode, setAcceptInviteMode] = useState(Boolean(cleanInviteBrand));
 
   const [bizName, setBizName] = useState('');
   const [bizBrand, setBizBrand] = useState('');
@@ -54,13 +58,16 @@ export function PortalLandingView({
 
   const showPlaceholderWarning = isFirebaseConfigPlaceholder();
   const isReg = mode === 'register';
+  const acceptInviteOnly = isReg && Boolean(cleanInviteBrand) && acceptInviteMode;
   const slugPreview = bizBrand || 'your-brand';
   const usingGoogleForBizReg =
     isReg &&
+    !acceptInviteOnly &&
     Boolean(googleVerifiedEmail) &&
     bizEmail.trim().toLowerCase() === googleVerifiedEmail.toLowerCase();
   const slugTaken = Boolean(
     isReg &&
+      !acceptInviteOnly &&
       bizBrand &&
       businesses.some((b) => b.brand === sanitizeSlug(bizBrand, true))
   );
@@ -75,11 +82,13 @@ export function PortalLandingView({
         category: bizCategory,
         whatsapp: bizWa,
         email: bizEmail,
+        inviteBrand: cleanInviteBrand || undefined,
       };
       const res = await onSubmitAuth('google', 'business', payload);
       if (!res.ok) {
         if (res.needsBusinessOnboarding) {
           setMode('register');
+          setAcceptInviteMode(false);
           if (res.pendingEmail) {
             setBizEmail(res.pendingEmail);
             setGoogleVerifiedEmail(res.pendingEmail);
@@ -115,17 +124,25 @@ export function PortalLandingView({
     setSubmitting(true);
     try {
       const payload: AuthPayload = isReg
-        ? {
-            businessName: bizName,
-            brand: bizBrand,
-            category: bizCategory,
-            whatsapp: bizWa,
-            email: bizEmail,
-            password: bizPass,
-          }
+        ? acceptInviteOnly
+          ? {
+              email: bizEmail,
+              password: bizPass,
+              inviteBrand: cleanInviteBrand,
+            }
+          : {
+              businessName: bizName,
+              brand: bizBrand,
+              category: bizCategory,
+              whatsapp: bizWa,
+              email: bizEmail,
+              password: bizPass,
+              inviteBrand: cleanInviteBrand || undefined,
+            }
         : {
             identifier: bizIdentifier,
             password: bizPass,
+            inviteBrand: cleanInviteBrand || undefined,
           };
 
       const res = await onSubmitAuth(mode, 'business', payload);
@@ -171,6 +188,20 @@ export function PortalLandingView({
           </div>
         </div>
 
+        {cleanInviteBrand && (
+          <div className="bg-sunburst/25 border border-champagne rounded-2xl px-4 py-3 text-xs text-espresso space-y-1">
+            <div className="font-bold">
+              Team Invite Ready:{' '}
+              <span className="font-mono">app.hvslot.com/{cleanInviteBrand}</span>
+            </div>
+            <p className="text-[11px] text-espresso/85 leading-relaxed">
+              Sign in with Google or your invited email below to automatically accept your team role
+              and unlock this workspace. First time on HVSlot? Switch to{' '}
+              <strong>Accept Team Invite</strong> to set a password without creating a new brand.
+            </p>
+          </div>
+        )}
+
         {/* Segmented Mode Tabs */}
         <div className="grid grid-cols-2 bg-cream border border-champagne/40 rounded-xl p-1 gap-1 text-xs">
           <button
@@ -185,7 +216,7 @@ export function PortalLandingView({
                 : 'font-semibold text-slate hover:text-espresso'
             }`}
           >
-            Owner / Admin Sign In
+            Owner / Team Sign In
           </button>
           <button
             type="button"
@@ -199,14 +230,18 @@ export function PortalLandingView({
                 : 'font-semibold text-slate hover:text-espresso'
             }`}
           >
-            Request Brand Page
+            {cleanInviteBrand ? 'Accept Team Invite' : 'Request Brand Page'}
           </button>
         </div>
 
         {/* Google Account Sign-In / Sign-Up */}
         <div className="space-y-3">
           <GoogleAuthButton
-            label={isReg ? 'Request Brand with Google' : 'Sign In with Google'}
+            label={
+              isReg && !acceptInviteOnly
+                ? 'Request Brand with Google'
+                : 'Sign In / Accept with Google'
+            }
             loading={googleLoading}
             disabled={submitting}
             onClick={handleGoogleClick}
@@ -221,102 +256,125 @@ export function PortalLandingView({
         <form onSubmit={handleSubmit} className="space-y-3.5">
           {isReg ? (
             <>
-              <div>
-                <label
-                  htmlFor="portal-biz-name"
-                  className="text-xs font-bold text-espresso block mb-1"
-                >
-                  Business Name <span className="text-champagne">*</span>
-                </label>
-                <input
-                  id="portal-biz-name"
-                  type="text"
-                  value={bizName}
-                  onChange={(e) => setBizName(e.target.value)}
-                  placeholder="e.g., Rosie Wellness Spa"
-                  className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
-                />
-              </div>
+              {cleanInviteBrand && (
+                <div className="flex items-center justify-between gap-2 bg-cream border border-champagne/45 rounded-xl px-3 py-2 text-xs">
+                  <span className="font-semibold text-espresso">
+                    {acceptInviteOnly
+                      ? `Accept invite for ${cleanInviteBrand} (email & password only)`
+                      : 'Request a separate brand subdomain'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAcceptInviteMode((prev) => !prev);
+                      setErrorMsg('');
+                    }}
+                    className="font-bold text-champagne hover:underline shrink-0"
+                  >
+                    {acceptInviteOnly ? 'Request new brand instead' : `Join ${cleanInviteBrand}`}
+                  </button>
+                </div>
+              )}
 
-              <div>
-                <label
-                  htmlFor="portal-biz-slug"
-                  className="text-xs font-bold text-espresso block mb-1"
-                >
-                  Requested Subdomain Slug <span className="text-champagne">*</span>
-                </label>
-                <input
-                  id="portal-biz-slug"
-                  type="text"
-                  value={bizBrand}
-                  onChange={(e) => setBizBrand(sanitizeSlug(e.target.value, false))}
-                  onBlur={() => setBizBrand((prev) => sanitizeSlug(prev, true))}
-                  placeholder="your-unique-brand"
-                  className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm font-mono text-espresso focus:outline-none focus:border-champagne"
-                />
-                {slugTaken && (
-                  <p className="text-xs font-semibold text-espresso bg-sunburst/35 border border-champagne rounded-lg px-2.5 py-1.5 mt-1.5">
-                    Subdomain &ldquo;{sanitizeSlug(bizBrand, true)}&rdquo; is already reserved.
-                    Please pick another slug.
-                  </p>
-                )}
-                <div className="mt-1.5 bg-cream border border-champagne/35 rounded-xl px-3.5 py-2.5 text-[11px] font-mono space-y-1">
+              {!acceptInviteOnly && (
+                <>
                   <div>
-                    Public URL:{' '}
-                    <strong className="text-espresso">{buildPublicBrandUrl(slugPreview)}</strong>
+                    <label
+                      htmlFor="portal-biz-name"
+                      className="text-xs font-bold text-espresso block mb-1"
+                    >
+                      Business Name <span className="text-champagne">*</span>
+                    </label>
+                    <input
+                      id="portal-biz-name"
+                      type="text"
+                      value={bizName}
+                      onChange={(e) => setBizName(e.target.value)}
+                      placeholder="e.g., Rosie Wellness Spa"
+                      className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
+                    />
                   </div>
+
                   <div>
-                    Private Dashboard:{' '}
-                    <strong className="text-champagne">
-                      {buildPrivateWorkspaceUrl(slugPreview)}
-                    </strong>
+                    <label
+                      htmlFor="portal-biz-slug"
+                      className="text-xs font-bold text-espresso block mb-1"
+                    >
+                      Requested Subdomain Slug <span className="text-champagne">*</span>
+                    </label>
+                    <input
+                      id="portal-biz-slug"
+                      type="text"
+                      value={bizBrand}
+                      onChange={(e) => setBizBrand(sanitizeSlug(e.target.value, false))}
+                      onBlur={() => setBizBrand((prev) => sanitizeSlug(prev, true))}
+                      placeholder="your-unique-brand"
+                      className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm font-mono text-espresso focus:outline-none focus:border-champagne"
+                    />
+                    {slugTaken && (
+                      <p className="text-xs font-semibold text-espresso bg-sunburst/35 border border-champagne rounded-lg px-2.5 py-1.5 mt-1.5">
+                        Subdomain &ldquo;{sanitizeSlug(bizBrand, true)}&rdquo; is already reserved.
+                        Please pick another slug.
+                      </p>
+                    )}
+                    <div className="mt-1.5 bg-cream border border-champagne/35 rounded-xl px-3.5 py-2.5 text-[11px] font-mono space-y-1">
+                      <div>
+                        Public URL:{' '}
+                        <strong className="text-espresso">{buildPublicBrandUrl(slugPreview)}</strong>
+                      </div>
+                      <div>
+                        Private Dashboard:{' '}
+                        <strong className="text-champagne">
+                          {buildPrivateWorkspaceUrl(slugPreview)}
+                        </strong>
+                      </div>
+                      <div className="font-sans text-slate pt-0.5">
+                        New brand pages reserve their subdomain as <strong>Pending Setup</strong>{' '}
+                        until activated by Main Admin.
+                      </div>
+                    </div>
                   </div>
-                  <div className="font-sans text-slate pt-0.5">
-                    New brand pages reserve their subdomain as <strong>Pending Setup</strong> until
-                    activated by Main Admin.
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="portal-biz-cat"
+                        className="text-xs font-bold text-espresso block mb-1"
+                      >
+                        Category <span className="text-champagne">*</span>
+                      </label>
+                      <select
+                        id="portal-biz-cat"
+                        value={bizCategory}
+                        onChange={(e) => setBizCategory(e.target.value as BusinessCategory)}
+                        className="w-full h-11 px-3 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
+                      >
+                        {BUSINESS_CATEGORIES.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="portal-biz-wa"
+                        className="text-xs font-bold text-espresso block mb-1"
+                      >
+                        WhatsApp / Phone <span className="text-champagne">*</span>
+                      </label>
+                      <input
+                        id="portal-biz-wa"
+                        type="tel"
+                        value={bizWa}
+                        onChange={(e) => setBizWa(e.target.value)}
+                        placeholder="+84 826 66 22 33"
+                        className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
+                      />
+                    </div>
                   </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label
-                    htmlFor="portal-biz-cat"
-                    className="text-xs font-bold text-espresso block mb-1"
-                  >
-                    Category <span className="text-champagne">*</span>
-                  </label>
-                  <select
-                    id="portal-biz-cat"
-                    value={bizCategory}
-                    onChange={(e) => setBizCategory(e.target.value as BusinessCategory)}
-                    className="w-full h-11 px-3 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
-                  >
-                    {BUSINESS_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="portal-biz-wa"
-                    className="text-xs font-bold text-espresso block mb-1"
-                  >
-                    WhatsApp / Phone <span className="text-champagne">*</span>
-                  </label>
-                  <input
-                    id="portal-biz-wa"
-                    type="tel"
-                    value={bizWa}
-                    onChange={(e) => setBizWa(e.target.value)}
-                    placeholder="+84 826 66 22 33"
-                    className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
-                  />
-                </div>
-              </div>
+                </>
+              )}
 
               <div>
                 <label
@@ -402,12 +460,16 @@ export function PortalLandingView({
           >
             {submitting
               ? isReg
-                ? 'Reserving Subdomain...'
+                ? acceptInviteOnly
+                  ? 'Accepting Invite...'
+                  : 'Reserving Subdomain...'
                 : 'Signing In...'
               : isReg
-                ? usingGoogleForBizReg
-                  ? 'Complete Google Subdomain Request'
-                  : 'Create Workspace & Reserve Subdomain'
+                ? acceptInviteOnly
+                  ? `Accept Team Invite (${cleanInviteBrand})`
+                  : usingGoogleForBizReg
+                    ? 'Complete Google Subdomain Request'
+                    : 'Create Workspace & Reserve Subdomain'
                 : 'Sign In to Workspace'}
           </button>
         </form>

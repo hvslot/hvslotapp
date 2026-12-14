@@ -390,7 +390,7 @@ export function MemberFollowUpPanel({
   const handleAddMemberSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim() || !newContact.trim()) {
-      setAddError('Member Name and Phone / WhatsApp or Email are required.');
+      setAddError('Customer Name and Phone / WhatsApp or Email are required.');
       return;
     }
     setAddError('');
@@ -531,9 +531,9 @@ export function MemberFollowUpPanel({
       {/* KPI Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {[
-          { label: 'Total Members', value: kpis.total, sub: 'Registered + booking guests' },
+          { label: 'Total Customers', value: kpis.total, sub: 'Booking guests & sales leads' },
           { label: 'Needs Follow-Up', value: kpis.needsFollowUp, sub: 'New or waiting outreach' },
-          { label: 'Registered Accounts', value: kpis.registered, sub: 'Google / Email sign-ups' },
+          { label: 'Loyalty Profiles', value: kpis.registered, sub: 'Google / Email customer accounts' },
           { label: 'Contacted / Scheduled', value: kpis.active, sub: 'Active follow-up pipeline' },
         ].map((stat) => (
           <div
@@ -549,8 +549,11 @@ export function MemberFollowUpPanel({
         ))}
       </div>
 
-      {/* Toolbar: Search, Status Filters, Segment Toggle, Add Member & Export */}
+      {/* Toolbar: Search, Status Filters, Segment Toggle, Add Customer & Export */}
       <div className="bg-white border border-champagne/45 rounded-2xl p-3.5 space-y-3">
+        <div className="text-[11px] text-slate">
+          <strong className="text-espresso">Customers &amp; Follow-Ups CRM:</strong> Tracks booking guests, loyalty accounts, and sales leads (not workspace staff logins).
+        </div>
         <div className="flex flex-col lg:flex-row gap-2.5">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -558,7 +561,7 @@ export function MemberFollowUpPanel({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search member name, email, phone, note, or booking code..."
+              placeholder="Search customer name, email, phone, note, or booking code..."
               className="w-full h-10 pl-9 pr-3 rounded-xl bg-cream border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
             />
           </div>
@@ -586,7 +589,7 @@ export function MemberFollowUpPanel({
                       : 'text-slate font-semibold'
                   }`}
                 >
-                  All Platform Members
+                  All Platform Customers
                 </button>
               </div>
             )}
@@ -597,7 +600,7 @@ export function MemberFollowUpPanel({
               className="inline-flex items-center gap-1.5 px-3.5 min-h-[40px] rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs whitespace-nowrap shrink-0 transition"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Add Member</span>
+              <span>Add Customer</span>
             </button>
 
             <button
@@ -681,9 +684,9 @@ export function MemberFollowUpPanel({
       {/* Empty State */}
       {filteredMembers.length === 0 ? (
         <div className="bg-white rounded-2xl border border-champagne/45 p-8 text-center space-y-2">
-          <div className="text-sm font-bold text-espresso">No matching members found</div>
+          <div className="text-sm font-bold text-espresso">No matching customers found</div>
           <p className="text-xs text-slate max-w-md mx-auto">
-            Members appear automatically when guests sign up with Google or Email, submit a booking,
+            Customers appear automatically when guests submit a booking, sign up for loyalty perks,
             or when you add them manually.
           </p>
           <div className="pt-2 flex justify-center gap-2">
@@ -703,7 +706,7 @@ export function MemberFollowUpPanel({
               onClick={() => setAddModalOpen(true)}
               className="px-4 min-h-[38px] rounded-xl bg-sunburst text-espresso font-bold text-xs"
             >
-              + Add Member
+              + Add Customer
             </button>
           </div>
         </div>
@@ -816,7 +819,7 @@ export function MemberFollowUpPanel({
             <table className="w-full text-left border-collapse">
               <thead className="bg-cream border-b border-champagne/35 text-[11px] font-bold uppercase tracking-wider text-slate">
                 <tr>
-                  <th className="py-3 px-4">Member &amp; Loyalty</th>
+                  <th className="py-3 px-4">Customer &amp; Visits</th>
                   <th className="py-3 px-3">Contact &amp; Channel</th>
                   <th className="py-3 px-3">Recent Activity</th>
                   <th className="py-3 px-3">Follow-Up Status</th>
@@ -930,13 +933,13 @@ export function MemberFollowUpPanel({
         </>
       )}
 
-      {/* ADD MEMBER MODAL */}
+      {/* ADD CUSTOMER MODAL */}
       {addModalOpen && (
         <div
           className="fixed inset-0 z-50 bg-espresso/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Add Member to Follow-Up Directory"
+          aria-label="Add Customer to Follow-Up Directory"
         >
           <form
             onSubmit={handleAddMemberSubmit}
@@ -946,17 +949,17 @@ export function MemberFollowUpPanel({
               <div>
                 <h2 className="text-base font-bold text-espresso inline-flex items-center gap-1.5">
                   <UserPlus className="w-4 h-4 text-champagne" />
-                  <span>Add Member for Follow-Up</span>
+                  <span>Add Customer for Follow-Up</span>
                 </h2>
                 <p className="text-xs text-slate mt-0.5">
-                  Save a client directly into <span className="font-mono">{business.brand}</span>{' '}
-                  member follow-ups.
+                  Save a guest or sales lead directly into{' '}
+                  <span className="font-mono">{business.brand}</span> customer follow-ups.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setAddModalOpen(false)}
-                aria-label="Close add member modal"
+                aria-label="Close add customer modal"
                 className="w-9 h-9 rounded-full bg-cream text-espresso flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
@@ -965,7 +968,7 @@ export function MemberFollowUpPanel({
 
             <div>
               <label htmlFor="add-mem-name" className="text-xs font-bold text-espresso block mb-1">
-                Member Name <span className="text-champagne">*</span>
+                Customer Name <span className="text-champagne">*</span>
               </label>
               <input
                 id="add-mem-name"
@@ -1095,7 +1098,7 @@ export function MemberFollowUpPanel({
               type="submit"
               className="w-full h-11 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs transition"
             >
-              Save Member to Follow-Up List
+              Save Customer to Follow-Up List
             </button>
           </form>
         </div>

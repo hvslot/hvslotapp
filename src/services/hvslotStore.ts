@@ -20,6 +20,7 @@ import {
   PLATFORM_ADMIN_EMAIL,
   registerGuestMemberFollowUpInFirebase,
 } from './hvslotFirestore';
+import { acceptPendingBrandInvitesForUser } from './teamService';
 import {
   RESERVED_APP_ROUTES,
   RESERVED_SUBDOMAINS,
@@ -651,6 +652,7 @@ export interface AuthPayload {
   businessName?: string;
   brand?: string;
   brandSlug?: string;
+  inviteBrand?: string;
   previousBrand?: string;
   category?: BusinessCategory;
   whatsapp?: string;
@@ -738,6 +740,11 @@ export async function onHvslotAuth(
       const uid = fbUser.uid;
       const email = (fbUser.email || `${uid}@google.hvslot.local`).toLowerCase();
 
+      const acceptedInvites =
+        role === 'business'
+          ? await acceptPendingBrandInvitesForUser(fbUser, payload.inviteBrand)
+          : [];
+
       const existingSession = await fetchUserSessionFromFirebase(fbUser);
       if (existingSession) {
         if (role === 'guest' && existingSession.role !== 'guest') {
@@ -749,14 +756,16 @@ export async function onHvslotAuth(
           };
         }
         if (role === 'business' && existingSession.role === 'admin') {
-          return { ok: true, session: existingSession };
+          return { ok: true, session: existingSession, acceptedInvites };
         }
-        if (role === 'business' && existingSession.role !== 'business') {
+        const guestHasTeamBrands =
+          existingSession.role === 'guest' && (existingSession.brandSlugs?.length || 0) > 0;
+        if (role === 'business' && existingSession.role !== 'business' && !guestHasTeamBrands) {
           await signOut(auth);
           return {
             ok: false,
             message:
-              'This Google account is a Guest Member account. app.hvslot.com is for Business Owners & Admins only — guests book at your shop’s [brand].hvslot.com link.',
+              'This Google account is a Guest Member account. app.hvslot.com is for Business Owners & Admins — ask a brand owner to invite this email under Team & Brand Admins if you manage a shop.',
           };
         }
 
@@ -806,7 +815,7 @@ export async function onHvslotAuth(
                 },
                 ...curFollowUps,
               ];
-          if (existingSession.uid) {
+          if (existingSession.uid && role === 'guest') {
             void registerGuestMemberFollowUpInFirebase({
               brandSlug: targetBrand,
               memberUid: existingSession.uid,
@@ -829,7 +838,7 @@ export async function onHvslotAuth(
             },
           });
         }
-        return { ok: true, session: existingSession };
+        return { ok: true, session: existingSession, acceptedInvites };
       }
 
       if (role === 'guest') {
@@ -955,11 +964,22 @@ export async function onHvslotAuth(
             brandDocument: defaultDoc,
           };
 
+          const nowIso = new Date().toISOString();
+          const ownerTeamEntry = {
+            uid,
+            email: email.slice(0, 160),
+            name: (fbUser.displayName || payload.businessName.trim() || email).slice(0, 100),
+            brandRole: 'primary_owner' as const,
+            addedBy: 'Brand Registration',
+            addedAt: nowIso,
+          };
+
           await setDoc(doc(firestoreDb, 'users', uid), {
             uid,
             role: 'business',
             email: email.slice(0, 160),
             brandSlug: brand,
+            brandSlugs: [brand],
             businessName: payload.businessName.trim(),
             category: payload.category,
             whatsapp: payload.whatsapp.trim(),
@@ -970,6 +990,8 @@ export async function onHvslotAuth(
             brand,
             brandSlug: brand,
             ownerUid: uid,
+            adminUids: [uid],
+            teamMembers: { [uid]: ownerTeamEntry },
             businessName: payload.businessName.trim(),
             category: payload.category,
             templateId: 'default',
@@ -986,19 +1008,30 @@ export async function onHvslotAuth(
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
+          const createdBiz: BusinessProfile = {
+            ...newBiz,
+            adminUids: [uid],
+            teamMembers: { [uid]: ownerTeamEntry },
+            brandSlugs: [brand],
+          };
           onDbUpdate({
             ...db,
             activeBrandSlug: brand,
             brandDocuments: {
               ...(db.brandDocuments || {}),
-              [brand]: defaultDoc,
+              [brand]: {
+                ...defaultDoc,
+                ownerUid: uid,
+                adminUids: [uid],
+                teamMembers: { [uid]: ownerTeamEntry },
+              },
             },
             users: {
               ...db.users,
-              businesses: [...db.users.businesses.filter((b) => b.brand !== brand), newBiz],
+              businesses: [...db.users.businesses.filter((b) => b.brand !== brand), createdBiz],
             },
           });
-          return { ok: true, session: { role: 'business', ...newBiz } };
+          return { ok: true, session: { role: 'business', ...createdBiz } };
         }
       }
 
@@ -1015,9 +1048,41 @@ export async function onHvslotAuth(
 
   if (role === 'business') {
     if (action === 'register') {
-      const brand = sanitizeSlug(payload.brand || '', true);
+      const inviteBrand = sanitizeSlug(payload.inviteBrand || '', true);
+      const isInviteOnlySignup = Boolean(
+        inviteBrand && !payload.businessName?.trim() && !payload.brand?.trim()
+      );
       const email = (payload.email || auth.currentUser?.email || '').trim().toLowerCase();
       const password = payload.password || '';
+
+      if (isInviteOnlySignup) {
+        if (!email || !password) {
+          return { ok: false, message: 'Please enter your invited Work Email and Password.' };
+        }
+        if (password.length < 6) {
+          return { ok: false, message: 'Password must be at least 6 characters.' };
+        }
+        try {
+          const cred = await createUserWithEmailAndPassword(auth, email, password);
+          const acceptedInvites = await acceptPendingBrandInvitesForUser(cred.user, inviteBrand);
+          if (acceptedInvites.length === 0) {
+            await cred.user.delete().catch(() => signOut(auth));
+            return {
+              ok: false,
+              message: `No pending team invite was found for ${email} on ${inviteBrand}. Ask the brand owner to send an invite to ${email} first.`,
+            };
+          }
+          const loadedSession = await fetchUserSessionFromFirebase(cred.user);
+          if (!loadedSession) {
+            return { ok: false, message: 'Invite accepted, please sign in again.' };
+          }
+          return { ok: true, session: loadedSession, acceptedInvites };
+        } catch (err) {
+          return { ok: false, message: formatFirebaseAuthError(err) };
+        }
+      }
+
+      const brand = sanitizeSlug(payload.brand || '', true);
       const hasActiveGoogleUser = Boolean(
         auth.currentUser &&
           auth.currentUser.email &&
@@ -1057,17 +1122,30 @@ export async function onHvslotAuth(
           };
         }
 
-        const uid = hasActiveGoogleUser
-          ? auth.currentUser!.uid
-          : (await createUserWithEmailAndPassword(auth, email, password)).user.uid;
+        const authUser = hasActiveGoogleUser
+          ? auth.currentUser!
+          : (await createUserWithEmailAndPassword(auth, email, password)).user;
+        const uid = authUser.uid;
         const defaultGmaps = 'https://search.google.com/local/writereview?placeid=HVSLOT_DEMO';
         const isCreatorAdmin = email === PLATFORM_ADMIN_EMAIL;
         const initialStatus = isCreatorAdmin ? 'active' : 'pending_setup';
         const initialSubStatus = isCreatorAdmin ? 'active' : 'pending';
+        const nowIso = new Date().toISOString();
+        const ownerTeamEntry = {
+          uid,
+          email: email.slice(0, 160),
+          name: (payload.name?.trim() || payload.businessName.trim() || email).slice(0, 100),
+          brandRole: 'primary_owner' as const,
+          addedBy: 'Brand Registration',
+          addedAt: nowIso,
+        };
         const draftBiz: BusinessProfile = {
           uid,
+          adminUids: [uid],
+          teamMembers: { [uid]: ownerTeamEntry },
           businessName: payload.businessName.trim(),
           brand,
+          brandSlugs: [brand],
           category: payload.category,
           whatsapp: payload.whatsapp.trim(),
           email,
@@ -1081,7 +1159,12 @@ export async function onHvslotAuth(
         const newBiz: BusinessProfile = {
           ...draftBiz,
           enabledModes: defaultDoc.enabledModes,
-          brandDocument: defaultDoc,
+          brandDocument: {
+            ...defaultDoc,
+            ownerUid: uid,
+            adminUids: [uid],
+            teamMembers: { [uid]: ownerTeamEntry },
+          },
         };
 
         await setDoc(doc(firestoreDb, 'users', uid), {
@@ -1089,6 +1172,7 @@ export async function onHvslotAuth(
           role: 'business',
           email,
           brandSlug: brand,
+          brandSlugs: [brand],
           businessName: payload.businessName.trim(),
           category: payload.category,
           whatsapp: payload.whatsapp.trim(),
@@ -1100,6 +1184,8 @@ export async function onHvslotAuth(
           brand,
           brandSlug: brand,
           ownerUid: uid,
+          adminUids: [uid],
+          teamMembers: { [uid]: ownerTeamEntry },
           businessName: payload.businessName.trim(),
           category: payload.category,
           templateId: 'default',
@@ -1117,12 +1203,17 @@ export async function onHvslotAuth(
           updatedAt: serverTimestamp(),
         });
 
+        const acceptedInvites = await acceptPendingBrandInvitesForUser(
+          authUser,
+          payload.inviteBrand
+        );
+
         const nextDb: HvslotDatabase = {
           ...db,
           activeBrandSlug: brand,
           brandDocuments: {
             ...(db.brandDocuments || {}),
-            [brand]: defaultDoc,
+            [brand]: newBiz.brandDocument!,
           },
           users: {
             ...db.users,
@@ -1130,7 +1221,7 @@ export async function onHvslotAuth(
           },
         };
         onDbUpdate(nextDb);
-        return { ok: true, session: { role: 'business', ...newBiz } };
+        return { ok: true, session: { role: 'business', ...newBiz }, acceptedInvites };
       } catch (err) {
         return { ok: false, message: formatFirebaseAuthError(err) };
       }
@@ -1156,6 +1247,10 @@ export async function onHvslotAuth(
 
       try {
         const cred = await signInWithEmailAndPassword(auth, emailToUse, password);
+        const acceptedInvites = await acceptPendingBrandInvitesForUser(
+          cred.user,
+          payload.inviteBrand
+        );
         const loadedSession = await fetchUserSessionFromFirebase(cred.user);
 
         if (!loadedSession) {
@@ -1165,30 +1260,34 @@ export async function onHvslotAuth(
           };
         }
         if (loadedSession.role === 'admin') {
-          return { ok: true, session: loadedSession };
+          return { ok: true, session: loadedSession, acceptedInvites };
         }
-        if (loadedSession.role !== 'business') {
+        const guestHasTeamBrands =
+          loadedSession.role === 'guest' && (loadedSession.brandSlugs?.length || 0) > 0;
+        if (loadedSession.role !== 'business' && !guestHasTeamBrands) {
           await signOut(auth);
           return {
             ok: false,
             message:
-              'This email belongs to a Guest Member account. app.hvslot.com is for Business Owners & Admins only.',
+              'This email belongs to a Guest Member account. app.hvslot.com is for Business Owners & Admins — ask a brand owner to invite this email under Team & Brand Admins if you manage a shop.',
           };
         }
 
-        const nextDb: HvslotDatabase = {
-          ...db,
-          activeBrandSlug: loadedSession.brand,
-          users: {
-            ...db.users,
-            businesses: [
-              ...db.users.businesses.filter((b) => b.brand !== loadedSession.brand),
-              loadedSession,
-            ],
-          },
-        };
-        onDbUpdate(nextDb);
-        return { ok: true, session: loadedSession };
+        if (loadedSession.role === 'business') {
+          const nextDb: HvslotDatabase = {
+            ...db,
+            activeBrandSlug: loadedSession.brand,
+            users: {
+              ...db.users,
+              businesses: [
+                ...db.users.businesses.filter((b) => b.brand !== loadedSession.brand),
+                loadedSession,
+              ],
+            },
+          };
+          onDbUpdate(nextDb);
+        }
+        return { ok: true, session: loadedSession, acceptedInvites };
       } catch (err) {
         return { ok: false, message: formatFirebaseAuthError(err) };
       }
@@ -1394,11 +1493,19 @@ export async function onHvslotAuth(
           memberContact: phoneOrContact,
         });
 
+        const acceptedInvites = await acceptPendingBrandInvitesForUser(
+          cred.user,
+          payload.inviteBrand
+        ).catch(() => []);
+
         const gObj = {
           uid,
           name: payload.name.trim(),
           email,
           contact: phoneOrContact,
+          ...(acceptedInvites.length > 0
+            ? { brandSlugs: acceptedInvites.map((a) => a.brandSlug) }
+            : {}),
         };
         const nextDb: HvslotDatabase = {
           ...db,
@@ -1412,7 +1519,7 @@ export async function onHvslotAuth(
           },
         };
         onDbUpdate(nextDb);
-        return { ok: true, session: { role: 'guest', ...gObj } };
+        return { ok: true, session: { role: 'guest', ...gObj }, acceptedInvites };
       } catch (err) {
         return { ok: false, message: formatFirebaseAuthError(err) };
       }
@@ -1421,6 +1528,10 @@ export async function onHvslotAuth(
     if (action === 'signin') {
       try {
         const cred = await signInWithEmailAndPassword(auth, email, password);
+        const acceptedInvites = await acceptPendingBrandInvitesForUser(
+          cred.user,
+          payload.inviteBrand
+        ).catch(() => []);
         const loadedSession = await fetchUserSessionFromFirebase(cred.user);
         if (!loadedSession) {
           return {
@@ -1436,7 +1547,7 @@ export async function onHvslotAuth(
               'This email belongs to a Business Owner account. Owners manage their shop privately at https://app.hvslot.com.',
           };
         }
-        return { ok: true, session: loadedSession };
+        return { ok: true, session: loadedSession, acceptedInvites };
       } catch (err) {
         return { ok: false, message: formatFirebaseAuthError(err) };
       }

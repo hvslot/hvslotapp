@@ -82,10 +82,17 @@ function buildSeededBrandCreatePayload(
       : baseDoc.media,
   };
 
+  const resolvedAdminUids =
+    Array.isArray(overrides.adminUids) && overrides.adminUids.length > 0
+      ? overrides.adminUids
+      : [ownerUid];
+
   const payload: Record<string, unknown> = {
     brand: cleanSlug,
     brandSlug: cleanSlug,
     ownerUid,
+    adminUids: resolvedAdminUids,
+    ...(overrides.teamMembers ? { teamMembers: overrides.teamMembers } : {}),
     businessName: merged.businessName.slice(0, 120),
     category: merged.category,
     templateId: merged.templateId,
@@ -128,6 +135,9 @@ export function resolveEffectiveBrandDocument(
       ...biz,
       brandDocument: {
         ...storedDoc,
+        ownerUid: biz.uid || storedDoc.ownerUid,
+        adminUids: biz.adminUids || storedDoc.adminUids,
+        teamMembers: biz.teamMembers || storedDoc.teamMembers,
         status: biz.status || storedDoc.status,
         subdomainStatus: biz.subdomainStatus || storedDoc.subdomainStatus,
         templateId: biz.templateId || storedDoc.templateId,

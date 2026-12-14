@@ -22,6 +22,7 @@ interface WorkspaceAuthGateProps {
   routeSlug: string;
   businesses: BusinessProfile[];
   isGuestSignedIn: boolean;
+  inviteBrand?: string;
   onSubmitAuth: (
     action: AuthAction,
     role: AuthRole,
@@ -36,13 +37,18 @@ export function WorkspaceAuthGate({
   routeSlug,
   businesses,
   isGuestSignedIn,
+  inviteBrand = '',
   onSubmitAuth,
   onSignOutGuest,
   onPreviewPublicBrand,
   onGoPortalRoot,
 }: WorkspaceAuthGateProps) {
   const matchedBrand = businesses.find((b) => b.brand === routeSlug);
+  const effectiveInviteBrand = sanitizeSlug(inviteBrand, true);
   const [mode, setMode] = useState<'signin' | 'register'>('signin');
+  const [acceptInviteMode, setAcceptInviteMode] = useState(
+    Boolean(effectiveInviteBrand || matchedBrand)
+  );
   const [bizName, setBizName] = useState('');
   const [bizBrand, setBizBrand] = useState(matchedBrand ? '' : routeSlug);
   const [bizCategory, setBizCategory] = useState<BusinessCategory>('Spa & Wellness');
@@ -59,13 +65,19 @@ export function WorkspaceAuthGate({
 
   const showPlaceholderWarning = isFirebaseConfigPlaceholder();
   const isReg = mode === 'register';
+  const targetInviteSlug = effectiveInviteBrand || (matchedBrand ? routeSlug : '');
+  const acceptInviteOnly = isReg && Boolean(targetInviteSlug) && acceptInviteMode;
   const slugPreview = bizBrand || routeSlug;
   const usingGoogleForBizReg =
     isReg &&
+    !acceptInviteOnly &&
     Boolean(googleVerifiedEmail) &&
     bizEmail.trim().toLowerCase() === googleVerifiedEmail.toLowerCase();
   const slugTaken = Boolean(
-    isReg && bizBrand && businesses.some((b) => b.brand === sanitizeSlug(bizBrand, true))
+    isReg &&
+      !acceptInviteOnly &&
+      bizBrand &&
+      businesses.some((b) => b.brand === sanitizeSlug(bizBrand, true))
   );
 
   const handleGoogleClick = async () => {
@@ -78,10 +90,12 @@ export function WorkspaceAuthGate({
         category: bizCategory,
         whatsapp: bizWa,
         email: bizEmail,
+        inviteBrand: effectiveInviteBrand || routeSlug,
       });
       if (!res.ok) {
         if (res.needsBusinessOnboarding) {
           setMode('register');
+          setAcceptInviteMode(false);
           if (res.pendingEmail) {
             setBizEmail(res.pendingEmail);
             setGoogleVerifiedEmail(res.pendingEmail);
@@ -117,17 +131,25 @@ export function WorkspaceAuthGate({
     setSubmitting(true);
     try {
       const payload: AuthPayload = isReg
-        ? {
-            businessName: bizName,
-            brand: bizBrand,
-            category: bizCategory,
-            whatsapp: bizWa,
-            email: bizEmail,
-            password: bizPass,
-          }
+        ? acceptInviteOnly
+          ? {
+              email: bizEmail,
+              password: bizPass,
+              inviteBrand: targetInviteSlug,
+            }
+          : {
+              businessName: bizName,
+              brand: bizBrand,
+              category: bizCategory,
+              whatsapp: bizWa,
+              email: bizEmail,
+              password: bizPass,
+              inviteBrand: effectiveInviteBrand || routeSlug,
+            }
         : {
             identifier: bizIdentifier,
             password: bizPass,
+            inviteBrand: effectiveInviteBrand || routeSlug,
           };
 
       const res = await onSubmitAuth(mode, 'business', payload);
@@ -165,18 +187,32 @@ export function WorkspaceAuthGate({
               Private Workspace: {matchedBrand ? matchedBrand.businessName : routeSlug}
             </h1>
             <p className="text-xs text-slate mt-1 leading-relaxed">
-              Sign in as the verified owner of{' '}
+              Sign in as an authorized owner, admin, or staff member of{' '}
               <span className="font-mono font-semibold text-espresso">{routeSlug}</span> or Main
               Admin to access bookings, live chats, updates, and R2 media.
             </p>
           </div>
         </div>
 
+        {effectiveInviteBrand && (
+          <div className="bg-sunburst/25 border border-champagne rounded-2xl px-4 py-3 text-xs text-espresso space-y-1">
+            <div className="font-bold">
+              Team Invite Link Active:{' '}
+              <span className="font-mono">{effectiveInviteBrand}</span>
+            </div>
+            <p className="text-[11px] text-espresso/85 leading-relaxed">
+              Sign in with Google or your invited work email to accept your invite automatically.
+            </p>
+          </div>
+        )}
+
         {isGuestSignedIn && (
           <div className="bg-sunburst/25 border border-champagne rounded-xl px-4 py-3 text-xs text-espresso space-y-2.5">
             <div>
-              <strong>Business Owners Only:</strong> You are signed in as a Guest Member. Use the
-              public storefront to book or sign out to access owner settings.
+              <strong>Authorized Team &amp; Owners Only:</strong> You are signed in as a Guest
+              Member without workspace permissions for{' '}
+              <span className="font-mono font-semibold">{routeSlug}</span>. If a brand owner
+              invited your email, sign out and sign back in or ask them to confirm your invite.
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -213,7 +249,7 @@ export function WorkspaceAuthGate({
                 : 'font-semibold text-slate hover:text-espresso'
             }`}
           >
-            Owner Sign In
+            Team / Owner Sign In
           </button>
           <button
             type="button"
@@ -227,13 +263,17 @@ export function WorkspaceAuthGate({
                 : 'font-semibold text-slate hover:text-espresso'
             }`}
           >
-            {matchedBrand ? 'Request New Brand' : 'Reserve Subdomain'}
+            {targetInviteSlug ? 'Accept Team Invite' : 'Reserve Subdomain'}
           </button>
         </div>
 
         <div className="space-y-3">
           <GoogleAuthButton
-            label={isReg ? 'Sign Up with Google' : 'Sign In with Google'}
+            label={
+              isReg && !acceptInviteOnly
+                ? 'Sign Up with Google'
+                : 'Sign In / Accept with Google'
+            }
             loading={googleLoading}
             disabled={submitting}
             onClick={handleGoogleClick}
@@ -248,19 +288,41 @@ export function WorkspaceAuthGate({
         <form onSubmit={handleSubmit} className="space-y-3.5">
           {isReg ? (
             <>
-              <div>
-                <label htmlFor="ws-biz-name" className="text-xs font-bold text-espresso block mb-1">
-                  Business Name <span className="text-champagne">*</span>
-                </label>
-                <input
-                  id="ws-biz-name"
-                  type="text"
-                  value={bizName}
-                  onChange={(e) => setBizName(e.target.value)}
-                  placeholder="e.g., Saigon Botanical Spa"
-                  className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
-                />
-              </div>
+              {targetInviteSlug && (
+                <div className="flex items-center justify-between gap-2 bg-cream border border-champagne/45 rounded-xl px-3 py-2 text-xs">
+                  <span className="font-semibold text-espresso">
+                    {acceptInviteOnly
+                      ? `Accept invite for ${targetInviteSlug}`
+                      : 'Request a new brand subdomain'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAcceptInviteMode((prev) => !prev);
+                      setErrorMsg('');
+                    }}
+                    className="font-bold text-champagne hover:underline shrink-0"
+                  >
+                    {acceptInviteOnly ? 'Request new brand' : `Join ${targetInviteSlug}`}
+                  </button>
+                </div>
+              )}
+
+              {!acceptInviteOnly && (
+                <>
+                  <div>
+                    <label htmlFor="ws-biz-name" className="text-xs font-bold text-espresso block mb-1">
+                      Business Name <span className="text-champagne">*</span>
+                    </label>
+                    <input
+                      id="ws-biz-name"
+                      type="text"
+                      value={bizName}
+                      onChange={(e) => setBizName(e.target.value)}
+                      placeholder="e.g., Saigon Botanical Spa"
+                      className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
+                    />
+                  </div>
 
               <div>
                 <label htmlFor="ws-biz-slug" className="text-xs font-bold text-espresso block mb-1">
@@ -295,38 +357,40 @@ export function WorkspaceAuthGate({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="ws-biz-cat" className="text-xs font-bold text-espresso block mb-1">
-                    Category <span className="text-champagne">*</span>
-                  </label>
-                  <select
-                    id="ws-biz-cat"
-                    value={bizCategory}
-                    onChange={(e) => setBizCategory(e.target.value as BusinessCategory)}
-                    className="w-full h-11 px-3 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
-                  >
-                    {BUSINESS_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="ws-biz-wa" className="text-xs font-bold text-espresso block mb-1">
-                    WhatsApp / Phone <span className="text-champagne">*</span>
-                  </label>
-                  <input
-                    id="ws-biz-wa"
-                    type="tel"
-                    value={bizWa}
-                    onChange={(e) => setBizWa(e.target.value)}
-                    placeholder="+84 826 66 22 33"
-                    className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
-                  />
-                </div>
-              </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="ws-biz-cat" className="text-xs font-bold text-espresso block mb-1">
+                        Category <span className="text-champagne">*</span>
+                      </label>
+                      <select
+                        id="ws-biz-cat"
+                        value={bizCategory}
+                        onChange={(e) => setBizCategory(e.target.value as BusinessCategory)}
+                        className="w-full h-11 px-3 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
+                      >
+                        {BUSINESS_CATEGORIES.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="ws-biz-wa" className="text-xs font-bold text-espresso block mb-1">
+                        WhatsApp / Phone <span className="text-champagne">*</span>
+                      </label>
+                      <input
+                        id="ws-biz-wa"
+                        type="tel"
+                        value={bizWa}
+                        onChange={(e) => setBizWa(e.target.value)}
+                        placeholder="+84 826 66 22 33"
+                        className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
 
               <div>
                 <label htmlFor="ws-biz-email" className="text-xs font-bold text-espresso block mb-1">
@@ -406,12 +470,16 @@ export function WorkspaceAuthGate({
           >
             {submitting
               ? isReg
-                ? 'Creating Workspace...'
+                ? acceptInviteOnly
+                  ? 'Accepting Invite...'
+                  : 'Creating Workspace...'
                 : 'Signing In...'
               : isReg
-                ? usingGoogleForBizReg
-                  ? `Complete Google Workspace Setup (${slugPreview})`
-                  : `Reserve Subdomain & Open app.hvslot.com/${slugPreview}`
+                ? acceptInviteOnly
+                  ? `Accept Team Invite (${targetInviteSlug})`
+                  : usingGoogleForBizReg
+                    ? `Complete Google Workspace Setup (${slugPreview})`
+                    : `Reserve Subdomain & Open app.hvslot.com/${slugPreview}`
                 : 'Unlock Private Workspace'}
           </button>
         </form>

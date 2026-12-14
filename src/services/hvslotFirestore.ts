@@ -31,6 +31,7 @@ import type {
   BrandDocument,
   BrandMediaRecord,
   BrandPublishStatus,
+  BrandTeamMember,
   BrandTemplateId,
   BusinessProfile,
   GuestProfile,
@@ -38,6 +39,7 @@ import type {
   MediaAttachment,
   MediaFolder,
   MemberFollowUpRecord,
+  RegisteredUserSummary,
   SubdomainStatus,
 } from '../types/hvslot';
 import { buildDefaultBrandDocument } from './catalogService';
@@ -156,8 +158,18 @@ function hydrateBrandProfileFromFirestoreData(
   const subdomainStatus =
     (d.subdomainStatus as SubdomainStatus) || (status === 'pending_setup' ? 'pending' : 'active');
 
+  const adminUids = Array.isArray(d.adminUids)
+    ? d.adminUids.map((u) => String(u)).filter(Boolean)
+    : undefined;
+  const teamMembers =
+    d.teamMembers && typeof d.teamMembers === 'object'
+      ? (d.teamMembers as Record<string, BrandTeamMember>)
+      : undefined;
+
   const baseProfile: BusinessProfile = {
     uid: String(d.ownerUid || ''),
+    adminUids,
+    teamMembers,
     businessName: String(d.businessName || slug),
     brand: String(d.brand || slug),
     category: (d.category || 'Spa & Wellness') as BusinessProfile['category'],
@@ -180,7 +192,13 @@ function hydrateBrandProfileFromFirestoreData(
   };
 
   const hasExtendedDoc = Boolean(
-    d.businessInfo || d.services || d.products || d.templateId || d.themeTokens
+    d.businessInfo ||
+      d.services ||
+      d.products ||
+      d.templateId ||
+      d.themeTokens ||
+      adminUids ||
+      teamMembers
   );
   if (hasExtendedDoc) {
     const defaultDoc = buildDefaultBrandDocument(baseProfile);
@@ -188,6 +206,8 @@ function hydrateBrandProfileFromFirestoreData(
       ...defaultDoc,
       brandSlug: slug,
       ownerUid: baseProfile.uid || defaultDoc.ownerUid,
+      adminUids: adminUids || defaultDoc.adminUids,
+      teamMembers: teamMembers || defaultDoc.teamMembers,
       businessName: baseProfile.businessName,
       category: baseProfile.category,
       templateId: templateId || defaultDoc.templateId,
@@ -231,11 +251,73 @@ export async function fetchUserSessionFromFirebase(fbUser: User): Promise<AuthSe
           email: (fbUser.email || '').toLowerCase(),
           name: fbUser.displayName || 'Platform Admin',
           isPrimary: adminStatus.isPrimary,
+          brandSlugs: [],
         };
       }
       return null;
     }
     const data = userSnap.data() as Record<string, unknown>;
+
+    const storedSlugs = Array.isArray(data.brandSlugs)
+      ? data.brandSlugs.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean)
+      : [];
+    const primarySlugRaw = String(data.brandSlug || '').trim().toLowerCase();
+    const combinedSlugs = Array.from(
+      new Set([...(primarySlugRaw ? [primarySlugRaw] : []), ...storedSlugs])
+    ).slice(0, 30);
+
+    const verifiedSlugs: string[] = [];
+    const brandSnapshotsBySlug: Record<string, Record<string, unknown>> = {};
+
+    if (combinedSlugs.length > 0) {
+      const snaps = await Promise.all(
+        combinedSlugs.map(async (slug) => {
+          try {
+            const snap = await getDoc(doc(db, 'brands', slug));
+            return { slug, snap };
+          } catch {
+            return { slug, snap: null };
+          }
+        })
+      );
+
+      for (const { slug, snap } of snaps) {
+        if (!snap || !snap.exists()) {
+          if (data.role === 'business' && slug === primarySlugRaw) {
+            verifiedSlugs.push(slug);
+          }
+          continue;
+        }
+        const bData = snap.data() as Record<string, unknown>;
+        const isOwner = bData.ownerUid === fbUser.uid;
+        const isInAdminUids =
+          Array.isArray(bData.adminUids) && bData.adminUids.includes(fbUser.uid);
+        const isInTeam = Boolean(
+          bData.teamMembers &&
+            typeof bData.teamMembers === 'object' &&
+            fbUser.uid in (bData.teamMembers as Record<string, unknown>)
+        );
+        if (isOwner || isInAdminUids || isInTeam || data.role === 'admin') {
+          verifiedSlugs.push(slug);
+          brandSnapshotsBySlug[slug] = bData;
+        }
+      }
+
+      const storedSetChanged =
+        verifiedSlugs.length !== storedSlugs.length ||
+        verifiedSlugs.some((s, idx) => storedSlugs[idx] !== s);
+
+      if (storedSetChanged) {
+        const userPatch: Record<string, unknown> = {
+          brandSlugs: verifiedSlugs,
+          updatedAt: serverTimestamp(),
+        };
+        if (primarySlugRaw && !verifiedSlugs.includes(primarySlugRaw)) {
+          userPatch.brandSlug = verifiedSlugs.length > 0 ? verifiedSlugs[0] : deleteField();
+        }
+        void updateDoc(doc(db, 'users', fbUser.uid), userPatch).catch(() => undefined);
+      }
+    }
 
     if (data.role === 'admin') {
       const email = String(data.email || fbUser.email || '').toLowerCase();
@@ -245,20 +327,18 @@ export async function fetchUserSessionFromFirebase(fbUser: User): Promise<AuthSe
         email,
         name: String(data.name || fbUser.displayName || 'Platform Admin'),
         isPrimary: email === PLATFORM_ADMIN_EMAIL && fbUser.emailVerified,
+        brandSlugs: verifiedSlugs,
       };
     }
 
     if (data.role === 'business') {
-      const brandSlug = String(data.brandSlug || '');
-      let brandExtra: Record<string, unknown> = {};
-      if (brandSlug) {
-        const brandSnap = await getDoc(doc(db, 'brands', brandSlug));
-        if (brandSnap.exists()) {
-          brandExtra = brandSnap.data() as Record<string, unknown>;
-        }
-      }
+      const activeSlug =
+        (primarySlugRaw && verifiedSlugs.includes(primarySlugRaw) ? primarySlugRaw : '') ||
+        verifiedSlugs[0] ||
+        primarySlugRaw;
+      const brandExtra = activeSlug ? brandSnapshotsBySlug[activeSlug] || {} : {};
       const hydrated = hydrateBrandProfileFromFirestoreData(
-        brandSlug,
+        activeSlug,
         {
           ownerUid: fbUser.uid,
           businessName: data.businessName,
@@ -273,6 +353,7 @@ export async function fetchUserSessionFromFirebase(fbUser: User): Promise<AuthSe
         role: 'business',
         ...hydrated,
         uid: fbUser.uid,
+        brandSlugs: verifiedSlugs,
       };
     }
 
@@ -282,12 +363,54 @@ export async function fetchUserSessionFromFirebase(fbUser: User): Promise<AuthSe
       name: String(data.name || fbUser.displayName || 'Loyalty Guest'),
       email: String(data.email || fbUser.email || ''),
       contact: String(data.contact || data.email || fbUser.email || ''),
+      brandSlugs: verifiedSlugs,
     };
   } catch (error) {
     if (isOfflineFirestoreError(error)) {
       return null;
     }
     handleFirestoreError(error, OperationType.GET, userPath);
+  }
+}
+
+export async function fetchBrandWorkspacesBySlugsFromFirebase(
+  slugs: string[]
+): Promise<BusinessProfile[]> {
+  const uniqueSlugs = Array.from(
+    new Set(slugs.map((s) => s.trim().toLowerCase()).filter(Boolean))
+  ).slice(0, 20);
+  if (uniqueSlugs.length === 0) return [];
+  try {
+    const snaps = await Promise.all(
+      uniqueSlugs.map(async (slug) => {
+        try {
+          const snap = await getDoc(doc(db, 'brands', slug));
+          return { slug, snap };
+        } catch {
+          return { slug, snap: null };
+        }
+      })
+    );
+    const profiles: BusinessProfile[] = [];
+    snaps.forEach(({ slug, snap }) => {
+      if (!snap || !snap.exists()) return;
+      const d = snap.data() as Record<string, unknown>;
+      const info = (d.businessInfo as Record<string, unknown>) || {};
+      profiles.push(
+        hydrateBrandProfileFromFirestoreData(
+          slug,
+          d,
+          String(info.whatsapp || ''),
+          String(info.email || '')
+        )
+      );
+    });
+    return profiles;
+  } catch (err) {
+    if (!isOfflineFirestoreError(err)) {
+      console.warn('Could not load multi-brand workspaces:', err);
+    }
+    return [];
   }
 }
 
@@ -383,12 +506,15 @@ export async function fetchBrandMediaFromFirebase(
 
 export async function fetchOwnerBookingsFromFirebase(
   ownerUid: string,
-  includeAllForAdmin = false
+  includeAllForAdmin = false,
+  brandSlug?: string
 ): Promise<BookingRecord[]> {
   try {
     const q = includeAllForAdmin
       ? query(collection(db, 'bookings'), limit(100))
-      : query(collection(db, 'bookings'), where('ownerUid', '==', ownerUid), limit(100));
+      : brandSlug
+        ? query(collection(db, 'bookings'), where('brandSlug', '==', brandSlug), limit(100))
+        : query(collection(db, 'bookings'), where('ownerUid', '==', ownerUid), limit(100));
     const snap = await getDocs(q);
     return snap.docs.map((docSnap) => docSnap.data() as BookingRecord);
   } catch (error) {
@@ -401,12 +527,15 @@ export async function fetchOwnerBookingsFromFirebase(
 
 export async function fetchOwnerReviewsFromFirebase(
   ownerUid: string,
-  includeAllForAdmin = false
+  includeAllForAdmin = false,
+  brandSlug?: string
 ): Promise<GuestReview[]> {
   try {
     const q = includeAllForAdmin
       ? query(collection(db, 'reviews'), limit(100))
-      : query(collection(db, 'reviews'), where('ownerUid', '==', ownerUid), limit(100));
+      : brandSlug
+        ? query(collection(db, 'reviews'), where('brandSlug', '==', brandSlug), limit(100))
+        : query(collection(db, 'reviews'), where('ownerUid', '==', ownerUid), limit(100));
     const snap = await getDocs(q);
     return snap.docs.map((docSnap) => docSnap.data() as GuestReview);
   } catch (error) {
@@ -419,12 +548,15 @@ export async function fetchOwnerReviewsFromFirebase(
 
 export async function fetchOwnerFollowUpsFromFirebase(
   ownerUid: string,
-  includeAllForAdmin = false
+  includeAllForAdmin = false,
+  brandSlug?: string
 ): Promise<MemberFollowUpRecord[]> {
   try {
     const q = includeAllForAdmin
       ? query(collection(db, 'memberFollowUps'), limit(100))
-      : query(collection(db, 'memberFollowUps'), where('ownerUid', '==', ownerUid), limit(100));
+      : brandSlug
+        ? query(collection(db, 'memberFollowUps'), where('brandSlug', '==', brandSlug), limit(100))
+        : query(collection(db, 'memberFollowUps'), where('ownerUid', '==', ownerUid), limit(100));
     const snap = await getDocs(q);
     return snap.docs.map((docSnap) => docSnap.data() as MemberFollowUpRecord);
   } catch (error) {
@@ -846,51 +978,80 @@ export async function fetchAllUsersForAdminFromFirebase(): Promise<{
   businesses: BusinessProfile[];
   guests: GuestProfile[];
   admins: AdminProfile[];
+  allUsers: RegisteredUserSummary[];
 }> {
   try {
     const snap = await getDocs(query(collection(db, 'users'), limit(200)));
     const businesses: BusinessProfile[] = [];
     const guests: GuestProfile[] = [];
     const admins: AdminProfile[] = [];
+    const allUsers: RegisteredUserSummary[] = [];
 
     snap.docs.forEach((docSnap) => {
       const d = docSnap.data() as Record<string, unknown>;
-      const role = String(d.role || '');
+      const rawRole = String(d.role || 'guest');
+      const role = (
+        rawRole === 'admin' || rawRole === 'business' || rawRole === 'guest' ? rawRole : 'guest'
+      ) as RegisteredUserSummary['role'];
       const uid = String(d.uid || docSnap.id);
+      const email = String(d.email || '').toLowerCase();
+      const brandSlug = d.brandSlug ? String(d.brandSlug).trim().toLowerCase() : undefined;
+      const storedSlugs = Array.isArray(d.brandSlugs)
+        ? d.brandSlugs.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean)
+        : [];
+      const brandSlugs = Array.from(
+        new Set([...(brandSlug ? [brandSlug] : []), ...storedSlugs])
+      );
+
+      allUsers.push({
+        uid,
+        email,
+        name: String(d.name || d.businessName || email.split('@')[0] || 'User'),
+        role,
+        brandSlug,
+        brandSlugs,
+        businessName: d.businessName ? String(d.businessName) : undefined,
+        category: d.category ? String(d.category) : undefined,
+        whatsapp: d.whatsapp ? String(d.whatsapp) : undefined,
+        contact: d.contact ? String(d.contact) : undefined,
+      });
+
       if (role === 'business') {
-        const brandSlug = String(d.brandSlug || '');
-        if (!brandSlug) return;
+        const primaryBrand = brandSlug || brandSlugs[0] || '';
+        if (!primaryBrand) return;
         businesses.push({
           uid,
-          businessName: String(d.businessName || brandSlug),
-          brand: brandSlug,
+          businessName: String(d.businessName || primaryBrand),
+          brand: primaryBrand,
+          brandSlugs,
           category: (d.category || 'Spa & Wellness') as BusinessProfile['category'],
           whatsapp: String(d.whatsapp || ''),
-          email: String(d.email || ''),
+          email,
           logoAttachment: d.logoAttachment as BusinessProfile['logoAttachment'],
         });
       } else if (role === 'guest') {
         guests.push({
           uid,
           name: String(d.name || 'Guest Member'),
-          email: String(d.email || ''),
-          contact: String(d.contact || d.email || ''),
+          email,
+          contact: String(d.contact || email || ''),
+          brandSlugs,
         });
       } else if (role === 'admin') {
-        const email = String(d.email || '').toLowerCase();
         admins.push({
           uid,
           email,
           name: String(d.name || email || 'Platform Admin'),
           isPrimary: email === PLATFORM_ADMIN_EMAIL,
+          brandSlugs,
         });
       }
     });
 
-    return { businesses, guests, admins };
+    return { businesses, guests, admins, allUsers };
   } catch (error) {
     if (isOfflineFirestoreError(error)) {
-      return { businesses: [], guests: [], admins: [] };
+      return { businesses: [], guests: [], admins: [], allUsers: [] };
     }
     handleFirestoreError(error, OperationType.LIST, 'users');
   }

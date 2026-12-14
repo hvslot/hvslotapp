@@ -14,19 +14,28 @@ import {
   Settings,
   ShieldCheck,
   Star,
+  UserCog,
   Users,
 } from 'lucide-react';
 import { buildPublicBrandUrl } from '../services/hvslotStore';
-import type { BrandPublishStatus, BusinessProfile } from '../types/hvslot';
+import type { BrandPublishStatus, BrandTeamRole, BusinessProfile } from '../types/hvslot';
 
 export type WorkspaceTabId =
   | 'bookings'
   | 'chat'
   | 'members'
+  | 'team'
   | 'updates'
   | 'catalog'
   | 'reviews'
   | 'settings';
+
+const HEADER_ROLE_LABELS: Record<BrandTeamRole | 'platform_admin', string> = {
+  platform_admin: 'Platform Admin',
+  primary_owner: 'Primary Owner',
+  brand_admin: 'Brand Admin',
+  staff: 'Staff',
+};
 
 interface AuthenticatedAppShellProps {
   business: BusinessProfile;
@@ -36,6 +45,9 @@ interface AuthenticatedAppShellProps {
   unreadChatCount: number;
   pendingReviewsCount: number;
   subdomainStatus?: BrandPublishStatus;
+  currentBrandRole?: BrandTeamRole | 'platform_admin' | null;
+  accessibleBrands?: { brand: string; businessName: string }[];
+  onSwitchBrand?: (brandSlug: string) => void;
   isPlatformAdmin?: boolean;
   onOpenAdminConsole?: () => void;
   onOpenPortalRoot?: () => void;
@@ -52,6 +64,9 @@ export function AuthenticatedAppShell({
   unreadChatCount,
   pendingReviewsCount,
   subdomainStatus = business.status || 'active',
+  currentBrandRole = null,
+  accessibleBrands = [],
+  onSwitchBrand,
   isPlatformAdmin = false,
   onOpenAdminConsole,
   onOpenPortalRoot,
@@ -64,6 +79,8 @@ export function AuthenticatedAppShell({
 
   const publicUrl = buildPublicBrandUrl(business.brand);
   const logoSrc = business.logoAttachment?.fileUrl || business.logoUrl;
+  const canViewTeamTab = currentBrandRole !== 'staff';
+  const showBrandSwitcher = accessibleBrands.length > 1 && Boolean(onSwitchBrand);
 
   const navItems: {
     id: WorkspaceTabId;
@@ -88,10 +105,20 @@ export function AuthenticatedAppShell({
     },
     {
       id: 'members',
-      label: 'Members & Follow-Up',
-      shortLabel: 'Members',
+      label: 'Customers & Follow-Ups',
+      shortLabel: 'Customers',
       icon: Users,
     },
+    ...(canViewTeamTab
+      ? [
+          {
+            id: 'team' as const,
+            label: 'Team & Brand Admins',
+            shortLabel: 'Team',
+            icon: UserCog,
+          },
+        ]
+      : []),
     {
       id: 'updates',
       label: 'Updates & Promos',
@@ -173,11 +200,31 @@ export function AuthenticatedAppShell({
               >
                 {subdomainStatus === 'active' ? 'Live' : 'Pending Setup'}
               </span>
+              {currentBrandRole && (
+                <span className="hidden md:inline-block text-[10px] font-bold px-1.5 py-0.5 rounded bg-sunburst/30 border border-champagne/60 text-espresso shrink-0">
+                  {HEADER_ROLE_LABELS[currentBrandRole]}
+                </span>
+              )}
             </div>
             <div className="text-[11px] font-mono text-slate truncate">
               app.hvslot.com/{business.brand}
             </div>
           </div>
+
+          {showBrandSwitcher && onSwitchBrand && (
+            <select
+              aria-label="Switch active brand workspace"
+              value={business.brand}
+              onChange={(e) => onSwitchBrand(e.target.value)}
+              className="ml-1 h-9 max-w-[190px] px-2.5 rounded-lg bg-cream border border-champagne/60 text-xs font-bold text-espresso focus:outline-none focus:border-champagne shrink-0"
+            >
+              {accessibleBrands.map((b) => (
+                <option key={b.brand} value={b.brand}>
+                  {b.businessName} ({b.brand})
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
         {/* Right Quick Actions */}

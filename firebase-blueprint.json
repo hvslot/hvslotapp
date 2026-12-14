@@ -9,6 +9,7 @@
         "role": { "type": "string", "enum": ["business", "guest", "admin"] },
         "email": { "type": "string", "format": "email", "maxLength": 160 },
         "brandSlug": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9-]+$" },
+        "brandSlugs": { "type": "array" },
         "businessName": { "type": "string", "maxLength": 120 },
         "category": { "type": "string", "maxLength": 60 },
         "whatsapp": { "type": "string", "maxLength": 40 },
@@ -22,12 +23,14 @@
     },
     "BrandStorefront": {
       "title": "BrandStorefront",
-      "description": "Brand storefront configuration, template routing, pending setup status, catalog, and R2 media URLs keyed by unique brandSlug.",
+      "description": "Brand storefront configuration, template routing, multi-admin team access, catalog, and R2 media URLs keyed by unique brandSlug.",
       "type": "object",
       "properties": {
         "brand": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9-]+$" },
         "brandSlug": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9-]+$" },
         "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adminUids": { "type": "array" },
+        "teamMembers": { "type": "object" },
         "businessName": { "type": "string", "maxLength": 120 },
         "category": { "type": "string", "maxLength": 60 },
         "templateId": { "type": "string", "enum": ["default", "rosiewellnessspa", "henryvoselects"] },
@@ -242,12 +245,30 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "email", "name", "addedBy", "createdAt", "updatedAt"]
+    },
+    "BrandTeamInvite": {
+      "title": "BrandTeamInvite",
+      "description": "Email invitation granting brand_admin or staff workspace access for a specific brandSlug.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "name": { "type": "string", "maxLength": 100 },
+        "brandSlug": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9-]+$" },
+        "brandName": { "type": "string", "maxLength": 120 },
+        "brandRole": { "type": "string", "enum": ["brand_admin", "staff"] },
+        "status": { "type": "string", "enum": ["pending", "accepted", "revoked"] },
+        "invitedBy": { "type": "string", "maxLength": 160 },
+        "invitedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "brandSlug", "brandRole", "status", "invitedBy", "invitedAt", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private user account documents containing email/contact PII, accessible by matching UID or platform admins."
+      "description": "Private user account documents containing email/contact PII and assigned brandSlugs, accessible by matching UID or platform admins."
     },
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/PlatformAdmin" },
@@ -259,7 +280,11 @@
     },
     "/brands/{brandSlug}": {
       "schema": { "$ref": "#/entities/BrandStorefront" },
-      "description": "Brand storefront settings, pending/active status, templateId, services/products catalog, and uploaded logo/catalog R2 URLs."
+      "description": "Brand storefront settings, teamMembers/adminUids, templateId, services/products catalog, and R2 URLs."
+    },
+    "/brands/{brandSlug}/invites/{inviteEmail}": {
+      "schema": { "$ref": "#/entities/BrandTeamInvite" },
+      "description": "Pending and accepted team invitations keyed by normalized lowercase email."
     },
     "/brands/{brandSlug}/media/{mediaId}": {
       "schema": { "$ref": "#/entities/BrandMedia" },
