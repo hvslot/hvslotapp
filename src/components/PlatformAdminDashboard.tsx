@@ -238,7 +238,7 @@ export function PlatformAdminDashboard({
     const unsubThreads = subscribeToAdminChatThreads((threads) => {
       setAdminLiveThreads(threads);
       setAdminUnreadChatCount(
-        threads.filter((t) => t.unreadForStaff || t.needsHumanReply).length
+        threads.filter((t) => t.unreadForStaff || t.unreadByAdmin || t.needsHumanReply).length
       );
     });
     const unsubNotifs = subscribeToAdminNotifications((items) => {
@@ -2124,6 +2124,8 @@ export function PlatformAdminDashboard({
                   brandDoc={fallbackDoc}
                   brandDocsMap={brandDocuments}
                   isPlatformAdminMode
+                  currentUserRole="platform_admin"
+                  currentUserName={adminName || adminEmail || 'Platform Admin'}
                   initialThreadId={adminFocusedThreadId}
                   bookings={bookings}
                   onThreadsUpdated={setAdminUnreadChatCount}

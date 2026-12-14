@@ -322,8 +322,11 @@ export interface BrandUpdatePost {
   updatedAt: string;
 }
 
+export type ChatMessageSenderRole = 'guest' | 'bot' | 'owner' | 'admin' | 'staff';
+
 export interface GuestChatThread {
   id: string;
+  threadId?: string;
   brandSlug: string;
   ownerUid?: string;
   guestSessionUid: string;
@@ -333,10 +336,13 @@ export interface GuestChatThread {
   bookingCode?: string;
   status: 'open' | 'resolved';
   unreadForStaff: boolean;
+  unreadByAdmin?: boolean;
   needsHumanReply?: boolean;
   agentPaused?: boolean;
   lang?: LangCode;
+  lastMessage?: string;
   lastMessagePreview: string;
+  lastSenderRole?: ChatMessageSenderRole;
   lastMessageAt: string;
   createdAt: string;
   updatedAt: string;
@@ -345,6 +351,8 @@ export interface GuestChatThread {
 export interface GuestChatThreadMessage {
   id: string;
   sender: 'guest' | 'bot' | 'staff';
+  senderRole?: ChatMessageSenderRole;
+  senderName?: string;
   text: string;
   authorUid?: string;
   createdAt: string;
@@ -358,7 +366,7 @@ export interface BrandNotificationRecord {
   guestName: string;
   guestContact?: string;
   messagePreview: string;
-  type: 'new_message' | 'escalation' | 'booking_alert';
+  type: 'chat_alert' | 'new_message' | 'escalation' | 'booking_alert';
   read: boolean;
   createdAt: string;
 }

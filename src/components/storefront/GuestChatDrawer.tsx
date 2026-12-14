@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Loader2,
   MessageCircle,
   Phone,
+  RefreshCw,
   Search,
   Send,
   ShieldCheck,
@@ -20,7 +22,7 @@ import {
 import {
   ensureGuestChatThread,
   escalateChatThreadToStaff,
-  getLocalGuestThreadState,
+  normalizeBrandSlug,
   sendGeminiChatTurn,
   subscribeToThreadMessages,
 } from '../../services/chatService';
@@ -107,6 +109,9 @@ export function GuestChatDrawer({
   const [escalatedNotice, setEscalatedNotice] = useState(false);
   const [agentPaused, setAgentPaused] = useState(false);
   const [escalating, setEscalating] = useState(false);
+  const [chatError, setChatError] = useState('');
+  const [pendingRetryText, setPendingRetryText] = useState<string | null>(null);
+  const [initRetryNonce, setInitRetryNonce] = useState(0);
 
   // Privacy-hardened HVS-XXXXXX Lookup (code + phone last 4 digits)
   const [lookupInput, setLookupInput] = useState(initialBookingCode);
@@ -117,6 +122,7 @@ export function GuestChatDrawer({
   const [bookingMsgInput, setBookingMsgInput] = useState('');
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const normalizedSlug = normalizeBrandSlug(brandDoc.brandSlug);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -136,36 +142,46 @@ export function GuestChatDrawer({
     let unsub: (() => void) | null = null;
 
     setThreadLoading(true);
-    const localState = getLocalGuestThreadState(brandDoc.brandSlug);
-    if (localState) {
-      setThreadId(localState.threadId);
-      setMessages(localState.messages);
-      setEscalatedNotice(Boolean(localState.thread.needsHumanReply));
-      setAgentPaused(Boolean(localState.thread.agentPaused));
-      if (localState.thread.guestName && localState.thread.guestName !== 'Guest Visitor') {
-        setGuestName(localState.thread.guestName);
-      }
-      if (localState.thread.guestContact) {
-        setGuestPhone(localState.thread.guestContact);
-      }
-    }
+    setChatError('');
 
     ensureGuestChatThread({
       brandDoc,
       bookingCode: verifiedBooking?.code || initialBookingCode || undefined,
       lang,
     })
-      .then((state) => {
+      .then(({ threadId: resolvedThreadId, thread, initialMessages }) => {
         if (cancelled) return;
-        setThreadId(state.threadId);
-        setMessages(state.messages);
-        setEscalatedNotice(Boolean(state.thread.needsHumanReply));
-        setAgentPaused(Boolean(state.thread.agentPaused));
-        unsub = subscribeToThreadMessages(brandDoc.brandSlug, state.threadId, (remoteMsgs) => {
-          if (remoteMsgs.length > 0) {
+        setThreadId(resolvedThreadId);
+        if (initialMessages.length > 0) {
+          setMessages(initialMessages);
+        }
+        setEscalatedNotice(Boolean(thread.needsHumanReply));
+        setAgentPaused(Boolean(thread.agentPaused));
+        if (thread.guestName && thread.guestName !== 'Website Guest' && thread.guestName !== 'Guest Visitor') {
+          setGuestName((prev) => prev || thread.guestName);
+        }
+        if (thread.guestContact) {
+          setGuestPhone((prev) => prev || thread.guestContact);
+        }
+        unsub = subscribeToThreadMessages(
+          normalizedSlug,
+          resolvedThreadId,
+          (remoteMsgs) => {
             setMessages(remoteMsgs);
+            setChatError('');
+          },
+          (err) => {
+            setChatError(err.message);
           }
-        });
+        );
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setChatError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load live chat history. Please tap Retry.'
+        );
       })
       .finally(() => {
         if (!cancelled) setThreadLoading(false);
@@ -175,7 +191,7 @@ export function GuestChatDrawer({
       cancelled = true;
       if (unsub) unsub();
     };
-  }, [open, brandDoc.brandSlug, lang]);
+  }, [open, normalizedSlug, lang, initRetryNonce]);
 
   useEffect(() => {
     if (!open) return;
@@ -222,26 +238,60 @@ export function GuestChatDrawer({
 
   const handleSendLiveChat = async (customText?: string) => {
     const text = (customText ?? chatInput).trim();
-    if (!text || !threadId || thinking) return;
-    if (!customText) setChatInput('');
+    if (!text || thinking) return;
 
-    const optimisticTime = new Date().toISOString();
+    let activeThreadId = threadId;
+    if (!activeThreadId) {
+      setThinking(true);
+      setChatError('');
+      try {
+        const init = await ensureGuestChatThread({
+          brandDoc,
+          guestName: guestName.trim() || undefined,
+          guestContact: guestPhone.trim() || undefined,
+          bookingCode: verifiedBooking?.code || initialBookingCode || undefined,
+          lang,
+        });
+        activeThreadId = init.threadId;
+        setThreadId(init.threadId);
+        if (init.initialMessages.length > 0 && messages.length === 0) {
+          setMessages(init.initialMessages);
+        }
+      } catch (err) {
+        setThinking(false);
+        setPendingRetryText(text);
+        setChatError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to start chat session. Tap Retry to send.'
+        );
+        return;
+      }
+    }
+
+    if (!customText) setChatInput('');
+    setChatError('');
+    setPendingRetryText(null);
+
+    const optimisticId = `optimistic_${Date.now()}`;
     const optimisticUser: GuestChatThreadMessage = {
-      id: `local_${Date.now()}`,
+      id: optimisticId,
       sender: 'guest',
+      senderRole: 'guest',
+      senderName: guestName.trim() || 'Website Guest',
       text,
-      createdAt: optimisticTime,
+      createdAt: new Date().toISOString(),
     };
-    const nextHistory = [...messages, optimisticUser];
-    setMessages(nextHistory);
+    const priorHistory = messages;
+    setMessages([...priorHistory, optimisticUser]);
     setThinking(true);
 
     try {
       const result = await sendGeminiChatTurn({
         brandDoc,
-        threadId,
+        threadId: activeThreadId,
         text,
-        history: messages,
+        history: priorHistory,
         guestName: guestName.trim() || undefined,
         guestContact: guestPhone.trim() || undefined,
         lang,
@@ -258,28 +308,61 @@ export function GuestChatDrawer({
         setSuggestedChips(result.suggestedChips);
       }
 
-      const botReply = result.createdMessages.find((m) => m.sender === 'bot');
-      if (botReply) {
-        setMessages((prev) =>
-          prev.some((m) => m.id === botReply.id) ? prev : [...prev, botReply]
-        );
+      setMessages((prev) => {
+        const withoutOptimistic = prev.filter((m) => m.id !== optimisticId);
+        const merged = [...withoutOptimistic];
+        result.createdMessages.forEach((createdMsg) => {
+          if (!merged.some((m) => m.id === createdMsg.id)) {
+            merged.push(createdMsg);
+          }
+        });
+        return merged;
+      });
+    } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+      setPendingRetryText(text);
+      if (!customText) {
+        setChatInput(text);
       }
+      setChatError(
+        err instanceof Error
+          ? err.message
+          : 'Could not send message. Please tap Retry.'
+      );
     } finally {
       setThinking(false);
     }
   };
 
   const handleTalkToStaff = async () => {
-    if (!threadId || escalating) return;
+    if (escalating) return;
     setEscalating(true);
+    setChatError('');
     try {
+      let activeThreadId = threadId;
+      if (!activeThreadId) {
+        const init = await ensureGuestChatThread({
+          brandDoc,
+          guestName: guestName.trim() || undefined,
+          guestContact: guestPhone.trim() || undefined,
+          lang,
+        });
+        activeThreadId = init.threadId;
+        setThreadId(init.threadId);
+      }
       await escalateChatThreadToStaff({
         brandDoc,
-        threadId,
+        threadId: activeThreadId,
         guestName: guestName.trim() || undefined,
         guestContact: guestPhone.trim() || undefined,
       });
       setEscalatedNotice(true);
+    } catch (err) {
+      setChatError(
+        err instanceof Error
+          ? err.message
+          : 'Could not notify staff right now. Please tap Retry.'
+      );
     } finally {
       setEscalating(false);
     }
@@ -562,6 +645,29 @@ export function GuestChatDrawer({
               </div>
             )}
 
+            {chatError && (
+              <div className="px-3.5 py-2.5 bg-sunburst/25 border-b border-champagne text-xs text-espresso flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-espresso shrink-0" />
+                  <span className="truncate font-semibold">{chatError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (pendingRetryText) {
+                      void handleSendLiveChat(pendingRetryText);
+                    } else {
+                      setInitRetryNonce((n) => n + 1);
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-espresso text-sunburst text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Retry</span>
+                </button>
+              </div>
+            )}
+
             {/* Instant FAQ Suggestions */}
             <div className="px-3.5 py-2 border-b border-champagne/20 flex flex-wrap gap-1.5 bg-white shrink-0">
               {displayedChips.map((chip) => (
@@ -606,11 +712,11 @@ export function GuestChatDrawer({
                             {m.sender === 'bot' ? (
                               <>
                                 <Sparkles className="w-3 h-3" />
-                                <span>{t.chat.aiBadge}</span>
+                                <span>{m.senderName || t.chat.aiBadge}</span>
                               </>
                             ) : (
                               <span>
-                                {brandDoc.businessName} · {t.chat.staffBadge}
+                                {m.senderName || brandDoc.businessName} · {t.chat.staffBadge}
                               </span>
                             )}
                           </div>

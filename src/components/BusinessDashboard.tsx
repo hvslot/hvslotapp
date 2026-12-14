@@ -244,7 +244,7 @@ export function BusinessDashboard({
     const unsubThreads = subscribeToBrandChatThreads(business.brand, (threads) => {
       setLiveThreads(threads);
       setUnreadChatThreadsCount(
-        threads.filter((t) => t.unreadForStaff || t.needsHumanReply).length
+        threads.filter((t) => t.unreadForStaff || t.unreadByAdmin || t.needsHumanReply).length
       );
     });
     const unsubNotifs = subscribeToBrandNotifications(business.brand, (items) => {
@@ -372,6 +372,16 @@ export function BusinessDashboard({
   const unreadBookingsCount = brandBookings.filter((b) => b.unreadForStaff).length;
   const pendingReviewsCount = brandReviews.filter((r) => !r.approved).length;
   const slugPreview = setBizSlug || 'your-brand';
+  const normalizedSavedModes = [...brandDoc.enabledModes].sort().join(',');
+  const normalizedCurrentModes = [...enabledModes].sort().join(',');
+  const settingsDirty =
+    !isStaffRole &&
+    (setBizName.trim() !== (business.businessName || '').trim() ||
+      (canEditBrandSlug && sanitizeSlug(setBizSlug, true) !== business.brand) ||
+      setBizCat !== business.category ||
+      setBizWa.trim() !== (business.whatsapp || '').trim() ||
+      setBizEmail.trim() !== (business.email || '').trim() ||
+      normalizedCurrentModes !== normalizedSavedModes);
 
   const openBookingDetail = (booking: BookingRecord) => {
     setSelectedCode(booking.code);
@@ -484,7 +494,7 @@ export function BusinessDashboard({
       activeTab={activeTab}
       onChangeTab={setActiveTab}
       unreadBookingsCount={unreadBookingsCount}
-      unreadChatCount={unreadChatThreadsCount + unreadBookingsCount}
+      unreadChatCount={unreadChatThreadsCount}
       pendingReviewsCount={pendingReviewsCount}
       subdomainStatus={brandDoc.status}
       currentBrandRole={resolvedRole}
@@ -892,6 +902,8 @@ export function BusinessDashboard({
       {activeTab === 'chat' && (
         <LiveChatInboxPanel
           brandDoc={brandDoc}
+          currentUserRole={resolvedRole}
+          currentUserName={currentUserEmail || business.businessName}
           bookings={brandBookings}
           initialThreadId={focusedThreadId}
           onOpenBookingDrawer={(booking) => openBookingDetail(booking)}
@@ -1128,7 +1140,7 @@ export function BusinessDashboard({
 
       {/* TAB 7: BRAND SETTINGS */}
       {activeTab === 'settings' && (
-        <div className="space-y-4">
+        <div className="space-y-4 pb-24 lg:pb-0">
           {isStaffRole && (
             <div className="rounded-2xl bg-sunburst/25 border border-champagne px-4 py-3 text-xs text-espresso font-medium">
               <strong>Read-Only View (Staff Role):</strong> Business settings and booking modes are managed by a{' '}
@@ -1138,6 +1150,7 @@ export function BusinessDashboard({
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           <form
+            id="business-settings-form"
             onSubmit={handleSaveSettings}
             className="lg:col-span-7 bg-white rounded-2xl border border-champagne/60 p-5 space-y-4"
           >
@@ -1350,6 +1363,39 @@ export function BusinessDashboard({
           readOnly={isStaffRole}
           onSaveBrandDocumentPatch={onSaveBrandDocumentPatch}
         />
+
+          {/* Sticky Mobile Save Settings Bar (< 1024px) */}
+          {!isStaffRole && (
+            <div className="no-print lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-[#E5E2DC] px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] flex items-center justify-between gap-3 shadow-lg">
+              <div className="min-w-0 text-xs">
+                {settingsFeedback ? (
+                  <span
+                    className={`font-bold truncate block ${
+                      settingsFeedback.ok ? 'text-champagne' : 'text-espresso'
+                    }`}
+                  >
+                    {settingsFeedback.text}
+                  </span>
+                ) : (
+                  <span
+                    className={
+                      settingsDirty ? 'font-bold text-espresso' : 'font-medium text-slate'
+                    }
+                  >
+                    {settingsDirty ? 'Unsaved changes' : 'All changes saved'}
+                  </span>
+                )}
+              </div>
+              <button
+                type="submit"
+                form="business-settings-form"
+                disabled={savingSettings}
+                className="px-5 min-h-[44px] rounded-xl bg-sunburst hover:brightness-95 text-[#2E1F14] font-bold text-xs whitespace-nowrap shrink-0 shadow-xs transition disabled:opacity-60"
+              >
+                {savingSettings ? 'Saving...' : 'Save Settings'}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1366,7 +1412,11 @@ export function BusinessDashboard({
 
       {/* Persistent Floating Bottom-Right Live Chat Drawer Toggle */}
       {activeTab !== 'chat' && !chatDrawerOpen && (
-        <div className="no-print fixed bottom-5 right-4 z-40 pb-[env(safe-area-inset-bottom)]">
+        <div
+          className={`no-print fixed right-4 z-40 pb-[env(safe-area-inset-bottom)] ${
+            activeTab === 'settings' && !isStaffRole ? 'bottom-24 lg:bottom-5' : 'bottom-5'
+          }`}
+        >
           <button
             type="button"
             onClick={() => setChatDrawerOpen(true)}
@@ -1410,6 +1460,8 @@ export function BusinessDashboard({
             <div className="flex-1 overflow-y-auto p-4">
               <LiveChatInboxPanel
                 brandDoc={brandDoc}
+                currentUserRole={resolvedRole}
+                currentUserName={currentUserEmail || business.businessName}
                 bookings={brandBookings}
                 initialThreadId={focusedThreadId}
                 onOpenBookingDrawer={(booking) => {

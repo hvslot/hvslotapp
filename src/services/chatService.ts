@@ -22,44 +22,55 @@ import {
 import type {
   BrandDocument,
   BrandNotificationRecord,
+  ChatMessageSenderRole,
   GuestChatThread,
   GuestChatThreadMessage,
   LangCode,
   ReconfirmChannel,
 } from '../types/hvslot';
 
-const GUEST_THREAD_LOCAL_KEY = 'hvslot_guest_chat_threads_v1';
+const LEGACY_GUEST_THREAD_LOCAL_KEY = 'hvslot_guest_chat_threads_v1';
 
-interface StoredLocalThreadState {
-  guestSessionUid: string;
-  threadId: string;
-  thread: GuestChatThread;
-  messages: GuestChatThreadMessage[];
+export function normalizeBrandSlug(slug: string): string {
+  return (slug || '').trim().toLowerCase();
 }
 
-function loadAllLocalThreadStates(): Record<string, StoredLocalThreadState> {
+function getThreadIdStorageKey(brandSlug: string): string {
+  return `hvslot_chat_thread_${normalizeBrandSlug(brandSlug)}`;
+}
+
+export function getStoredChatThreadId(brandSlug: string): string | null {
+  const cleanBrand = normalizeBrandSlug(brandSlug);
+  if (!cleanBrand) return null;
   try {
-    const raw = localStorage.getItem(GUEST_THREAD_LOCAL_KEY);
-    if (raw) return JSON.parse(raw) as Record<string, StoredLocalThreadState>;
+    const direct = localStorage.getItem(getThreadIdStorageKey(cleanBrand));
+    if (direct && direct.trim()) return direct.trim();
+    // Migrate ID only (never messages) if present in legacy key
+    const legacyRaw = localStorage.getItem(LEGACY_GUEST_THREAD_LOCAL_KEY);
+    if (legacyRaw) {
+      const parsed = JSON.parse(legacyRaw) as Record<string, { threadId?: string }>;
+      const legacyId = parsed?.[cleanBrand]?.threadId;
+      if (legacyId && legacyId.trim()) {
+        localStorage.setItem(getThreadIdStorageKey(cleanBrand), legacyId.trim());
+        localStorage.removeItem(LEGACY_GUEST_THREAD_LOCAL_KEY);
+        return legacyId.trim();
+      }
+      localStorage.removeItem(LEGACY_GUEST_THREAD_LOCAL_KEY);
+    }
   } catch {
     // Ignore storage restriction
   }
-  return {};
+  return null;
 }
 
-function saveLocalThreadState(key: string, state: StoredLocalThreadState): void {
+export function setStoredChatThreadId(brandSlug: string, threadId: string): void {
+  const cleanBrand = normalizeBrandSlug(brandSlug);
+  if (!cleanBrand || !threadId) return;
   try {
-    const all = loadAllLocalThreadStates();
-    all[key] = state;
-    localStorage.setItem(GUEST_THREAD_LOCAL_KEY, JSON.stringify(all));
+    localStorage.setItem(getThreadIdStorageKey(cleanBrand), threadId);
   } catch {
     // Ignore storage restriction
   }
-}
-
-export function getLocalGuestThreadState(brandSlug: string): StoredLocalThreadState | null {
-  const all = loadAllLocalThreadStates();
-  return all[brandSlug] || null;
 }
 
 function toIsoString(val: unknown): string {
@@ -68,32 +79,79 @@ function toIsoString(val: unknown): string {
   return new Date().toISOString();
 }
 
+function isPermissionDeniedError(err: unknown): boolean {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: string }).code || '').toLowerCase()
+      : '';
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  return code.includes('permission-denied') || msg.includes('insufficient permissions');
+}
+
+function formatChatWriteError(err: unknown, fallback: string): Error {
+  if (isOfflineFirestoreError(err)) {
+    return new Error('You appear to be offline. Check your connection and tap Retry.');
+  }
+  if (isPermissionDeniedError(err)) {
+    return new Error('Chat permission check failed. Tap Retry to refresh your session.');
+  }
+  const message = err instanceof Error ? err.message : String(err || '');
+  return new Error(message || fallback);
+}
+
 function mapChatThreadDoc(
   docSnapId: string,
   d: Record<string, unknown>,
   fallbackBrandSlug?: string
 ): GuestChatThread {
+  const preview = String(d.lastMessage || d.lastMessagePreview || '');
+  const unread = Boolean(d.unreadByAdmin ?? d.unreadForStaff);
+  const rawRole = String(d.lastSenderRole || '');
+  const lastSenderRole: ChatMessageSenderRole | undefined =
+    rawRole === 'guest' ||
+    rawRole === 'bot' ||
+    rawRole === 'owner' ||
+    rawRole === 'admin' ||
+    rawRole === 'staff'
+      ? rawRole
+      : undefined;
+
   return {
-    id: String(d.id || docSnapId),
-    brandSlug: String(d.brandSlug || fallbackBrandSlug || ''),
+    id: String(d.id || d.threadId || docSnapId),
+    threadId: String(d.threadId || d.id || docSnapId),
+    brandSlug: normalizeBrandSlug(String(d.brandSlug || fallbackBrandSlug || '')),
     ownerUid: typeof d.ownerUid === 'string' ? d.ownerUid : undefined,
     guestSessionUid: String(d.guestSessionUid || ''),
-    guestName: String(d.guestName || 'Guest Visitor'),
+    guestName: String(d.guestName || 'Website Guest'),
     guestContact: String(d.guestContact || ''),
     reconfirmChannel: d.reconfirmChannel as ReconfirmChannel | undefined,
     bookingCode: typeof d.bookingCode === 'string' ? d.bookingCode : undefined,
     status: (d.status === 'resolved' ? 'resolved' : 'open') as 'open' | 'resolved',
-    unreadForStaff: Boolean(d.unreadForStaff),
+    unreadForStaff: unread,
+    unreadByAdmin: unread,
     needsHumanReply: Boolean(d.needsHumanReply),
     agentPaused: Boolean(d.agentPaused),
     lang: (['en', 'vi', 'ko', 'ja'].includes(String(d.lang || ''))
       ? String(d.lang)
       : undefined) as LangCode | undefined,
-    lastMessagePreview: String(d.lastMessagePreview || ''),
-    lastMessageAt: toIsoString(d.lastMessageAt || d.updatedAt),
+    lastMessage: preview,
+    lastMessagePreview: preview,
+    lastSenderRole,
+    lastMessageAt: toIsoString(d.lastMessageAt || d.updatedAt || d.createdAt),
     createdAt: toIsoString(d.createdAt),
-    updatedAt: toIsoString(d.updatedAt),
+    updatedAt: toIsoString(d.updatedAt || d.lastMessageAt || d.createdAt),
   };
+}
+
+function sortChatThreads(items: GuestChatThread[]): GuestChatThread[] {
+  return [...items].sort((a, b) => {
+    if (Boolean(a.needsHumanReply) !== Boolean(b.needsHumanReply)) {
+      return a.needsHumanReply ? -1 : 1;
+    }
+    const timeA = a.lastMessageAt || a.updatedAt || a.createdAt || '';
+    const timeB = b.lastMessageAt || b.updatedAt || b.createdAt || '';
+    return timeB.localeCompare(timeA);
+  });
 }
 
 function mapNotificationDoc(
@@ -101,15 +159,20 @@ function mapNotificationDoc(
   d: Record<string, unknown>,
   fallbackBrandSlug?: string
 ): BrandNotificationRecord {
-  const rawType = String(d.type || 'new_message');
+  const rawType = String(d.type || 'chat_alert');
   const type: BrandNotificationRecord['type'] =
-    rawType === 'escalation' || rawType === 'booking_alert' ? rawType : 'new_message';
+    rawType === 'chat_alert' ||
+    rawType === 'escalation' ||
+    rawType === 'booking_alert' ||
+    rawType === 'new_message'
+      ? rawType
+      : 'chat_alert';
   return {
     id: String(d.id || docSnapId),
-    brandSlug: String(d.brandSlug || fallbackBrandSlug || ''),
+    brandSlug: normalizeBrandSlug(String(d.brandSlug || fallbackBrandSlug || '')),
     ownerUid: typeof d.ownerUid === 'string' ? d.ownerUid : undefined,
     threadId: String(d.threadId || ''),
-    guestName: String(d.guestName || 'Guest Visitor'),
+    guestName: String(d.guestName || 'Website Guest'),
     guestContact: typeof d.guestContact === 'string' ? d.guestContact : undefined,
     messagePreview: String(d.messagePreview || ''),
     type,
@@ -229,6 +292,77 @@ export function buildInstantBotReply(
   return null;
 }
 
+async function upsertParentThreadDoc(params: {
+  brandDoc: BrandDocument;
+  threadId: string;
+  guestName?: string;
+  guestContact?: string;
+  reconfirmChannel?: ReconfirmChannel;
+  bookingCode?: string;
+  lang?: LangCode;
+  patch: Record<string, unknown>;
+  fallbackLastMessage?: string;
+  fallbackSenderRole?: ChatMessageSenderRole;
+}): Promise<void> {
+  const brandSlug = normalizeBrandSlug(params.brandDoc.brandSlug);
+  const threadRef = doc(db, 'brands', brandSlug, 'chatThreads', params.threadId);
+  const uid = auth.currentUser?.uid || '';
+
+  let exists = false;
+  try {
+    const snap = await getDoc(threadRef);
+    exists = snap.exists();
+  } catch (err) {
+    if (!isPermissionDeniedError(err)) {
+      throw err;
+    }
+    exists = false;
+  }
+
+  if (!exists) {
+    const cleanGuestName = (params.guestName || 'Website Guest').trim().slice(0, 100) || 'Website Guest';
+    const cleanContact = (params.guestContact || '').trim().slice(0, 80);
+    const preview = String(params.fallbackLastMessage || '').slice(0, 500);
+    await setDoc(
+      threadRef,
+      {
+        id: params.threadId,
+        threadId: params.threadId,
+        brandSlug,
+        ...(params.brandDoc.ownerUid ? { ownerUid: params.brandDoc.ownerUid } : {}),
+        guestSessionUid: uid,
+        guestName: cleanGuestName,
+        guestContact: cleanContact,
+        ...(params.reconfirmChannel ? { reconfirmChannel: params.reconfirmChannel } : {}),
+        ...(params.bookingCode ? { bookingCode: params.bookingCode.slice(0, 24) } : {}),
+        status: 'open',
+        unreadForStaff: false,
+        unreadByAdmin: false,
+        needsHumanReply: false,
+        agentPaused: false,
+        ...(params.lang ? { lang: params.lang } : {}),
+        ...(preview ? { lastMessage: preview, lastMessagePreview: preview } : {}),
+        ...(params.fallbackSenderRole ? { lastSenderRole: params.fallbackSenderRole } : {}),
+        lastMessageAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        ...params.patch,
+      },
+      { merge: true }
+    );
+    return;
+  }
+
+  await setDoc(
+    threadRef,
+    {
+      ...params.patch,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+}
+
 export async function ensureGuestChatThread(params: {
   brandDoc: BrandDocument;
   guestName?: string;
@@ -236,117 +370,167 @@ export async function ensureGuestChatThread(params: {
   reconfirmChannel?: ReconfirmChannel;
   bookingCode?: string;
   lang?: LangCode;
-}): Promise<StoredLocalThreadState> {
+}): Promise<{ threadId: string; thread: GuestChatThread; initialMessages: GuestChatThreadMessage[] }> {
   const { brandDoc } = params;
-  const brandSlug = brandDoc.brandSlug;
+  const brandSlug = normalizeBrandSlug(brandDoc.brandSlug);
   const lang: LangCode = params.lang || 'en';
-  const existingLocal = getLocalGuestThreadState(brandSlug);
-  const anonUid = await ensureGuestAnonymousAuth();
-  const effectiveUid =
-    anonUid || existingLocal?.guestSessionUid || `local_${Math.random().toString(36).slice(2, 10)}`;
-  const canReuseLocalThread =
-    Boolean(existingLocal?.threadId) &&
-    (!anonUid || !existingLocal?.guestSessionUid || existingLocal.guestSessionUid === anonUid);
-  const threadId = canReuseLocalThread
-    ? existingLocal!.threadId
-    : `thread_${effectiveUid.replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const nowIso = new Date().toISOString();
 
-  const initialWelcome: GuestChatThreadMessage = {
-    id: `bot_welcome_${brandSlug}`,
-    sender: 'bot',
-    text: LOCALIZED_WELCOME[lang](brandDoc.businessName),
-    createdAt: nowIso,
-  };
+  const uid = await ensureGuestAnonymousAuth();
+  if (!uid || !auth.currentUser) {
+    throw new Error('Could not initialize guest chat session. Please check your connection and retry.');
+  }
 
-  const baseThread: GuestChatThread = {
-    id: threadId,
-    brandSlug,
-    ownerUid: brandDoc.ownerUid,
-    guestSessionUid: effectiveUid,
-    guestName: (params.guestName || existingLocal?.thread.guestName || 'Guest Visitor').slice(0, 100),
-    guestContact: (params.guestContact || existingLocal?.thread.guestContact || '').slice(0, 80),
-    reconfirmChannel: params.reconfirmChannel || existingLocal?.thread.reconfirmChannel || 'whatsapp_text',
-    bookingCode: params.bookingCode || existingLocal?.thread.bookingCode || undefined,
-    status: existingLocal?.thread.status || 'open',
-    unreadForStaff: existingLocal?.thread.unreadForStaff ?? false,
-    needsHumanReply: existingLocal?.thread.needsHumanReply ?? false,
-    agentPaused: existingLocal?.thread.agentPaused ?? false,
-    lang: params.lang || existingLocal?.thread.lang || 'en',
-    lastMessagePreview: existingLocal?.thread.lastMessagePreview || initialWelcome.text.slice(0, 200),
-    lastMessageAt: existingLocal?.thread.lastMessageAt || nowIso,
-    createdAt: existingLocal?.thread.createdAt || nowIso,
-    updatedAt: nowIso,
-  };
+  const cleanUid = uid.replace(/[^a-zA-Z0-9_-]/g, '');
+  const storedId = getStoredChatThreadId(brandSlug);
+  let threadId = storedId || `thread_${cleanUid}`;
+  let existingSnapData: Record<string, unknown> | null = null;
 
-  const state: StoredLocalThreadState = {
-    guestSessionUid: effectiveUid,
-    threadId,
-    thread: baseThread,
-    messages: existingLocal?.messages?.length ? existingLocal.messages : [initialWelcome],
-  };
-
-  if (anonUid && auth.currentUser) {
+  if (storedId) {
     try {
-      const threadRef = doc(db, 'brands', brandSlug, 'chatThreads', threadId);
-      const snap = await getDoc(threadRef);
-      if (!snap.exists()) {
-        await setDoc(threadRef, {
-          id: threadId,
-          brandSlug,
-          ...(brandDoc.ownerUid ? { ownerUid: brandDoc.ownerUid } : {}),
-          guestSessionUid: anonUid,
-          guestName: baseThread.guestName,
-          ...(baseThread.guestContact ? { guestContact: baseThread.guestContact } : {}),
-          ...(baseThread.reconfirmChannel ? { reconfirmChannel: baseThread.reconfirmChannel } : {}),
-          ...(baseThread.bookingCode ? { bookingCode: baseThread.bookingCode } : {}),
-          status: 'open',
-          unreadForStaff: false,
-          needsHumanReply: false,
-          agentPaused: false,
-          lang,
-          lastMessagePreview: baseThread.lastMessagePreview.slice(0, 280),
-          lastMessageAt: nowIso,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        await setDoc(
-          doc(db, 'brands', brandSlug, 'chatThreads', threadId, 'messages', initialWelcome.id),
-          {
-            id: initialWelcome.id,
-            sender: 'bot',
-            text: initialWelcome.text.slice(0, 1200),
-            createdAt: serverTimestamp(),
-          }
-        );
-      } else {
-        const remote = mapChatThreadDoc(snap.id, snap.data() as Record<string, unknown>, brandSlug);
-        state.thread = {
-          ...baseThread,
-          ...remote,
-          guestName: params.guestName || remote.guestName,
-          guestContact: params.guestContact || remote.guestContact,
-        };
-        if (params.bookingCode || params.guestName || params.guestContact || params.lang) {
-          await updateDoc(threadRef, {
-            ...(params.guestName ? { guestName: params.guestName.slice(0, 100) } : {}),
-            ...(params.guestContact ? { guestContact: params.guestContact.slice(0, 80) } : {}),
-            ...(params.reconfirmChannel ? { reconfirmChannel: params.reconfirmChannel } : {}),
-            ...(params.bookingCode ? { bookingCode: params.bookingCode.slice(0, 24) } : {}),
-            ...(params.lang ? { lang: params.lang } : {}),
-            updatedAt: serverTimestamp(),
-          });
+      const snap = await getDoc(doc(db, 'brands', brandSlug, 'chatThreads', storedId));
+      if (snap.exists()) {
+        const data = snap.data() as Record<string, unknown>;
+        if (String(data.guestSessionUid || '') !== uid) {
+          // Rotate to a thread owned by the active anonymous session
+          threadId = `thread_${cleanUid}_${Date.now().toString(36)}`;
+        } else {
+          existingSnapData = data;
         }
       }
     } catch (err) {
-      if (!isOfflineFirestoreError(err)) {
-        console.warn('Guest chat Firestore init skipped (using local thread):', err);
+      if (isPermissionDeniedError(err)) {
+        // Stale threadId owned by another anonymous session -> create fresh thread for current UID
+        threadId = `thread_${cleanUid}_${Date.now().toString(36)}`;
+      } else {
+        console.error('Guest chat thread lookup error:', err);
+        throw formatChatWriteError(err, 'Unable to load your live chat history.');
       }
     }
   }
 
-  saveLocalThreadState(brandSlug, state);
-  return state;
+  setStoredChatThreadId(brandSlug, threadId);
+
+  const welcomeText = LOCALIZED_WELCOME[lang](brandDoc.businessName);
+  const welcomeId = `bot_welcome_${brandSlug}`;
+  const nowIso = new Date().toISOString();
+  const initialWelcome: GuestChatThreadMessage = {
+    id: welcomeId,
+    sender: 'bot',
+    senderRole: 'bot',
+    senderName: 'AI Concierge',
+    text: welcomeText,
+    createdAt: nowIso,
+  };
+
+  try {
+    const threadRef = doc(db, 'brands', brandSlug, 'chatThreads', threadId);
+    if (!existingSnapData) {
+      const snap = await getDoc(threadRef);
+      if (snap.exists()) {
+        existingSnapData = snap.data() as Record<string, unknown>;
+      }
+    }
+
+    if (!existingSnapData) {
+      const resolvedName = (params.guestName || 'Website Guest').trim().slice(0, 100) || 'Website Guest';
+      const resolvedContact = (params.guestContact || '').trim().slice(0, 80);
+
+      await setDoc(
+        threadRef,
+        {
+          id: threadId,
+          threadId,
+          brandSlug,
+          ...(brandDoc.ownerUid ? { ownerUid: brandDoc.ownerUid } : {}),
+          guestSessionUid: uid,
+          guestName: resolvedName,
+          guestContact: resolvedContact,
+          reconfirmChannel: params.reconfirmChannel || 'whatsapp_text',
+          ...(params.bookingCode ? { bookingCode: params.bookingCode.slice(0, 24) } : {}),
+          status: 'open',
+          unreadForStaff: false,
+          unreadByAdmin: false,
+          needsHumanReply: false,
+          agentPaused: false,
+          lang,
+          lastMessage: welcomeText.slice(0, 500),
+          lastMessagePreview: welcomeText.slice(0, 500),
+          lastSenderRole: 'bot',
+          lastMessageAt: serverTimestamp(),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      await setDoc(
+        doc(db, 'brands', brandSlug, 'chatThreads', threadId, 'messages', welcomeId),
+        {
+          id: welcomeId,
+          sender: 'bot',
+          senderRole: 'bot',
+          senderName: 'AI Concierge',
+          text: welcomeText.slice(0, 1200),
+          createdAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      const createdThread: GuestChatThread = {
+        id: threadId,
+        threadId,
+        brandSlug,
+        ownerUid: brandDoc.ownerUid,
+        guestSessionUid: uid,
+        guestName: resolvedName,
+        guestContact: resolvedContact,
+        reconfirmChannel: params.reconfirmChannel || 'whatsapp_text',
+        bookingCode: params.bookingCode,
+        status: 'open',
+        unreadForStaff: false,
+        unreadByAdmin: false,
+        needsHumanReply: false,
+        agentPaused: false,
+        lang,
+        lastMessage: welcomeText.slice(0, 500),
+        lastMessagePreview: welcomeText.slice(0, 500),
+        lastSenderRole: 'bot',
+        lastMessageAt: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      return { threadId, thread: createdThread, initialMessages: [initialWelcome] };
+    }
+
+    const remoteThread = mapChatThreadDoc(threadId, existingSnapData, brandSlug);
+    if (params.bookingCode || params.guestName || params.guestContact || params.lang) {
+      await setDoc(
+        threadRef,
+        {
+          threadId,
+          ...(params.guestName ? { guestName: params.guestName.trim().slice(0, 100) } : {}),
+          ...(params.guestContact ? { guestContact: params.guestContact.trim().slice(0, 80) } : {}),
+          ...(params.reconfirmChannel ? { reconfirmChannel: params.reconfirmChannel } : {}),
+          ...(params.bookingCode ? { bookingCode: params.bookingCode.slice(0, 24) } : {}),
+          ...(params.lang ? { lang: params.lang } : {}),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+    return {
+      threadId,
+      thread: {
+        ...remoteThread,
+        guestName: params.guestName?.trim() || remoteThread.guestName,
+        guestContact: params.guestContact?.trim() || remoteThread.guestContact,
+      },
+      initialMessages: [],
+    };
+  } catch (err) {
+    console.error('Guest chat Firestore init failed:', err);
+    throw formatChatWriteError(err, 'Unable to initialize live chat thread.');
+  }
 }
 
 export async function createBrandNotification(params: {
@@ -358,7 +542,7 @@ export async function createBrandNotification(params: {
   messagePreview: string;
   type: BrandNotificationRecord['type'];
 }): Promise<void> {
-  const cleanBrand = params.brandSlug.trim();
+  const cleanBrand = normalizeBrandSlug(params.brandSlug);
   const cleanThreadId = params.threadId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
   if (!cleanBrand || !cleanThreadId) return;
 
@@ -373,7 +557,7 @@ export async function createBrandNotification(params: {
     brandSlug: cleanBrand,
     ...(params.ownerUid ? { ownerUid: params.ownerUid } : {}),
     threadId: cleanThreadId,
-    guestName: (params.guestName || 'Guest Visitor').trim().slice(0, 100) || 'Guest Visitor',
+    guestName: (params.guestName || 'Website Guest').trim().slice(0, 100) || 'Website Guest',
     ...(params.guestContact ? { guestContact: params.guestContact.trim().slice(0, 80) } : {}),
     messagePreview: (params.messagePreview || '').trim().slice(0, 280),
     type: params.type,
@@ -384,9 +568,7 @@ export async function createBrandNotification(params: {
   try {
     await setDoc(doc(db, 'brands', cleanBrand, 'notifications', notifId), payload);
   } catch (err) {
-    if (!isOfflineFirestoreError(err)) {
-      console.warn('Brand notification write skipped:', err);
-    }
+    console.error('Brand notification write failed:', err);
   }
 
   const webhookUrl = (import.meta.env.VITE_NOTIFY_WEBHOOK_URL || '').trim();
@@ -407,21 +589,43 @@ export async function sendGuestChatThreadMessage(params: {
   threadId: string;
   text: string;
   sender?: 'guest' | 'staff';
+  senderRole?: ChatMessageSenderRole;
+  senderName?: string;
   guestName?: string;
   guestContact?: string;
   lang?: LangCode;
   skipBot?: boolean;
 }): Promise<GuestChatThreadMessage[]> {
   const { brandDoc, threadId, text, sender = 'guest' } = params;
-  const brandSlug = brandDoc.brandSlug;
+  const brandSlug = normalizeBrandSlug(brandDoc.brandSlug);
   const trimmed = text.trim().slice(0, 1200);
   if (!trimmed) return [];
+
+  if (sender === 'guest') {
+    const uid = await ensureGuestAnonymousAuth();
+    if (!uid || !auth.currentUser) {
+      throw new Error('Guest authentication failed. Please retry sending your message.');
+    }
+  } else if (!auth.currentUser) {
+    throw new Error('Please sign in to reply as staff.');
+  }
+
+  const resolvedSenderRole: ChatMessageSenderRole =
+    params.senderRole || (sender === 'staff' ? 'staff' : 'guest');
+  const resolvedSenderName = (
+    params.senderName ||
+    (sender === 'staff' ? brandDoc.businessName : params.guestName || 'Website Guest')
+  )
+    .trim()
+    .slice(0, 100);
 
   const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const nowIso = new Date().toISOString();
   const newMsg: GuestChatThreadMessage = {
     id: msgId,
     sender,
+    senderRole: resolvedSenderRole,
+    senderName: resolvedSenderName,
     text: trimmed,
     authorUid: auth.currentUser?.uid,
     createdAt: nowIso,
@@ -435,65 +639,73 @@ export async function sendGuestChatThreadMessage(params: {
     ? {
         id: `bot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         sender: 'bot',
+        senderRole: 'bot',
+        senderName: 'AI Concierge',
         text: botText.slice(0, 1200),
         createdAt: new Date(Date.now() + 250).toISOString(),
       }
     : null;
 
-  const created = [newMsg, ...(botMsg ? [botMsg] : [])];
+  const lastMessageText = (botMsg ? botMsg.text : trimmed).slice(0, 500);
+  const lastRole: ChatMessageSenderRole = botMsg ? 'bot' : resolvedSenderRole;
 
-  const existingLocal = getLocalGuestThreadState(brandSlug);
-  if (existingLocal && existingLocal.threadId === threadId) {
-    saveLocalThreadState(brandSlug, {
-      ...existingLocal,
-      thread: {
-        ...existingLocal.thread,
-        guestName: params.guestName || existingLocal.thread.guestName,
-        guestContact: params.guestContact || existingLocal.thread.guestContact,
-        unreadForStaff: sender === 'guest',
-        ...(sender === 'staff' ? { needsHumanReply: false } : {}),
-        ...(params.lang ? { lang: params.lang } : {}),
-        lastMessagePreview: (botMsg ? botMsg.text : trimmed).slice(0, 280),
-        lastMessageAt: nowIso,
-        updatedAt: nowIso,
-      },
-      messages: [...existingLocal.messages, ...created],
+  try {
+    const threadPatch: Record<string, unknown> = {
+      threadId,
+      ...(params.guestName ? { guestName: params.guestName.trim().slice(0, 100) } : {}),
+      ...(params.guestContact ? { guestContact: params.guestContact.trim().slice(0, 80) } : {}),
+      ...(params.lang ? { lang: params.lang } : {}),
+      unreadForStaff: sender === 'guest',
+      unreadByAdmin: sender === 'guest',
+      ...(sender === 'staff'
+        ? {
+            agentPaused: true,
+            needsHumanReply: false,
+          }
+        : {}),
+      status: 'open',
+      lastMessage: lastMessageText,
+      lastMessagePreview: lastMessageText,
+      lastSenderRole: lastRole,
+      lastMessageAt: serverTimestamp(),
+    };
+
+    // Always create/merge the parent thread doc before writing subcollection messages
+    await upsertParentThreadDoc({
+      brandDoc,
+      threadId,
+      guestName: params.guestName,
+      guestContact: params.guestContact,
+      lang: params.lang,
+      patch: threadPatch,
+      fallbackLastMessage: lastMessageText,
+      fallbackSenderRole: lastRole,
     });
-  }
 
-  if (auth.currentUser) {
-    try {
-      const msgCol = collection(db, 'brands', brandSlug, 'chatThreads', threadId, 'messages');
-      await setDoc(doc(msgCol, newMsg.id), {
-        id: newMsg.id,
-        sender: newMsg.sender,
-        text: newMsg.text,
-        authorUid: auth.currentUser.uid,
+    const msgCol = collection(db, 'brands', brandSlug, 'chatThreads', threadId, 'messages');
+    await setDoc(doc(msgCol, newMsg.id), {
+      id: newMsg.id,
+      sender: newMsg.sender,
+      senderRole: resolvedSenderRole,
+      senderName: resolvedSenderName,
+      text: newMsg.text,
+      authorUid: auth.currentUser!.uid,
+      createdAt: serverTimestamp(),
+    });
+
+    if (botMsg) {
+      await setDoc(doc(msgCol, botMsg.id), {
+        id: botMsg.id,
+        sender: 'bot',
+        senderRole: 'bot',
+        senderName: 'AI Concierge',
+        text: botMsg.text,
         createdAt: serverTimestamp(),
       });
-      if (botMsg) {
-        await setDoc(doc(msgCol, botMsg.id), {
-          id: botMsg.id,
-          sender: 'bot',
-          text: botMsg.text,
-          createdAt: serverTimestamp(),
-        });
-      }
-      await updateDoc(doc(db, 'brands', brandSlug, 'chatThreads', threadId), {
-        ...(params.guestName ? { guestName: params.guestName.slice(0, 100) } : {}),
-        ...(params.guestContact ? { guestContact: params.guestContact.slice(0, 80) } : {}),
-        ...(params.lang ? { lang: params.lang } : {}),
-        unreadForStaff: sender === 'guest',
-        ...(sender === 'staff' ? { needsHumanReply: false } : {}),
-        lastMessagePreview: (botMsg ? botMsg.text : trimmed).slice(0, 280),
-        lastMessageAt: nowIso,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      if (!isOfflineFirestoreError(err)) {
-        console.warn('Firestore chat message write failed:', err);
-      }
     }
+  } catch (err) {
+    console.error('Firestore chat message write failed:', err);
+    throw formatChatWriteError(err, 'Failed to save message to live chat.');
   }
 
   if (sender === 'guest') {
@@ -501,14 +713,14 @@ export async function sendGuestChatThreadMessage(params: {
       brandSlug,
       ownerUid: brandDoc.ownerUid,
       threadId,
-      guestName: params.guestName || existingLocal?.thread.guestName || 'Guest Visitor',
-      guestContact: params.guestContact || existingLocal?.thread.guestContact,
+      guestName: params.guestName || 'Website Guest',
+      guestContact: params.guestContact,
       messagePreview: trimmed,
-      type: 'new_message',
+      type: 'chat_alert',
     });
   }
 
-  return created;
+  return [newMsg, ...(botMsg ? [botMsg] : [])];
 }
 
 export async function sendGeminiChatTurn(params: {
@@ -527,15 +739,25 @@ export async function sendGeminiChatTurn(params: {
   agentPaused: boolean;
 }> {
   const { brandDoc, threadId, text, history, lang } = params;
-  const brandSlug = brandDoc.brandSlug;
+  const brandSlug = normalizeBrandSlug(brandDoc.brandSlug);
   const trimmed = text.trim().slice(0, 1200);
   if (!trimmed) {
-    return { createdMessages: [], suggestedChips: [], escalated: false, agentPaused: Boolean(params.agentPaused) };
+    return {
+      createdMessages: [],
+      suggestedChips: [],
+      escalated: false,
+      agentPaused: Boolean(params.agentPaused),
+    };
+  }
+
+  const uid = await ensureGuestAnonymousAuth();
+  if (!uid || !auth.currentUser) {
+    throw new Error('Could not connect guest chat session. Tap Retry to try again.');
   }
 
   // Ensure remote pause status is respected
   let isPaused = Boolean(params.agentPaused);
-  if (auth.currentUser && !isPaused) {
+  if (!isPaused) {
     try {
       const snap = await getDoc(doc(db, 'brands', brandSlug, 'chatThreads', threadId));
       if (snap.exists() && snap.data()?.agentPaused === true) {
@@ -552,6 +774,8 @@ export async function sendGeminiChatTurn(params: {
     threadId,
     text: trimmed,
     sender: 'guest',
+    senderRole: 'guest',
+    senderName: params.guestName || 'Website Guest',
     guestName: params.guestName,
     guestContact: params.guestContact,
     lang,
@@ -621,52 +845,43 @@ export async function sendGeminiChatTurn(params: {
   const botMsg: GuestChatThreadMessage = {
     id: `bot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     sender: 'bot',
+    senderRole: 'bot',
+    senderName: 'AI Concierge',
     text: botReplyText.slice(0, 1200),
     createdAt: new Date(Date.now() + 200).toISOString(),
   };
 
-  const nowIso = new Date().toISOString();
-  const existingLocal = getLocalGuestThreadState(brandSlug);
-  if (existingLocal && existingLocal.threadId === threadId) {
-    saveLocalThreadState(brandSlug, {
-      ...existingLocal,
-      thread: {
-        ...existingLocal.thread,
-        needsHumanReply: shouldEscalate || existingLocal.thread.needsHumanReply,
+  try {
+    await setDoc(
+      doc(db, 'brands', brandSlug, 'chatThreads', threadId, 'messages', botMsg.id),
+      {
+        id: botMsg.id,
+        sender: 'bot',
+        senderRole: 'bot',
+        senderName: 'AI Concierge',
+        text: botMsg.text,
+        createdAt: serverTimestamp(),
+      }
+    );
+    await setDoc(
+      doc(db, 'brands', brandSlug, 'chatThreads', threadId),
+      {
+        threadId,
         unreadForStaff: true,
-        lang,
-        lastMessagePreview: botMsg.text.slice(0, 280),
-        lastMessageAt: nowIso,
-        updatedAt: nowIso,
-      },
-      messages: [...existingLocal.messages, botMsg],
-    });
-  }
-
-  if (auth.currentUser) {
-    try {
-      await setDoc(
-        doc(db, 'brands', brandSlug, 'chatThreads', threadId, 'messages', botMsg.id),
-        {
-          id: botMsg.id,
-          sender: 'bot',
-          text: botMsg.text,
-          createdAt: serverTimestamp(),
-        }
-      );
-      await updateDoc(doc(db, 'brands', brandSlug, 'chatThreads', threadId), {
-        unreadForStaff: true,
+        unreadByAdmin: true,
         ...(shouldEscalate ? { needsHumanReply: true } : {}),
         lang,
-        lastMessagePreview: botMsg.text.slice(0, 280),
-        lastMessageAt: nowIso,
+        lastMessage: botMsg.text.slice(0, 500),
+        lastMessagePreview: botMsg.text.slice(0, 500),
+        lastSenderRole: 'bot',
+        lastMessageAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      if (!isOfflineFirestoreError(err)) {
-        console.warn('Bot reply Firestore write skipped:', err);
-      }
-    }
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.error('Bot reply Firestore write failed:', err);
+    throw formatChatWriteError(err, 'Unable to save assistant response.');
   }
 
   if (shouldEscalate) {
@@ -674,10 +889,10 @@ export async function sendGeminiChatTurn(params: {
       brandSlug,
       ownerUid: brandDoc.ownerUid,
       threadId,
-      guestName: params.guestName || existingLocal?.thread.guestName || 'Guest Visitor',
-      guestContact: params.guestContact || existingLocal?.thread.guestContact,
+      guestName: params.guestName || 'Website Guest',
+      guestContact: params.guestContact,
       messagePreview: `Human reply requested: ${trimmed}`,
-      type: 'escalation',
+      type: 'chat_alert',
     });
   }
 
@@ -697,45 +912,43 @@ export async function escalateChatThreadToStaff(params: {
   reason?: string;
 }): Promise<void> {
   const { brandDoc, threadId } = params;
-  const brandSlug = brandDoc.brandSlug;
-  const nowIso = new Date().toISOString();
-
-  const existingLocal = getLocalGuestThreadState(brandSlug);
-  if (existingLocal && existingLocal.threadId === threadId) {
-    saveLocalThreadState(brandSlug, {
-      ...existingLocal,
-      thread: {
-        ...existingLocal.thread,
-        needsHumanReply: true,
-        unreadForStaff: true,
-        updatedAt: nowIso,
-      },
-    });
+  const brandSlug = normalizeBrandSlug(brandDoc.brandSlug);
+  const uid = await ensureGuestAnonymousAuth();
+  if (!uid || !auth.currentUser) {
+    throw new Error('Could not connect chat session to notify staff.');
   }
 
-  if (auth.currentUser) {
-    try {
-      await updateDoc(doc(db, 'brands', brandSlug, 'chatThreads', threadId), {
+  try {
+    await upsertParentThreadDoc({
+      brandDoc,
+      threadId,
+      guestName: params.guestName,
+      guestContact: params.guestContact,
+      patch: {
+        threadId,
+        ...(params.guestName ? { guestName: params.guestName.trim().slice(0, 100) } : {}),
+        ...(params.guestContact ? { guestContact: params.guestContact.trim().slice(0, 80) } : {}),
         needsHumanReply: true,
         unreadForStaff: true,
+        unreadByAdmin: true,
         status: 'open',
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      if (!isOfflineFirestoreError(err)) {
-        console.warn('Escalate thread failed:', err);
-      }
-    }
+      },
+      fallbackLastMessage: params.reason || 'Visitor requested direct human staff assistance.',
+      fallbackSenderRole: 'guest',
+    });
+  } catch (err) {
+    console.error('Escalate thread failed:', err);
+    throw formatChatWriteError(err, 'Failed to alert staff. Please tap Retry.');
   }
 
   await createBrandNotification({
     brandSlug,
     ownerUid: brandDoc.ownerUid,
     threadId,
-    guestName: params.guestName || existingLocal?.thread.guestName || 'Guest Visitor',
-    guestContact: params.guestContact || existingLocal?.thread.guestContact,
+    guestName: params.guestName || 'Website Guest',
+    guestContact: params.guestContact,
     messagePreview: params.reason || 'Visitor requested direct human staff assistance.',
-    type: 'escalation',
+    type: 'chat_alert',
   });
 }
 
@@ -744,43 +957,61 @@ export async function toggleThreadAgentPaused(
   threadId: string,
   agentPaused: boolean
 ): Promise<void> {
-  if (!auth.currentUser) return;
+  const cleanBrand = normalizeBrandSlug(brandSlug);
+  if (!auth.currentUser || !cleanBrand || !threadId) return;
   try {
-    await updateDoc(doc(db, 'brands', brandSlug, 'chatThreads', threadId), {
-      agentPaused,
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, 'brands', cleanBrand, 'chatThreads', threadId),
+      {
+        agentPaused,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
   } catch (err) {
-    console.warn('Toggle AI agent pause failed:', err);
+    console.error('Toggle AI agent pause failed:', err);
+    throw formatChatWriteError(err, 'Could not update AI concierge pause state.');
   }
 }
 
 export function subscribeToThreadMessages(
   brandSlug: string,
   threadId: string,
-  onMessages: (msgs: GuestChatThreadMessage[]) => void
+  onMessages: (msgs: GuestChatThreadMessage[]) => void,
+  onError?: (error: Error) => void
 ): () => void {
-  if (!auth.currentUser) {
-    const local = getLocalGuestThreadState(brandSlug);
-    if (local && local.threadId === threadId) {
-      onMessages(local.messages);
-    }
+  const cleanBrand = normalizeBrandSlug(brandSlug);
+  if (!auth.currentUser || !cleanBrand || !threadId) {
     return () => {};
   }
 
   const q = query(
-    collection(db, 'brands', brandSlug, 'chatThreads', threadId, 'messages'),
+    collection(db, 'brands', cleanBrand, 'chatThreads', threadId, 'messages'),
     orderBy('createdAt', 'asc'),
-    limit(100)
+    limit(150)
   );
   return onSnapshot(
     q,
     (snap) => {
       const msgs: GuestChatThreadMessage[] = snap.docs.map((docSnap) => {
         const d = docSnap.data() as Record<string, unknown>;
+        const rawSender = String(d.sender || 'guest');
+        const sender: GuestChatThreadMessage['sender'] =
+          rawSender === 'bot' || rawSender === 'staff' ? rawSender : 'guest';
+        const rawRole = String(d.senderRole || rawSender);
+        const senderRole: ChatMessageSenderRole =
+          rawRole === 'guest' ||
+          rawRole === 'bot' ||
+          rawRole === 'owner' ||
+          rawRole === 'admin' ||
+          rawRole === 'staff'
+            ? rawRole
+            : sender;
         return {
           id: String(d.id || docSnap.id),
-          sender: (d.sender || 'guest') as GuestChatThreadMessage['sender'],
+          sender,
+          senderRole,
+          senderName: typeof d.senderName === 'string' ? d.senderName : undefined,
           text: String(d.text || ''),
           authorUid: typeof d.authorUid === 'string' ? d.authorUid : undefined,
           createdAt: toIsoString(d.createdAt),
@@ -790,53 +1021,59 @@ export function subscribeToThreadMessages(
     },
     (err) => {
       if (!isOfflineFirestoreError(err)) {
-        console.warn('Chat thread subscription fallback:', err);
+        console.error('Chat thread messages listener error:', err);
       }
+      onError?.(formatChatWriteError(err, 'Live chat sync interrupted.'));
     }
   );
 }
 
 export function subscribeToBrandChatThreads(
   brandSlug: string,
-  onThreads: (threads: GuestChatThread[]) => void
+  onThreads: (threads: GuestChatThread[]) => void,
+  onError?: (error: Error) => void
 ): () => void {
-  if (!auth.currentUser || !brandSlug) return () => {};
-  const q = query(collection(db, 'brands', brandSlug, 'chatThreads'), limit(80));
+  const cleanBrand = normalizeBrandSlug(brandSlug);
+  if (!auth.currentUser || !cleanBrand) return () => {};
+  const q = query(collection(db, 'brands', cleanBrand, 'chatThreads'), limit(100));
   return onSnapshot(
     q,
     (snap) => {
-      const items = snap.docs
-        .map((docSnap) =>
-          mapChatThreadDoc(docSnap.id, docSnap.data() as Record<string, unknown>, brandSlug)
+      const items = sortChatThreads(
+        snap.docs.map((docSnap) =>
+          mapChatThreadDoc(docSnap.id, docSnap.data() as Record<string, unknown>, cleanBrand)
         )
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      );
       onThreads(items);
     },
     (err) => {
       if (!isOfflineFirestoreError(err)) {
-        console.warn('Brand chat threads listener error:', err);
+        console.error('Brand chat threads listener error:', err);
       }
+      onError?.(formatChatWriteError(err, 'Could not subscribe to brand chat threads.'));
     }
   );
 }
 
 export function subscribeToAdminChatThreads(
-  onThreads: (threads: GuestChatThread[]) => void
+  onThreads: (threads: GuestChatThread[]) => void,
+  onError?: (error: Error) => void
 ): () => void {
   if (!auth.currentUser) return () => {};
   const q = query(collectionGroup(db, 'chatThreads'), limit(120));
   return onSnapshot(
     q,
     (snap) => {
-      const items = snap.docs
-        .map((docSnap) => mapChatThreadDoc(docSnap.id, docSnap.data() as Record<string, unknown>))
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      const items = sortChatThreads(
+        snap.docs.map((docSnap) => mapChatThreadDoc(docSnap.id, docSnap.data() as Record<string, unknown>))
+      );
       onThreads(items);
     },
     (err) => {
       if (!isOfflineFirestoreError(err)) {
-        console.warn('Admin collectionGroup chatThreads listener error:', err);
+        console.error('Admin collectionGroup chatThreads listener error:', err);
       }
+      onError?.(formatChatWriteError(err, 'Could not subscribe to platform chat threads.'));
     }
   );
 }
@@ -845,21 +1082,22 @@ export function subscribeToBrandNotifications(
   brandSlug: string,
   onNotifications: (items: BrandNotificationRecord[]) => void
 ): () => void {
-  if (!auth.currentUser || !brandSlug) return () => {};
-  const q = query(collection(db, 'brands', brandSlug, 'notifications'), limit(40));
+  const cleanBrand = normalizeBrandSlug(brandSlug);
+  if (!auth.currentUser || !cleanBrand) return () => {};
+  const q = query(collection(db, 'brands', cleanBrand, 'notifications'), limit(40));
   return onSnapshot(
     q,
     (snap) => {
       const items = snap.docs
         .map((docSnap) =>
-          mapNotificationDoc(docSnap.id, docSnap.data() as Record<string, unknown>, brandSlug)
+          mapNotificationDoc(docSnap.id, docSnap.data() as Record<string, unknown>, cleanBrand)
         )
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       onNotifications(items);
     },
     (err) => {
       if (!isOfflineFirestoreError(err)) {
-        console.warn('Brand notifications listener error:', err);
+        console.error('Brand notifications listener error:', err);
       }
     }
   );
@@ -880,7 +1118,7 @@ export function subscribeToAdminNotifications(
     },
     (err) => {
       if (!isOfflineFirestoreError(err)) {
-        console.warn('Admin notifications listener error:', err);
+        console.error('Admin notifications listener error:', err);
       }
     }
   );
@@ -890,9 +1128,10 @@ export async function markBrandNotificationRead(
   brandSlug: string,
   notifId: string
 ): Promise<void> {
-  if (!auth.currentUser || !brandSlug || !notifId) return;
+  const cleanBrand = normalizeBrandSlug(brandSlug);
+  if (!auth.currentUser || !cleanBrand || !notifId) return;
   try {
-    await updateDoc(doc(db, 'brands', brandSlug, 'notifications', notifId), {
+    await updateDoc(doc(db, 'brands', cleanBrand, 'notifications', notifId), {
       read: true,
     });
   } catch {
@@ -903,39 +1142,53 @@ export async function markBrandNotificationRead(
 export async function fetchBrandChatThreadsFromFirebase(
   brandSlug: string
 ): Promise<GuestChatThread[]> {
-  if (!auth.currentUser) return [];
+  const cleanBrand = normalizeBrandSlug(brandSlug);
+  if (!auth.currentUser || !cleanBrand) return [];
   try {
-    const q = query(
-      collection(db, 'brands', brandSlug, 'chatThreads'),
-      limit(60)
-    );
+    const q = query(collection(db, 'brands', cleanBrand, 'chatThreads'), limit(100));
     const snap = await getDocs(q);
-    return snap.docs
-      .map((docSnap) =>
-        mapChatThreadDoc(docSnap.id, docSnap.data() as Record<string, unknown>, brandSlug)
+    return sortChatThreads(
+      snap.docs.map((docSnap) =>
+        mapChatThreadDoc(docSnap.id, docSnap.data() as Record<string, unknown>, cleanBrand)
       )
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    );
   } catch (err) {
     if (!isOfflineFirestoreError(err)) {
-      console.warn('Chat threads fetch failed:', err);
+      console.error('Chat threads fetch failed:', err);
     }
-    return [];
+    throw formatChatWriteError(err, 'Failed to refresh live chat inbox.');
   }
 }
 
 export async function markChatThreadReadOrResolvedInFirebase(
   brandSlug: string,
   threadId: string,
-  patch: { unreadForStaff?: boolean; needsHumanReply?: boolean; status?: 'open' | 'resolved' }
+  patch: {
+    unreadForStaff?: boolean;
+    unreadByAdmin?: boolean;
+    needsHumanReply?: boolean;
+    status?: 'open' | 'resolved';
+  }
 ): Promise<void> {
-  if (!auth.currentUser) return;
+  const cleanBrand = normalizeBrandSlug(brandSlug);
+  if (!auth.currentUser || !cleanBrand || !threadId) return;
+  const resolvedUnread =
+    patch.unreadByAdmin !== undefined ? patch.unreadByAdmin : patch.unreadForStaff;
   try {
-    await updateDoc(doc(db, 'brands', brandSlug, 'chatThreads', threadId), {
-      ...patch,
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, 'brands', cleanBrand, 'chatThreads', threadId),
+      {
+        ...patch,
+        ...(resolvedUnread !== undefined
+          ? { unreadForStaff: resolvedUnread, unreadByAdmin: resolvedUnread }
+          : {}),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
   } catch (err) {
-    console.warn('Chat thread status update failed:', err);
+    console.error('Chat thread status update failed:', err);
+    throw formatChatWriteError(err, 'Failed to update chat thread status.');
   }
 }
 
