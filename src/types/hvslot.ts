@@ -302,6 +302,7 @@ export interface BrandDocument {
     soundEnabled?: boolean;
     desktopEnabled?: boolean;
     webhookEmail?: string;
+    notifyEmails?: string[];
   };
   updatedAt?: string;
 }
@@ -342,6 +343,8 @@ export interface GuestChatThread {
   unreadByAdmin?: boolean;
   needsHumanReply?: boolean;
   agentPaused?: boolean;
+  pausedBy?: string;
+  pausedAt?: string;
   lang?: LangCode;
   lastMessage?: string;
   lastMessagePreview: string;

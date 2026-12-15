@@ -23,6 +23,12 @@ import {
   saveMonthlyCsvToGoogleDrive,
 } from '../services/bookingExport';
 import {
+  registerHvslotServiceWorker,
+  requestBrowserAndHomeScreenAlerts,
+  syncHomeScreenBadge,
+  triggerSystemAlert,
+} from '../services/alertService';
+import {
   isServiceBookingRecord,
 } from '../services/bookingService';
 import {
@@ -30,7 +36,6 @@ import {
   playNotificationChime,
   subscribeToBrandChatThreads,
   subscribeToBrandNotifications,
-  triggerDesktopNotification,
 } from '../services/chatService';
 import { buildBookingSheetRows } from '../services/googleSheets';
 import {
@@ -70,6 +75,7 @@ import {
   type PreOrderFilterTab,
   type ServiceFilterTab,
 } from './workspace/BookingCrmViews';
+import { InstantAlertsSetupCard } from './workspace/InstantAlertsSetupCard';
 import { LiveChatInboxPanel } from './workspace/LiveChatInboxPanel';
 import { PostBookingCrmPanel } from './workspace/PostBookingCrmPanel';
 import { SeoAndLlmsCard } from './workspace/SeoAndLlmsCard';
@@ -222,6 +228,12 @@ export function BusinessDashboard({
     }
     return brandDoc.notificationSettings?.soundEnabled ?? true;
   });
+  const [alertPermission, setAlertPermission] = useState<NotificationPermission | 'unsupported'>(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      return Notification.permission;
+    }
+    return 'unsupported';
+  });
   const [desktopEnabled, setDesktopEnabled] = useState<boolean>(() => {
     if (typeof window !== 'undefined' && 'Notification' in window) {
       return Notification.permission === 'granted' && (brandDoc.notificationSettings?.desktopEnabled ?? true);
@@ -230,6 +242,10 @@ export function BusinessDashboard({
   });
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
   const notifBootstrappedRef = useRef(false);
+
+  useEffect(() => {
+    void registerHvslotServiceWorker();
+  }, []);
 
   useEffect(() => {
     if (activeTab === 'team' && !canViewTeamTab) {
@@ -261,26 +277,26 @@ export function BusinessDashboard({
       items.forEach((n) => seenNotifIdsRef.current.add(n.id));
       if (freshUnread) {
         setLatestToastNotif(freshUnread);
-        if (soundEnabled) {
-          playNotificationChime();
-        }
-        if (desktopEnabled) {
-          triggerDesktopNotification(
-            `${business.businessName} — ${freshUnread.guestName}`,
-            freshUnread.messagePreview,
-            () => {
-              setFocusedThreadId(freshUnread.threadId);
-              setActiveTab('chat');
-            }
-          );
-        }
+        const isBooking = freshUnread.type === 'booking_alert';
+        void triggerSystemAlert({
+          id: freshUnread.id,
+          title: isBooking
+            ? `New Booking — ${business.businessName}`
+            : `New Live Chat — ${business.businessName}`,
+          body: `${freshUnread.guestName}: ${freshUnread.messagePreview}`,
+          url: isBooking
+            ? `/${business.brand}?tab=service_bookings`
+            : `/${business.brand}?tab=chat&thread=${encodeURIComponent(freshUnread.threadId)}`,
+          tag: isBooking ? `booking-${freshUnread.threadId}` : `chat-${freshUnread.threadId}`,
+          soundEnabled,
+        });
       }
     });
     return () => {
       unsubThreads();
       unsubNotifs();
     };
-  }, [business.brand, business.businessName, soundEnabled, desktopEnabled]);
+  }, [business.brand, business.businessName, soundEnabled]);
 
   const handleToggleSound = () => {
     const next = !soundEnabled;
@@ -300,10 +316,12 @@ export function BusinessDashboard({
       return;
     }
     if (Notification.permission === 'granted') {
+      setAlertPermission('granted');
       setDesktopEnabled(true);
       return;
     }
-    const perm = await Notification.requestPermission();
+    const perm = await requestBrowserAndHomeScreenAlerts();
+    setAlertPermission(perm);
     setDesktopEnabled(perm === 'granted');
   };
 
@@ -404,6 +422,12 @@ export function BusinessDashboard({
   const unreadServiceBookingsCount = serviceBookings.filter((b) => b.unreadForStaff).length;
   const unreadPreOrdersCount = preOrderBookings.filter((b) => b.unreadForStaff).length;
   const pendingReviewsCount = brandReviews.filter((r) => !r.approved).length;
+  const totalBadgeCount =
+    unreadChatThreadsCount + unreadServiceBookingsCount + unreadPreOrdersCount;
+
+  useEffect(() => {
+    syncHomeScreenBadge(totalBadgeCount);
+  }, [totalBadgeCount]);
   const slugPreview = setBizSlug || 'your-brand';
   const normalizedSavedModes = [...brandDoc.enabledModes].sort().join(',');
   const normalizedCurrentModes = [...enabledModes].sort().join(',');
@@ -613,6 +637,24 @@ export function BusinessDashboard({
         </div>
       </div>
 
+      {/* Instant Chat & Booking Alerts Setup Banner (shown until permission granted) */}
+      {alertPermission !== 'granted' && (
+        <div className="mb-4">
+          <InstantAlertsSetupCard
+            compact
+            brandSlug={business.brand}
+            brandName={business.businessName}
+            soundEnabled={soundEnabled}
+            onToggleSound={handleToggleSound}
+            permissionState={alertPermission}
+            onPermissionChange={(next) => {
+              setAlertPermission(next);
+              setDesktopEnabled(next === 'granted');
+            }}
+          />
+        </div>
+      )}
+
       {/* Non-blocking Real-Time Visitor Alert Toast */}
       {latestToastNotif && (
         <div className="no-print mb-4 rounded-2xl bg-espresso text-white border border-champagne px-4 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -684,7 +726,7 @@ export function BusinessDashboard({
 
       {/* TABS 1 & 2: SERVICE BOOKINGS (ROSIE CRM UX) & PRE-ORDERS (HVS CRM UX) */}
       {(activeTab === 'service_bookings' || activeTab === 'pre_orders') && (
-        <div className={selectedBooking ? 'space-y-4 pb-10 lg:pb-4' : 'space-y-4'}>
+        <div className={selectedBooking ? 'space-y-4 pb-28 lg:pb-6' : 'space-y-4'}>
           {selectedBooking ? (
             /* View 2: Clean Screenshot & Fulfillment Ready Detail Card */
             <div className="max-w-3xl mx-auto">
@@ -694,7 +736,7 @@ export function BusinessDashboard({
                 crmVariant={activeTab === 'service_bookings' ? 'service' : 'preorder'}
                 backLabel={
                   activeTab === 'service_bookings'
-                    ? 'Back to Service Bookings'
+                    ? 'Back to Bookings'
                     : 'Back to Pre-Orders'
                 }
                 statusStyles={STATUS_STYLES}
@@ -865,6 +907,7 @@ export function BusinessDashboard({
           brandDoc={brandDoc}
           currentUserRole={resolvedRole}
           currentUserName={currentUserEmail || business.businessName}
+          currentUserEmail={currentUserEmail}
           bookings={brandBookings}
           initialThreadId={focusedThreadId}
           onOpenBookingDrawer={(booking) => openBookingDetail(booking)}
@@ -1319,6 +1362,33 @@ export function BusinessDashboard({
           </div>
         </div>
 
+        <InstantAlertsSetupCard
+          brandSlug={business.brand}
+          brandName={business.businessName}
+          soundEnabled={soundEnabled}
+          onToggleSound={handleToggleSound}
+          permissionState={alertPermission}
+          onPermissionChange={(next) => {
+            setAlertPermission(next);
+            setDesktopEnabled(next === 'granted');
+          }}
+          notifyEmails={
+            brandDoc.notificationSettings?.notifyEmails ||
+            (brandDoc.businessInfo.email ? [brandDoc.businessInfo.email] : [])
+          }
+          readOnly={isStaffRole}
+          onSaveNotifyEmails={async (emails) => {
+            await onSaveBrandDocumentPatch(business.brand, {
+              notificationSettings: {
+                ...(brandDoc.notificationSettings || {}),
+                soundEnabled,
+                desktopEnabled: alertPermission === 'granted',
+                notifyEmails: emails,
+              },
+            });
+          }}
+        />
+
         <SeoAndLlmsCard
           brandDoc={brandDoc}
           readOnly={isStaffRole}
@@ -1427,6 +1497,7 @@ export function BusinessDashboard({
                 brandDoc={brandDoc}
                 currentUserRole={resolvedRole}
                 currentUserName={currentUserEmail || business.businessName}
+                currentUserEmail={currentUserEmail}
                 bookings={brandBookings}
                 initialThreadId={focusedThreadId}
                 onOpenBookingDrawer={(booking) => {

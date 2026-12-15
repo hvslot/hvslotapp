@@ -98,6 +98,8 @@
         "unreadByAdmin": { "type": "boolean" },
         "needsHumanReply": { "type": "boolean" },
         "agentPaused": { "type": "boolean" },
+        "pausedBy": { "type": "string", "maxLength": 160 },
+        "pausedAt": { "type": "string", "format": "date-time" },
         "lang": { "type": "string", "enum": ["en", "vi", "ko", "ja"] },
         "lastMessage": { "type": "string", "maxLength": 500 },
         "lastMessagePreview": { "type": "string", "maxLength": 500 },

@@ -131,6 +131,8 @@ function mapChatThreadDoc(
     unreadByAdmin: unread,
     needsHumanReply: Boolean(d.needsHumanReply),
     agentPaused: Boolean(d.agentPaused),
+    pausedBy: typeof d.pausedBy === 'string' ? d.pausedBy : undefined,
+    pausedAt: d.pausedAt ? toIsoString(d.pausedAt) : undefined,
     lang: (['en', 'vi', 'ko', 'ja'].includes(String(d.lang || ''))
       ? String(d.lang)
       : undefined) as LangCode | undefined,
@@ -425,9 +427,15 @@ export async function ensureGuestChatThread(params: {
   try {
     const threadRef = doc(db, 'brands', brandSlug, 'chatThreads', threadId);
     if (!existingSnapData) {
-      const snap = await getDoc(threadRef);
-      if (snap.exists()) {
-        existingSnapData = snap.data() as Record<string, unknown>;
+      try {
+        const snap = await getDoc(threadRef);
+        if (snap.exists()) {
+          existingSnapData = snap.data() as Record<string, unknown>;
+        }
+      } catch (lookupErr) {
+        if (!isPermissionDeniedError(lookupErr)) {
+          throw lookupErr;
+        }
       }
     }
 
@@ -533,12 +541,42 @@ export async function ensureGuestChatThread(params: {
   }
 }
 
+export function collectBrandAlertEmails(brandDoc?: BrandDocument | null): string[] {
+  if (!brandDoc) return [];
+  const candidates: string[] = [];
+  if (Array.isArray(brandDoc.notificationSettings?.notifyEmails)) {
+    candidates.push(...brandDoc.notificationSettings!.notifyEmails);
+  }
+  if (brandDoc.notificationSettings?.webhookEmail) {
+    candidates.push(brandDoc.notificationSettings.webhookEmail);
+  }
+  if (brandDoc.businessInfo?.email) {
+    candidates.push(brandDoc.businessInfo.email);
+  }
+  if (brandDoc.teamMembers && typeof brandDoc.teamMembers === 'object') {
+    Object.values(brandDoc.teamMembers).forEach((m) => {
+      if (m?.email) candidates.push(m.email);
+    });
+  }
+  return Array.from(
+    new Set(
+      candidates
+        .map((e) => String(e || '').trim().toLowerCase())
+        .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+    )
+  ).slice(0, 12);
+}
+
 export async function createBrandNotification(params: {
   brandSlug: string;
+  brandName?: string;
   ownerUid?: string;
+  adminEmails?: string[];
   threadId: string;
   guestName: string;
   guestContact?: string;
+  guestMessage?: string;
+  botReply?: string;
   messagePreview: string;
   type: BrandNotificationRecord['type'];
 }): Promise<void> {
@@ -552,14 +590,17 @@ export async function createBrandNotification(params: {
   if (!auth.currentUser) return;
 
   const notifId = `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const cleanGuestName = (params.guestName || 'Website Guest').trim().slice(0, 100) || 'Website Guest';
+  const cleanContact = (params.guestContact || '').trim().slice(0, 80);
+  const cleanPreview = (params.messagePreview || '').trim().slice(0, 280);
   const payload = {
     id: notifId,
     brandSlug: cleanBrand,
     ...(params.ownerUid ? { ownerUid: params.ownerUid } : {}),
     threadId: cleanThreadId,
-    guestName: (params.guestName || 'Website Guest').trim().slice(0, 100) || 'Website Guest',
-    ...(params.guestContact ? { guestContact: params.guestContact.trim().slice(0, 80) } : {}),
-    messagePreview: (params.messagePreview || '').trim().slice(0, 280),
+    guestName: cleanGuestName,
+    ...(cleanContact ? { guestContact: cleanContact } : {}),
+    messagePreview: cleanPreview,
     type: params.type,
     read: false,
     createdAt: serverTimestamp(),
@@ -573,11 +614,25 @@ export async function createBrandNotification(params: {
 
   const webhookUrl = (import.meta.env.VITE_NOTIFY_WEBHOOK_URL || '').trim();
   if (webhookUrl) {
+    const deepLinkUrl = `https://app.hvslot.com/${cleanBrand}?tab=chat&thread=${encodeURIComponent(cleanThreadId)}`;
     fetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        ...payload,
+        alertType: params.type === 'booking_alert' ? 'booking_alert' : 'chat_alert',
+        brandSlug: cleanBrand,
+        brandName: params.brandName || cleanBrand,
+        adminEmails: params.adminEmails || [],
+        notifyRootAdmin: true,
+        threadId: cleanThreadId,
+        guestName: cleanGuestName,
+        guestContact: cleanContact,
+        guestMessage: (params.guestMessage || cleanPreview).slice(0, 1200),
+        botReply: (params.botReply || '').slice(0, 1200),
+        deepLinkUrl,
+        id: notifId,
+        type: params.type,
+        messagePreview: cleanPreview,
         createdAt: new Date().toISOString(),
       }),
     }).catch(() => undefined);
@@ -591,10 +646,12 @@ export async function sendGuestChatThreadMessage(params: {
   sender?: 'guest' | 'staff';
   senderRole?: ChatMessageSenderRole;
   senderName?: string;
+  pausedBy?: string;
   guestName?: string;
   guestContact?: string;
   lang?: LangCode;
   skipBot?: boolean;
+  skipNotification?: boolean;
 }): Promise<GuestChatThreadMessage[]> {
   const { brandDoc, threadId, text, sender = 'guest' } = params;
   const brandSlug = normalizeBrandSlug(brandDoc.brandSlug);
@@ -618,6 +675,13 @@ export async function sendGuestChatThreadMessage(params: {
   )
     .trim()
     .slice(0, 100);
+  const resolvedPausedBy = (
+    params.pausedBy ||
+    auth.currentUser?.email ||
+    resolvedSenderName
+  )
+    .trim()
+    .slice(0, 160);
 
   const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const nowIso = new Date().toISOString();
@@ -640,7 +704,7 @@ export async function sendGuestChatThreadMessage(params: {
         id: `bot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         sender: 'bot',
         senderRole: 'bot',
-        senderName: 'AI Concierge',
+        senderName: 'AI Assistant',
         text: botText.slice(0, 1200),
         createdAt: new Date(Date.now() + 250).toISOString(),
       }
@@ -660,6 +724,8 @@ export async function sendGuestChatThreadMessage(params: {
       ...(sender === 'staff'
         ? {
             agentPaused: true,
+            pausedBy: resolvedPausedBy,
+            pausedAt: serverTimestamp(),
             needsHumanReply: false,
           }
         : {
@@ -700,7 +766,7 @@ export async function sendGuestChatThreadMessage(params: {
         id: botMsg.id,
         sender: 'bot',
         senderRole: 'bot',
-        senderName: 'AI Concierge',
+        senderName: 'AI Assistant',
         text: botMsg.text,
         createdAt: serverTimestamp(),
       });
@@ -710,19 +776,117 @@ export async function sendGuestChatThreadMessage(params: {
     throw formatChatWriteError(err, 'Failed to save message to live chat.');
   }
 
-  if (sender === 'guest') {
+  if (sender === 'guest' && !params.skipNotification) {
     void createBrandNotification({
       brandSlug,
+      brandName: brandDoc.businessName,
       ownerUid: brandDoc.ownerUid,
+      adminEmails: collectBrandAlertEmails(brandDoc),
       threadId,
       guestName: params.guestName || 'Website Guest',
       guestContact: params.guestContact,
+      guestMessage: trimmed,
+      botReply: botMsg?.text || '',
       messagePreview: trimmed,
       type: 'chat_alert',
     });
   }
 
   return [newMsg, ...(botMsg ? [botMsg] : [])];
+}
+
+export async function callBrandChatAiEndpoint(params: {
+  brandDoc: BrandDocument;
+  threadId?: string;
+  message: string;
+  guestName?: string;
+  guestContact?: string;
+  lang: LangCode;
+  history: GuestChatThreadMessage[];
+}): Promise<{
+  reply: string;
+  suggestedChips: string[];
+  shouldEscalate: boolean;
+}> {
+  const { brandDoc, threadId, message, guestName, guestContact, lang, history } = params;
+  const brandSlug = normalizeBrandSlug(brandDoc.brandSlug);
+  const trimmed = message.trim().slice(0, 1200);
+  if (!trimmed) {
+    return { reply: '', suggestedChips: [], shouldEscalate: false };
+  }
+
+  let idToken = '';
+  try {
+    if (!auth.currentUser) {
+      await ensureGuestAnonymousAuth();
+    }
+    if (auth.currentUser) {
+      idToken = await auth.currentUser.getIdToken();
+    }
+  } catch {
+    idToken = '';
+  }
+
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+      },
+      body: JSON.stringify({
+        brandSlug,
+        ...(threadId ? { threadId } : {}),
+        brandName: brandDoc.businessName,
+        businessInfo: brandDoc.businessInfo,
+        services: brandDoc.services,
+        products: brandDoc.products,
+        message: trimmed,
+        guestName,
+        guestContact,
+        lang,
+        history: history.slice(-8).map((m) => ({
+          sender: m.sender,
+          text: m.text,
+        })),
+      }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        reply?: string;
+        suggestedChips?: string[];
+        shouldEscalate?: boolean;
+      };
+      const reply = String(data.reply || '').trim();
+      if (reply) {
+        return {
+          reply,
+          suggestedChips: Array.isArray(data.suggestedChips)
+            ? data.suggestedChips.filter(Boolean).slice(0, 3)
+            : [],
+          shouldEscalate: Boolean(data.shouldEscalate),
+        };
+      }
+    }
+  } catch {
+    // Fall through to grounded FAQ fallback
+  }
+
+  const faqReply = buildInstantBotReply(brandDoc, trimmed, lang);
+  if (faqReply) {
+    return {
+      reply: faqReply,
+      suggestedChips: [],
+      shouldEscalate: false,
+    };
+  }
+  const contactFallback =
+    brandDoc.businessInfo.whatsapp || brandDoc.businessInfo.phone || brandDoc.businessInfo.email;
+  return {
+    reply: LOCALIZED_FALLBACK_ESCALATE[lang](brandDoc.businessName, contactFallback),
+    suggestedChips: [],
+    shouldEscalate: true,
+  };
 }
 
 export async function sendGeminiChatTurn(params: {
@@ -782,6 +946,7 @@ export async function sendGeminiChatTurn(params: {
     guestContact: params.guestContact,
     lang,
     skipBot: true,
+    skipNotification: !isPaused,
   });
 
   if (isPaused) {
@@ -793,62 +958,24 @@ export async function sendGeminiChatTurn(params: {
     };
   }
 
-  let botReplyText = '';
-  let suggestedChips: string[] = [];
-  let shouldEscalate = false;
-
-  try {
-    const res = await fetch('/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        brandSlug,
-        brandName: brandDoc.businessName,
-        businessInfo: brandDoc.businessInfo,
-        services: brandDoc.services,
-        products: brandDoc.products,
-        message: trimmed,
-        guestName: params.guestName,
-        lang,
-        history: history.slice(-8).map((m) => ({
-          sender: m.sender,
-          text: m.text,
-        })),
-      }),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as {
-        reply?: string;
-        suggestedChips?: string[];
-        shouldEscalate?: boolean;
-      };
-      botReplyText = String(data.reply || '').trim();
-      suggestedChips = Array.isArray(data.suggestedChips)
-        ? data.suggestedChips.filter(Boolean).slice(0, 3)
-        : [];
-      shouldEscalate = Boolean(data.shouldEscalate);
-    }
-  } catch {
-    // Fall through to grounded FAQ fallback
-  }
-
-  if (!botReplyText) {
-    const faqReply = buildInstantBotReply(brandDoc, trimmed, lang);
-    if (faqReply) {
-      botReplyText = faqReply;
-    } else {
-      const contactFallback =
-        brandDoc.businessInfo.whatsapp || brandDoc.businessInfo.phone || brandDoc.businessInfo.email;
-      botReplyText = LOCALIZED_FALLBACK_ESCALATE[lang](brandDoc.businessName, contactFallback);
-      shouldEscalate = true;
-    }
-  }
+  const aiOutcome = await callBrandChatAiEndpoint({
+    brandDoc,
+    threadId,
+    message: trimmed,
+    guestName: params.guestName,
+    guestContact: params.guestContact,
+    lang,
+    history,
+  });
+  const botReplyText = aiOutcome.reply;
+  const suggestedChips = aiOutcome.suggestedChips;
+  const shouldEscalate = aiOutcome.shouldEscalate;
 
   const botMsg: GuestChatThreadMessage = {
     id: `bot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     sender: 'bot',
     senderRole: 'bot',
-    senderName: 'AI Concierge',
+    senderName: 'AI Assistant',
     text: botReplyText.slice(0, 1200),
     createdAt: new Date(Date.now() + 200).toISOString(),
   };
@@ -860,7 +987,7 @@ export async function sendGeminiChatTurn(params: {
         id: botMsg.id,
         sender: 'bot',
         senderRole: 'bot',
-        senderName: 'AI Concierge',
+        senderName: 'AI Assistant',
         text: botMsg.text,
         createdAt: serverTimestamp(),
       }
@@ -871,7 +998,7 @@ export async function sendGeminiChatTurn(params: {
         threadId,
         unreadForStaff: true,
         unreadByAdmin: true,
-        needsHumanReply: true,
+        needsHumanReply: shouldEscalate,
         lang,
         lastMessage: botMsg.text.slice(0, 500),
         lastMessagePreview: botMsg.text.slice(0, 500),
@@ -886,17 +1013,19 @@ export async function sendGeminiChatTurn(params: {
     console.warn('Optional bot reply Firestore write skipped:', err);
   }
 
-  if (shouldEscalate) {
-    void createBrandNotification({
-      brandSlug,
-      ownerUid: brandDoc.ownerUid,
-      threadId,
-      guestName: params.guestName || 'Website Guest',
-      guestContact: params.guestContact,
-      messagePreview: `Human reply requested: ${trimmed}`,
-      type: 'chat_alert',
-    });
-  }
+  void createBrandNotification({
+    brandSlug,
+    brandName: brandDoc.businessName,
+    ownerUid: brandDoc.ownerUid,
+    adminEmails: collectBrandAlertEmails(brandDoc),
+    threadId,
+    guestName: params.guestName || 'Website Guest',
+    guestContact: params.guestContact,
+    guestMessage: trimmed,
+    botReply: botMsg.text,
+    messagePreview: shouldEscalate ? `Human reply requested: ${trimmed}` : trimmed,
+    type: shouldEscalate ? 'escalation' : 'chat_alert',
+  });
 
   return {
     createdMessages: [...guestMsgs, botMsg],
@@ -945,27 +1074,33 @@ export async function escalateChatThreadToStaff(params: {
 
   await createBrandNotification({
     brandSlug,
+    brandName: brandDoc.businessName,
     ownerUid: brandDoc.ownerUid,
+    adminEmails: collectBrandAlertEmails(brandDoc),
     threadId,
     guestName: params.guestName || 'Website Guest',
     guestContact: params.guestContact,
+    guestMessage: params.reason || 'Visitor requested direct human staff assistance.',
     messagePreview: params.reason || 'Visitor requested direct human staff assistance.',
-    type: 'chat_alert',
+    type: 'escalation',
   });
 }
 
 export async function toggleThreadAgentPaused(
   brandSlug: string,
   threadId: string,
-  agentPaused: boolean
+  agentPaused: boolean,
+  pausedBy?: string
 ): Promise<void> {
   const cleanBrand = normalizeBrandSlug(brandSlug);
   if (!auth.currentUser || !cleanBrand || !threadId) return;
+  const resolvedPausedBy = (pausedBy || auth.currentUser.email || 'Brand Team').trim().slice(0, 160);
   try {
     await setDoc(
       doc(db, 'brands', cleanBrand, 'chatThreads', threadId),
       {
         agentPaused,
+        ...(agentPaused ? { pausedBy: resolvedPausedBy, pausedAt: serverTimestamp() } : {}),
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -983,51 +1118,75 @@ export function subscribeToThreadMessages(
   onError?: (error: Error) => void
 ): () => void {
   const cleanBrand = normalizeBrandSlug(brandSlug);
-  if (!auth.currentUser || !cleanBrand || !threadId) {
+  if (!cleanBrand || !threadId) {
     return () => {};
   }
 
-  const q = query(
-    collection(db, 'brands', cleanBrand, 'chatThreads', threadId, 'messages'),
-    orderBy('createdAt', 'asc'),
-    limit(150)
-  );
-  return onSnapshot(
-    q,
-    (snap) => {
-      const msgs: GuestChatThreadMessage[] = snap.docs.map((docSnap) => {
-        const d = docSnap.data() as Record<string, unknown>;
-        const rawSender = String(d.sender || 'guest');
-        const sender: GuestChatThreadMessage['sender'] =
-          rawSender === 'bot' || rawSender === 'staff' ? rawSender : 'guest';
-        const rawRole = String(d.senderRole || rawSender);
-        const senderRole: ChatMessageSenderRole =
-          rawRole === 'guest' ||
-          rawRole === 'bot' ||
-          rawRole === 'owner' ||
-          rawRole === 'admin' ||
-          rawRole === 'staff'
-            ? rawRole
-            : sender;
-        return {
-          id: String(d.id || docSnap.id),
-          sender,
-          senderRole,
-          senderName: typeof d.senderName === 'string' ? d.senderName : undefined,
-          text: String(d.text || ''),
-          authorUid: typeof d.authorUid === 'string' ? d.authorUid : undefined,
-          createdAt: toIsoString(d.createdAt),
-        };
-      });
-      onMessages(msgs);
-    },
-    (err) => {
-      if (!isOfflineFirestoreError(err)) {
-        console.error('Chat thread messages listener error:', err);
+  let unsubSnap: (() => void) | null = null;
+  const attach = () => {
+    unsubSnap?.();
+    const q = query(
+      collection(db, 'brands', cleanBrand, 'chatThreads', threadId, 'messages'),
+      orderBy('createdAt', 'asc'),
+      limit(150)
+    );
+    unsubSnap = onSnapshot(
+      q,
+      (snap) => {
+        const msgs: GuestChatThreadMessage[] = snap.docs.map((docSnap) => {
+          const d = docSnap.data() as Record<string, unknown>;
+          const rawSender = String(d.sender || 'guest');
+          const sender: GuestChatThreadMessage['sender'] =
+            rawSender === 'bot' || rawSender === 'staff' ? rawSender : 'guest';
+          const rawRole = String(d.senderRole || rawSender);
+          const senderRole: ChatMessageSenderRole =
+            rawRole === 'guest' ||
+            rawRole === 'bot' ||
+            rawRole === 'owner' ||
+            rawRole === 'admin' ||
+            rawRole === 'staff'
+              ? rawRole
+              : sender;
+          return {
+            id: String(d.id || docSnap.id),
+            sender,
+            senderRole,
+            senderName: typeof d.senderName === 'string' ? d.senderName : undefined,
+            text: String(d.text || ''),
+            authorUid: typeof d.authorUid === 'string' ? d.authorUid : undefined,
+            createdAt: toIsoString(d.createdAt),
+          };
+        });
+        onMessages(msgs);
+      },
+      (err) => {
+        if (!isOfflineFirestoreError(err)) {
+          console.error('Chat thread messages listener error:', err);
+        }
+        onError?.(formatChatWriteError(err, 'Live chat sync interrupted.'));
       }
-      onError?.(formatChatWriteError(err, 'Live chat sync interrupted.'));
+    );
+  };
+
+  if (auth.currentUser) {
+    attach();
+    return () => {
+      unsubSnap?.();
+    };
+  }
+
+  const unsubAuth = auth.onAuthStateChanged((user) => {
+    if (user) {
+      attach();
+    } else {
+      unsubSnap?.();
+      unsubSnap = null;
     }
-  );
+  });
+  return () => {
+    unsubAuth();
+    unsubSnap?.();
+  };
 }
 
 export function subscribeToBrandChatThreads(
@@ -1036,48 +1195,96 @@ export function subscribeToBrandChatThreads(
   onError?: (error: Error) => void
 ): () => void {
   const cleanBrand = normalizeBrandSlug(brandSlug);
-  if (!auth.currentUser || !cleanBrand) return () => {};
-  const q = query(collection(db, 'brands', cleanBrand, 'chatThreads'), limit(100));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const items = sortChatThreads(
-        snap.docs.map((docSnap) =>
-          mapChatThreadDoc(docSnap.id, docSnap.data() as Record<string, unknown>, cleanBrand)
-        )
-      );
-      onThreads(items);
-    },
-    (err) => {
-      if (!isOfflineFirestoreError(err)) {
-        console.error('Brand chat threads listener error:', err);
+  if (!cleanBrand) return () => {};
+
+  let unsubSnap: (() => void) | null = null;
+  const attach = () => {
+    unsubSnap?.();
+    const q = query(collection(db, 'brands', cleanBrand, 'chatThreads'), limit(100));
+    unsubSnap = onSnapshot(
+      q,
+      (snap) => {
+        const items = sortChatThreads(
+          snap.docs.map((docSnap) =>
+            mapChatThreadDoc(docSnap.id, docSnap.data() as Record<string, unknown>, cleanBrand)
+          )
+        );
+        onThreads(items);
+      },
+      (err) => {
+        if (!isOfflineFirestoreError(err)) {
+          console.error('Brand chat threads listener error:', err);
+        }
+        onError?.(formatChatWriteError(err, 'Could not subscribe to brand chat threads.'));
       }
-      onError?.(formatChatWriteError(err, 'Could not subscribe to brand chat threads.'));
+    );
+  };
+
+  if (auth.currentUser) {
+    attach();
+    return () => {
+      unsubSnap?.();
+    };
+  }
+
+  const unsubAuth = auth.onAuthStateChanged((user) => {
+    if (user) {
+      attach();
+    } else {
+      unsubSnap?.();
+      unsubSnap = null;
     }
-  );
+  });
+  return () => {
+    unsubAuth();
+    unsubSnap?.();
+  };
 }
 
 export function subscribeToAdminChatThreads(
   onThreads: (threads: GuestChatThread[]) => void,
   onError?: (error: Error) => void
 ): () => void {
-  if (!auth.currentUser) return () => {};
-  const q = query(collectionGroup(db, 'chatThreads'), limit(120));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const items = sortChatThreads(
-        snap.docs.map((docSnap) => mapChatThreadDoc(docSnap.id, docSnap.data() as Record<string, unknown>))
-      );
-      onThreads(items);
-    },
-    (err) => {
-      if (!isOfflineFirestoreError(err)) {
-        console.error('Admin collectionGroup chatThreads listener error:', err);
+  let unsubSnap: (() => void) | null = null;
+  const attach = () => {
+    unsubSnap?.();
+    const q = query(collectionGroup(db, 'chatThreads'), limit(120));
+    unsubSnap = onSnapshot(
+      q,
+      (snap) => {
+        const items = sortChatThreads(
+          snap.docs.map((docSnap) => mapChatThreadDoc(docSnap.id, docSnap.data() as Record<string, unknown>))
+        );
+        onThreads(items);
+      },
+      (err) => {
+        if (!isOfflineFirestoreError(err)) {
+          console.error('Admin collectionGroup chatThreads listener error:', err);
+        }
+        onError?.(formatChatWriteError(err, 'Could not subscribe to platform chat threads.'));
       }
-      onError?.(formatChatWriteError(err, 'Could not subscribe to platform chat threads.'));
+    );
+  };
+
+  if (auth.currentUser) {
+    attach();
+    return () => {
+      unsubSnap?.();
+    };
+  }
+
+  const unsubAuth = auth.onAuthStateChanged((user) => {
+    if (user) {
+      attach();
+    } else {
+      unsubSnap?.();
+      unsubSnap = null;
     }
-  );
+  });
+  return () => {
+    unsubAuth();
+    unsubSnap?.();
+  };
 }
 
 export function subscribeToBrandNotifications(

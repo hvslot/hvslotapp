@@ -68,11 +68,18 @@ interface VerifiedTrackBooking {
 }
 
 const DEFAULT_FAQ_CHIPS: Record<LangCode, string[]> = {
-  en: ['Hours & location?', 'Zero deposit policy?', 'Prices & availability?'],
-  vi: ['Giờ mở cửa & địa chỉ?', 'Chính sách không đặt cọc?', 'Bảng giá & lịch trống?'],
-  ko: ['영업시간 및 위치?', '보증금 없는 예약?', '가격 및 예약 가능 시간?'],
-  ja: ['営業時間と場所は？', 'デポジット不要ですか？', '料金と空き状況は？'],
+  en: ['Prices & services', 'Hours & location', 'Zero deposit policy', 'Talk to staff'],
+  vi: ['Bảng giá & dịch vụ', 'Giờ mở cửa & địa chỉ', 'Chính sách không đặt cọc', 'Nói chuyện với nhân viên'],
+  ko: ['가격 및 서비스', '운영시간 및 위치', '보증금 없는 정책', '직원 연결하기'],
+  ja: ['料金・メニュー', '営業時間・場所', 'デポジット不要', 'スタッフと話す'],
 };
+
+const TALK_TO_STAFF_CHIP_SET = new Set([
+  'Talk to staff',
+  'Nói chuyện với nhân viên',
+  '직원 연결하기',
+  'スタッフと話す',
+]);
 
 function maskLocalContact(raw: string): string {
   const trimmed = (raw || '').trim();
@@ -640,8 +647,8 @@ export function GuestChatDrawer({
             )}
 
             {agentPaused && (
-              <div className="px-3.5 py-2 bg-cream border-b border-champagne/30 text-[11px] font-medium text-slate shrink-0">
-                {t.chat.pausedNotice}
+              <div className="px-3.5 py-2 bg-cream border-b border-champagne/30 text-[11px] font-semibold text-espresso shrink-0">
+                Connected with {brandDoc.businessName} team — AI assistant paused
               </div>
             )}
 
@@ -670,17 +677,30 @@ export function GuestChatDrawer({
 
             {/* Instant FAQ Suggestions */}
             <div className="px-3.5 py-2 border-b border-champagne/20 flex flex-wrap gap-1.5 bg-white shrink-0">
-              {displayedChips.map((chip) => (
-                <button
-                  key={chip}
-                  type="button"
-                  disabled={thinking}
-                  onClick={() => void handleSendLiveChat(chip)}
-                  className="px-2.5 py-1 rounded-md bg-cream border border-champagne/40 hover:border-champagne text-[11px] font-semibold text-espresso transition disabled:opacity-50"
-                >
-                  {chip}
-                </button>
-              ))}
+              {displayedChips.map((chip) => {
+                const isTalkToStaffChip = TALK_TO_STAFF_CHIP_SET.has(chip);
+                return (
+                  <button
+                    key={chip}
+                    type="button"
+                    disabled={thinking || escalating}
+                    onClick={() => {
+                      if (isTalkToStaffChip) {
+                        void handleTalkToStaff();
+                      } else {
+                        void handleSendLiveChat(chip);
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold transition disabled:opacity-50 ${
+                      isTalkToStaffChip
+                        ? 'bg-sunburst/35 border-champagne text-espresso'
+                        : 'bg-cream border-champagne/40 hover:border-champagne text-espresso'
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                );
+              })}
             </div>
 
             {/* Messages Feed */}
@@ -712,7 +732,11 @@ export function GuestChatDrawer({
                             {m.sender === 'bot' ? (
                               <>
                                 <Sparkles className="w-3 h-3" />
-                                <span>{m.senderName || t.chat.aiBadge}</span>
+                                <span>
+                                  {m.senderName === 'AI Concierge'
+                                    ? 'AI Assistant'
+                                    : m.senderName || 'AI Assistant'}
+                                </span>
                               </>
                             ) : (
                               <span>

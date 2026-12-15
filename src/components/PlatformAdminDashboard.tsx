@@ -24,11 +24,16 @@ import {
 import { isServiceBookingRecord } from '../services/bookingService';
 import { buildDefaultBrandDocument } from '../services/catalogService';
 import {
+  registerHvslotServiceWorker,
+  requestBrowserAndHomeScreenAlerts,
+  syncHomeScreenBadge,
+  triggerSystemAlert,
+} from '../services/alertService';
+import {
   markBrandNotificationRead,
   playNotificationChime,
   subscribeToAdminChatThreads,
   subscribeToAdminNotifications,
-  triggerDesktopNotification,
 } from '../services/chatService';
 import { buildAdminPlatformSheetRows, buildBookingSheetRows } from '../services/googleSheets';
 import { fetchBrandMediaFromFirebase } from '../services/hvslotFirestore';
@@ -60,6 +65,7 @@ import {
 import type { PendingGoogleContactDraft } from './GoogleContactsSyncModal';
 import { GoogleSheetsSyncModal } from './GoogleSheetsSyncPanel';
 import { CatalogAndMediaPanel } from './workspace/CatalogAndMediaPanel';
+import { InstantAlertsSetupCard } from './workspace/InstantAlertsSetupCard';
 import { LiveChatInboxPanel } from './workspace/LiveChatInboxPanel';
 import { SeoAndLlmsCard } from './workspace/SeoAndLlmsCard';
 import type { GoogleContactItem } from '../services/googleContacts';
@@ -230,6 +236,12 @@ export function PlatformAdminDashboard({
     }
     return true;
   });
+  const [alertPermission, setAlertPermission] = useState<NotificationPermission | 'unsupported'>(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      return Notification.permission;
+    }
+    return 'unsupported';
+  });
   const [desktopEnabled, setDesktopEnabled] = useState<boolean>(() => {
     if (typeof window !== 'undefined' && 'Notification' in window) {
       return Notification.permission === 'granted';
@@ -238,6 +250,14 @@ export function PlatformAdminDashboard({
   });
   const seenAdminNotifsRef = useRef<Set<string>>(new Set());
   const adminNotifBootstrappedRef = useRef(false);
+
+  useEffect(() => {
+    void registerHvslotServiceWorker();
+  }, []);
+
+  useEffect(() => {
+    syncHomeScreenBadge(adminUnreadChatCount);
+  }, [adminUnreadChatCount]);
 
   useEffect(() => {
     const unsubThreads = subscribeToAdminChatThreads((threads) => {
@@ -256,24 +276,23 @@ export function PlatformAdminDashboard({
       items.forEach((n) => seenAdminNotifsRef.current.add(n.id));
       if (fresh) {
         setLatestAdminToast(fresh);
-        if (soundEnabled) playNotificationChime();
-        if (desktopEnabled) {
-          triggerDesktopNotification(
-            `HVSlot (${fresh.brandSlug}) — ${fresh.guestName}`,
-            fresh.messagePreview,
-            () => {
-              setAdminFocusedThreadId(fresh.threadId);
-              setAdminChatDrawerOpen(true);
-            }
-          );
-        }
+        const targetBrandName =
+          brandDocuments?.[fresh.brandSlug]?.businessName || fresh.brandSlug;
+        void triggerSystemAlert({
+          id: fresh.id,
+          title: `New Live Chat — ${targetBrandName}`,
+          body: `${fresh.guestName}: ${fresh.messagePreview}`,
+          url: `/${fresh.brandSlug}?tab=chat&thread=${encodeURIComponent(fresh.threadId)}`,
+          tag: `chat-${fresh.threadId}`,
+          soundEnabled,
+        });
       }
     });
     return () => {
       unsubThreads();
       unsubNotifs();
     };
-  }, [soundEnabled, desktopEnabled]);
+  }, [soundEnabled, brandDocuments]);
 
   const handleToggleSound = () => {
     const next = !soundEnabled;
@@ -293,10 +312,12 @@ export function PlatformAdminDashboard({
       return;
     }
     if (Notification.permission === 'granted') {
+      setAlertPermission('granted');
       setDesktopEnabled(true);
       return;
     }
-    const perm = await Notification.requestPermission();
+    const perm = await requestBrowserAndHomeScreenAlerts();
+    setAlertPermission(perm);
     setDesktopEnabled(perm === 'granted');
   };
 
@@ -624,6 +645,21 @@ export function PlatformAdminDashboard({
           )}
         </div>
       </div>
+
+      {/* Instant Chat & Booking Alerts Setup Card (shown until granted) */}
+      {alertPermission !== 'granted' && (
+        <InstantAlertsSetupCard
+          compact
+          brandName="HVSlot Root Admin"
+          soundEnabled={soundEnabled}
+          onToggleSound={handleToggleSound}
+          permissionState={alertPermission}
+          onPermissionChange={(next) => {
+            setAlertPermission(next);
+            setDesktopEnabled(next === 'granted');
+          }}
+        />
+      )}
 
       {latestAdminToast && (
         <div className="rounded-2xl bg-espresso text-white border border-champagne px-4 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -2162,6 +2198,7 @@ export function PlatformAdminDashboard({
                   isPlatformAdminMode
                   currentUserRole="platform_admin"
                   currentUserName={adminName || adminEmail || 'Platform Admin'}
+                  currentUserEmail={adminEmail}
                   initialThreadId={adminFocusedThreadId}
                   bookings={bookings}
                   onThreadsUpdated={setAdminUnreadChatCount}

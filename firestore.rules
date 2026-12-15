@@ -270,7 +270,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'threadId', 'brandSlug', 'ownerUid', 'guestSessionUid', 'guestName',
           'guestContact', 'reconfirmChannel', 'bookingCode', 'status',
-          'unreadForStaff', 'unreadByAdmin', 'needsHumanReply', 'agentPaused', 'lang',
+          'unreadForStaff', 'unreadByAdmin', 'needsHumanReply', 'agentPaused', 'pausedBy', 'pausedAt', 'lang',
           'lastMessage', 'lastMessagePreview', 'lastSenderRole', 'lastMessageAt',
           'createdAt', 'updatedAt'
         ])
@@ -288,6 +288,8 @@ service cloud.firestore {
         && (!('unreadByAdmin' in data) || data.unreadByAdmin is bool)
         && (!('needsHumanReply' in data) || data.needsHumanReply is bool)
         && (!('agentPaused' in data) || data.agentPaused is bool)
+        && (!('pausedBy' in data) || (data.pausedBy is string && data.pausedBy.size() <= 160))
+        && (!('pausedAt' in data) || data.pausedAt is timestamp || (data.pausedAt is string && data.pausedAt.size() <= 64))
         && (!('lang' in data) || data.lang in ['en', 'vi', 'ko', 'ja'])
         && (!('lastMessage' in data) || (data.lastMessage is string && data.lastMessage.size() <= 500))
         && (!('lastMessagePreview' in data) || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 500))
@@ -834,10 +836,12 @@ service cloud.firestore {
           && isValidId(brandSlug)
           && isValidId(threadId)
           && (
-            existing().guestSessionUid == request.auth.uid
+            resource == null
+            || existing().guestSessionUid == request.auth.uid
             || existing().ownerUid == request.auth.uid
             || isAdmin()
             || isBrandTeamMember(brandSlug)
+            || userHasBrandSlug(brandSlug)
           );
         allow list: if isSignedIn()
           && (
@@ -845,6 +849,7 @@ service cloud.firestore {
             || resource.data.ownerUid == request.auth.uid
             || isAdmin()
             || isBrandTeamMember(brandSlug)
+            || userHasBrandSlug(brandSlug)
           );
         allow create: if isSignedIn()
           && isValidId(brandSlug)
@@ -854,6 +859,7 @@ service cloud.firestore {
             incoming().guestSessionUid == request.auth.uid
             || isAdmin()
             || isBrandTeamMember(brandSlug)
+            || userHasBrandSlug(brandSlug)
           )
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
@@ -871,10 +877,11 @@ service cloud.firestore {
             || existing().ownerUid == request.auth.uid
             || isAdmin()
             || isBrandTeamMember(brandSlug)
+            || userHasBrandSlug(brandSlug)
           )
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'threadId', 'guestName', 'guestContact', 'reconfirmChannel', 'bookingCode',
-            'status', 'unreadForStaff', 'unreadByAdmin', 'needsHumanReply', 'agentPaused', 'lang',
+            'status', 'unreadForStaff', 'unreadByAdmin', 'needsHumanReply', 'agentPaused', 'pausedBy', 'pausedAt', 'lang',
             'lastMessage', 'lastMessagePreview', 'lastSenderRole', 'lastMessageAt', 'updatedAt'
           ]);
 
@@ -888,6 +895,7 @@ service cloud.firestore {
               || get(/databases/$(database)/documents/brands/$(brandSlug)/chatThreads/$(threadId)).data.ownerUid == request.auth.uid
               || isAdmin()
               || isBrandTeamMember(brandSlug)
+              || userHasBrandSlug(brandSlug)
             );
           allow create: if isSignedIn()
             && isValidId(brandSlug)
@@ -909,6 +917,7 @@ service cloud.firestore {
                   get(/databases/$(database)/documents/brands/$(brandSlug)/chatThreads/$(threadId)).data.ownerUid == request.auth.uid
                   || isAdmin()
                   || isBrandTeamMember(brandSlug)
+                  || userHasBrandSlug(brandSlug)
                 )
               )
             );
@@ -922,6 +931,7 @@ service cloud.firestore {
           && (
             isAdmin()
             || isBrandTeamMember(brandSlug)
+            || userHasBrandSlug(brandSlug)
             || existing().ownerUid == request.auth.uid
           );
         allow list: if isSignedIn()
@@ -929,6 +939,7 @@ service cloud.firestore {
           && (
             isAdmin()
             || isBrandTeamMember(brandSlug)
+            || userHasBrandSlug(brandSlug)
             || resource.data.ownerUid == request.auth.uid
           );
         allow create: if isSignedIn()
@@ -939,7 +950,7 @@ service cloud.firestore {
         allow update: if isSignedIn()
           && isValidId(brandSlug)
           && isValidId(notifId)
-          && (isAdmin() || isBrandTeamMember(brandSlug))
+          && (isAdmin() || isBrandTeamMember(brandSlug) || userHasBrandSlug(brandSlug))
           && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
           && incoming().read is bool;
         allow delete: if isSignedIn()

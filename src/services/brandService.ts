@@ -215,6 +215,9 @@ export async function saveBrandDocumentPatchToFirebase(
     if (patch.products !== undefined) payload.products = stripUndefinedDeep(patch.products);
     if (patch.media !== undefined) payload.media = stripUndefinedDeep(patch.media);
     if (patch.reviewMode !== undefined) payload.reviewMode = patch.reviewMode;
+    if (patch.notificationSettings !== undefined) {
+      payload.notificationSettings = stripUndefinedDeep(patch.notificationSettings);
+    }
     if (patch.googleMapsReviewUrl !== undefined) {
       payload.googleMapsReviewUrl = patch.googleMapsReviewUrl;
       payload.gmapsUrl = patch.googleMapsReviewUrl;
