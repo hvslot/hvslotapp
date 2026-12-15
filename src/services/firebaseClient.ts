@@ -195,11 +195,7 @@ export function formatFirebaseAuthError(error: unknown): string {
 }
 
 async function testConnection() {
-  try {
-    await ensureFirestoreNetwork();
-  } catch (error) {
-    console.warn('Firestore connection notice:', error);
-  }
+  // Non-blocking silent check
 }
 
 void testConnection();

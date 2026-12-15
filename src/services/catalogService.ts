@@ -20,6 +20,22 @@ export interface BrandModeCapabilities {
 export function getBrandModeCapabilities(
   brandDoc?: Pick<BrandDocument, 'enabledModes' | 'category' | 'services' | 'products' | 'templateId'> | null
 ): BrandModeCapabilities {
+  const isPreorderBrand =
+    brandDoc?.templateId === 'henryvoselects' ||
+    brandDoc?.templateId === 'preorder-default' ||
+    brandDoc?.templateId === 'product-preorder' ||
+    brandDoc?.category === 'Physical Goods / Pre-Order';
+
+  if (isPreorderBrand) {
+    return {
+      supportsBooking: false,
+      supportsPreorder: true,
+      supportsInquiry: true,
+      supportsBoth: false,
+      defaultRecordMode: 'preorder',
+    };
+  }
+
   const isSpa =
     brandDoc?.templateId === 'rosiewellnessspa' ||
     brandDoc?.templateId === 'spa-default' ||

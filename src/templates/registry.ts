@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react';
 import { DefaultBookingTemplate } from './default/BookingTemplate';
 import { HenryVoSelectsTemplate } from './henryvoselects/BookingTemplate';
+import { PreOrderDefaultBookingTemplate } from './preorder-default/BookingTemplate';
 import { RosieWellnessSpaTemplate } from './rosiewellnessspa/BookingTemplate';
 import { SpaDefaultBookingTemplate } from './spa-default/BookingTemplate';
 import type {
@@ -49,6 +50,8 @@ const TEMPLATE_MAP: Record<BrandTemplateId, ComponentType<BrandTemplateProps>> =
   'spa-default': SpaDefaultBookingTemplate,
   'spa-wellness': SpaDefaultBookingTemplate,
   henryvoselects: HenryVoSelectsTemplate,
+  'preorder-default': PreOrderDefaultBookingTemplate,
+  'product-preorder': PreOrderDefaultBookingTemplate,
 };
 
 export function resolveBrandTemplate(

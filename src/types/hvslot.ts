@@ -57,7 +57,9 @@ export type BrandTemplateId =
   | 'rosiewellnessspa'
   | 'spa-default'
   | 'spa-wellness'
-  | 'henryvoselects';
+  | 'henryvoselects'
+  | 'preorder-default'
+  | 'product-preorder';
 
 export type BrandPublishStatus = 'active' | 'pending_setup';
 
