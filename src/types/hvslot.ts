@@ -282,6 +282,34 @@ export interface BrandServiceItem {
   isActive?: boolean;
 }
 
+export type ProductLeadTimeMode = 'standard' | 'long_prep' | 'global_sourcing' | 'custom';
+
+export interface DayOpeningHours {
+  isOpen: boolean;
+  openTime: string;
+  closeTime: string;
+}
+
+export interface PreorderLeadTimesConfig {
+  pickupMinHours: number;
+  local30kmMinDays: number;
+  local30kmMaxDays: number;
+  otherCityMinDays: number;
+  otherCityMaxDays: number;
+  globalSourcingMinDays: number;
+  globalSourcingMaxDays: number;
+}
+
+export interface BrandSchedulingConfig {
+  timezone: string;
+  weeklyHours: Record<'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun', DayOpeningHours>;
+  closedDates: string[];
+  slotIntervalMinutes: number;
+  lastBookingBufferMinutes: number;
+  serviceMinLeadMinutes: number;
+  preorderLeadTimes: PreorderLeadTimesConfig;
+}
+
 export interface BrandProductVariant {
   label: string;
   priceVnd: number;
@@ -311,6 +339,8 @@ export interface BrandProductItem {
   stockStatus?: CatalogStockStatus;
   featured?: boolean;
   sortOrder?: number;
+  productLeadTimeMode?: ProductLeadTimeMode;
+  minLeadDays?: number;
   name_vi?: string;
   description_vi?: string;
   i18n?: Partial<Record<LangCode, LocalizedCatalogText>>;
@@ -402,6 +432,7 @@ export interface BrandDocument {
     webhookEmail?: string;
     notifyEmails?: string[];
   };
+  schedulingConfig?: BrandSchedulingConfig;
   updatedAt?: string;
 }
 

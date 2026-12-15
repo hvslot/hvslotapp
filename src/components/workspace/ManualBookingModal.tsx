@@ -30,6 +30,7 @@ import {
 } from '../../services/catalogService';
 import { normalizeCustomerKey } from '../../services/customerService';
 import { generateHvsCode } from '../../services/hvslotStore';
+import { calculateScheduleOptions } from '../../utils/schedulingRules';
 import type {
   BookingCartItem,
   BookingIntentMode,
@@ -209,6 +210,41 @@ export function ManualBookingModal({
   const [guestCount, setGuestCount] = useState(1);
 
   const [lineItems, setLineItems] = useState<DraftLineItem[]>([]);
+  const [urgentOverride, setUrgentOverride] = useState(false);
+  const [fulfillmentMethod, setFulfillmentMethod] = useState<string>('Store Pickup');
+  const [deliveryAddress, setDeliveryAddress] = useState('');
+
+  const cartItemsForSchedule = useMemo(() => {
+    return lineItems.map((li) => ({
+      id: li.catalogId,
+      kind: li.kind,
+      refCode: li.refCode,
+      name: li.name,
+      variantLabel: li.variantLabel,
+      unitPrice: li.unitPrice,
+      quantity: li.quantity,
+      lineTotal: li.unitPrice * li.quantity,
+    }));
+  }, [lineItems]);
+
+  const scheduleResult = useMemo(() => {
+    return calculateScheduleOptions({
+      config: activeBrandDoc.schedulingConfig,
+      mode: recordMode,
+      fulfillmentMethod,
+      cartItems: cartItemsForSchedule,
+      selectedDate: arrivalDate,
+      urgentOverride,
+    });
+  }, [activeBrandDoc.schedulingConfig, recordMode, fulfillmentMethod, cartItemsForSchedule, arrivalDate, urgentOverride]);
+
+  useEffect(() => {
+    if (scheduleResult.availableTimeSlots.length > 0) {
+      if (!scheduleResult.availableTimeSlots.some((s) => s.timeStr === arrivalTime)) {
+        setArrivalTime(scheduleResult.availableTimeSlots[0].timeStr);
+      }
+    }
+  }, [scheduleResult.availableTimeSlots, arrivalTime]);
 
   // Category-adaptive fields
   const [durationMins, setDurationMins] = useState<number>(60);
@@ -218,8 +254,6 @@ export function ManualBookingModal({
   const [seatingArea, setSeatingArea] = useState<string>('Indoor');
   const [productRefCode, setProductRefCode] = useState('');
   const [unitWeight, setUnitWeight] = useState('');
-  const [fulfillmentMethod, setFulfillmentMethod] = useState<string>('Store Pickup');
-  const [deliveryAddress, setDeliveryAddress] = useState('');
 
   // Tracking, Source & Audit
   const [source, setSource] = useState<BookingSource>('WhatsApp Chat');
@@ -1084,44 +1118,69 @@ export function ManualBookingModal({
               </span>
             </div>
 
-            <div
-              className={`grid grid-cols-1 ${
-                recordMode === 'booking' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
-              } gap-3`}
-            >
-              <div>
-                <label htmlFor="mb-date" className="text-xs font-bold text-espresso block mb-1">
-                  {recordMode === 'preorder' ? 'Delivery / Pickup Date' : 'Arrival Date'}
-                </label>
-                <input
-                  id="mb-date"
-                  type="date"
-                  value={arrivalDate}
-                  onChange={(e) => setArrivalDate(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="mb-time" className="text-xs font-bold text-espresso block mb-1">
-                  Time (24h HH:mm)
-                </label>
-                <div className="relative">
-                  <Clock className="w-3.5 h-3.5 text-champagne absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <select
-                    id="mb-time"
-                    value={arrivalTime}
-                    onChange={(e) => setArrivalTime(e.target.value)}
-                    className="w-full h-10 pl-8 pr-3 rounded-xl bg-cream border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne"
-                  >
-                    {TIME_SLOTS_24H.map((slot) => (
-                      <option key={slot} value={slot}>
-                        {slot}
-                      </option>
-                    ))}
-                  </select>
+            <div className="space-y-3">
+              {/* Smart Scheduling Helper & Urgent Override Toggle */}
+              <div className="space-y-1.5 bg-[#F6EBD2]/50 border border-champagne/40 rounded-xl p-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <div className="inline-flex items-center gap-1.5 font-semibold text-espresso">
+                    <Clock className="w-4 h-4 text-champagne shrink-0" />
+                    <span>{scheduleResult.helperText}</span>
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-espresso cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={urgentOverride}
+                      onChange={(e) => setUrgentOverride(e.target.checked)}
+                      className="rounded text-espresso focus:ring-champagne"
+                    />
+                    <span>Walk-In / Urgent Override (Allow Immediate Time)</span>
+                  </label>
                 </div>
               </div>
+
+              <div
+                className={`grid grid-cols-1 ${
+                  recordMode === 'booking' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+                } gap-3`}
+              >
+                <div>
+                  <label htmlFor="mb-date" className="text-xs font-bold text-espresso block mb-1">
+                    {recordMode === 'preorder' ? 'Delivery / Pickup Date' : 'Arrival Date'}
+                  </label>
+                  <input
+                    id="mb-date"
+                    type="date"
+                    min={urgentOverride ? undefined : scheduleResult.earliestDate}
+                    value={arrivalDate}
+                    onChange={(e) => setArrivalDate(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="mb-time" className="text-xs font-bold text-espresso block mb-1">
+                    Time (24h HH:mm)
+                  </label>
+                  <div className="relative">
+                    <Clock className="w-3.5 h-3.5 text-champagne absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <select
+                      id="mb-time"
+                      value={arrivalTime}
+                      onChange={(e) => setArrivalTime(e.target.value)}
+                      className="w-full h-10 pl-8 pr-3 rounded-xl bg-cream border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne"
+                    >
+                      {scheduleResult.availableTimeSlots.length === 0 ? (
+                        <option value="" disabled>No slots available</option>
+                      ) : (
+                        scheduleResult.availableTimeSlots.map((slot) => (
+                          <option key={slot.timeStr} value={slot.timeStr}>
+                            {slot.label}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+                </div>
 
               {recordMode === 'booking' && (
                 <div>
@@ -1154,6 +1213,7 @@ export function ManualBookingModal({
                 </div>
               )}
             </div>
+          </div>
 
             {/* Multi-row Item Picker */}
             <div className="space-y-2.5 pt-1">

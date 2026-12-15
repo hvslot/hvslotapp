@@ -24,6 +24,7 @@ import type {
 } from '../../types/hvslot';
 import { getBrandModeCapabilities } from '../../services/catalogService';
 import { FileUploadControl } from '../FileUploadControl';
+import { DEFAULT_SCHEDULING_CONFIG, type BrandSchedulingConfig } from '../../utils/schedulingRules';
 
 interface CatalogAndMediaPanelProps {
   business: BusinessProfile;
@@ -79,6 +80,9 @@ export function CatalogAndMediaPanel({
   const [trustPillarsText, setTrustPillarsText] = useState(
     (brandDoc.businessInfo.trustPillars || []).join('\n')
   );
+  const [schedulingCfg, setSchedulingCfg] = useState<BrandSchedulingConfig>(() => {
+    return brandDoc.schedulingConfig || DEFAULT_SCHEDULING_CONFIG;
+  });
 
   const [services, setServices] = useState<BrandServiceItem[]>(brandDoc.services);
   const [products, setProducts] = useState<BrandProductItem[]>(brandDoc.products);
@@ -97,6 +101,7 @@ export function CatalogAndMediaPanel({
     setPhone(brandDoc.businessInfo.phone || '');
     setShippingPolicyNote(brandDoc.businessInfo.shippingPolicyNote || '');
     setTrustPillarsText((brandDoc.businessInfo.trustPillars || []).join('\n'));
+    setSchedulingCfg(brandDoc.schedulingConfig || DEFAULT_SCHEDULING_CONFIG);
     setServices(brandDoc.services);
     setProducts(brandDoc.products);
     setExpandedIds({});
@@ -178,6 +183,7 @@ export function CatalogAndMediaPanel({
           ...brandDoc.media,
           catalogMedia: nextCatalogMedia,
         },
+        schedulingConfig: schedulingCfg,
       });
       setCatalogFeedback('Catalog, inventory statuses & R2 photos synced to storefront.');
     } finally {
@@ -414,6 +420,117 @@ export function CatalogAndMediaPanel({
                   onChange={(e) => setShippingPolicyNote(e.target.value)}
                   className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
                 />
+              </div>
+            </div>
+          </div>
+
+          {/* Opening Hours & Delivery Lead-Time Rules Card */}
+          <div className="bg-white rounded-2xl border border-champagne/65 p-5 space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-espresso">Opening Hours &amp; Lead-Time Rules</h3>
+              <p className="text-[11px] text-slate">
+                Configure service arrival buffers and physical pre-order delivery/sourcing lead times.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="text-xs font-bold text-espresso block mb-1">
+                  Service Arrival Min Lead (Mins)
+                </label>
+                <input
+                  type="number"
+                  min={5}
+                  max={120}
+                  value={schedulingCfg.serviceMinLeadMinutes}
+                  onChange={(e) =>
+                    setSchedulingCfg((prev) => ({
+                      ...prev,
+                      serviceMinLeadMinutes: Number(e.target.value) || 30,
+                    }))
+                  }
+                  className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs font-bold tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-espresso block mb-1">
+                  Local 30km Delivery (Min–Max Days)
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="number"
+                    min={0}
+                    value={schedulingCfg.preorderLeadTimes.local30kmMinDays}
+                    onChange={(e) =>
+                      setSchedulingCfg((prev) => ({
+                        ...prev,
+                        preorderLeadTimes: {
+                          ...prev.preorderLeadTimes,
+                          local30kmMinDays: Number(e.target.value) || 1,
+                        },
+                      }))
+                    }
+                    className="w-full h-10 px-2 rounded-xl bg-cream border border-champagne/45 text-xs font-bold tabular-nums"
+                    placeholder="Min"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    value={schedulingCfg.preorderLeadTimes.local30kmMaxDays}
+                    onChange={(e) =>
+                      setSchedulingCfg((prev) => ({
+                        ...prev,
+                        preorderLeadTimes: {
+                          ...prev.preorderLeadTimes,
+                          local30kmMaxDays: Number(e.target.value) || 2,
+                        },
+                      }))
+                    }
+                    className="w-full h-10 px-2 rounded-xl bg-cream border border-champagne/45 text-xs font-bold tabular-nums"
+                    placeholder="Max"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-espresso block mb-1">
+                  Other City Shipping (Min–Max Days)
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="number"
+                    min={1}
+                    value={schedulingCfg.preorderLeadTimes.otherCityMinDays}
+                    onChange={(e) =>
+                      setSchedulingCfg((prev) => ({
+                        ...prev,
+                        preorderLeadTimes: {
+                          ...prev.preorderLeadTimes,
+                          otherCityMinDays: Number(e.target.value) || 3,
+                        },
+                      }))
+                    }
+                    className="w-full h-10 px-2 rounded-xl bg-cream border border-champagne/45 text-xs font-bold tabular-nums"
+                    placeholder="Min"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    value={schedulingCfg.preorderLeadTimes.otherCityMaxDays}
+                    onChange={(e) =>
+                      setSchedulingCfg((prev) => ({
+                        ...prev,
+                        preorderLeadTimes: {
+                          ...prev.preorderLeadTimes,
+                          otherCityMaxDays: Number(e.target.value) || 5,
+                        },
+                      }))
+                    }
+                    className="w-full h-10 px-2 rounded-xl bg-cream border border-champagne/45 text-xs font-bold tabular-nums"
+                    placeholder="Max"
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -1116,6 +1233,11 @@ export function CatalogAndMediaPanel({
                               {prd.featured && (
                                 <Star className="w-3 h-3 text-champagne fill-champagne shrink-0" />
                               )}
+                              {((prd.minLeadDays || 0) >= 7 || prd.productLeadTimeMode === 'global_sourcing') && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                  ⏳ {(prd.minLeadDays || 0) >= 10 ? '10+ days global sourcing' : `${prd.minLeadDays}d prep`}
+                                </span>
+                              )}
                             </div>
                             <div className="text-[11px] text-slate tabular-nums">
                               {prd.category} ·{' '}
@@ -1336,6 +1458,56 @@ export function CatalogAndMediaPanel({
                                   className="w-full h-9 px-2 rounded-lg bg-cream border border-champagne/40 text-xs tabular-nums"
                                 />
                               </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                              <div>
+                                <label className="text-[11px] font-bold text-slate block mb-1">
+                                  Prep / Sourcing Lead Time
+                                </label>
+                                <select
+                                  value={prd.productLeadTimeMode || 'standard'}
+                                  onChange={(e) => {
+                                    const mode = e.target.value as any;
+                                    const leadDays = mode === 'long_prep' ? 7 : mode === 'global_sourcing' ? 10 : 0;
+                                    setProducts((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx
+                                          ? { ...item, productLeadTimeMode: mode, minLeadDays: leadDays }
+                                          : item
+                                      )
+                                    );
+                                  }}
+                                  className="w-full h-9 px-2.5 rounded-lg bg-cream border border-champagne/40 text-xs font-semibold"
+                                >
+                                  <option value="standard">Standard Stock (0 extra days)</option>
+                                  <option value="long_prep">Long Preparation (7–10 days)</option>
+                                  <option value="global_sourcing">Global Sourcing (10–14+ days)</option>
+                                  <option value="custom">Custom Lead Days</option>
+                                </select>
+                              </div>
+                              {prd.productLeadTimeMode === 'custom' && (
+                                <div>
+                                  <label className="text-[11px] font-bold text-slate block mb-1">
+                                    Custom Min Lead Days
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={90}
+                                    value={prd.minLeadDays || 0}
+                                    onChange={(e) => {
+                                      const days = Number(e.target.value) || 0;
+                                      setProducts((prev) =>
+                                        prev.map((item, i) =>
+                                          i === idx ? { ...item, minLeadDays: days } : item
+                                        )
+                                      );
+                                    }}
+                                    className="w-full h-9 px-2.5 rounded-lg bg-cream border border-champagne/40 text-xs font-bold tabular-nums"
+                                  />
+                                </div>
+                              )}
                             </div>
 
                             <div className="flex flex-wrap items-center gap-3">

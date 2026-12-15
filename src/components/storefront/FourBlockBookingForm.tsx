@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
   Copy,
   Mail,
   MessageCircle,
@@ -24,6 +25,7 @@ import {
 } from '../../services/bookingService';
 import { getBrandModeCapabilities } from '../../services/catalogService';
 import { generateHvsCode } from '../../services/hvslotStore';
+import { calculateScheduleOptions } from '../../utils/schedulingRules';
 import type {
   BookingCartItem,
   BookingIntentMode,
@@ -205,22 +207,46 @@ export function FourBlockBookingForm({
     }
   };
 
-  // Date (ISO YYYY-MM-DD) & 24h Time Slot
+  // Date (ISO YYYY-MM-DD) & 24h Time Slot via calculateScheduleOptions
   const todayIso = useMemo(() => getTodayGmt7Iso(), []);
-  const slotOptions = useMemo(
-    () => parseHoursWindow24h(brandDoc.businessInfo.hours || '', isRosie),
-    [brandDoc.businessInfo.hours, isRosie]
-  );
-  const [selectedDateIso, setSelectedDateIso] = useState(todayIso);
-  const [selectedTime24h, setSelectedTime24h] = useState(() => {
-    if (isRosie && slotOptions.includes('20:00')) return '20:00';
-    return slotOptions.includes('14:00') ? '14:00' : slotOptions[0] || '10:00';
-  });
-
-  // Fulfillment (pre-order)
   const [fulfillmentType, setFulfillmentType] = useState<'local' | 'pickup' | 'crossborder'>(
     'local'
   );
+
+  const scheduleResult = useMemo(() => {
+    const fulfillmentMethodLabel =
+      fulfillmentType === 'pickup'
+        ? 'Store Pickup'
+        : fulfillmentType === 'crossborder'
+          ? 'Nationwide Shipping'
+          : 'Local Delivery (within 30km)';
+    return calculateScheduleOptions({
+      config: brandDoc.schedulingConfig,
+      mode: activeMode,
+      fulfillmentMethod: fulfillmentMethodLabel,
+      cartItems,
+      selectedDate: todayIso,
+    });
+  }, [brandDoc.schedulingConfig, activeMode, fulfillmentType, cartItems, todayIso]);
+
+  const [selectedDateIso, setSelectedDateIso] = useState(scheduleResult.earliestDate);
+  const [selectedTime24h, setSelectedTime24h] = useState(() => {
+    return scheduleResult.availableTimeSlots[0]?.timeStr || '10:00';
+  });
+
+  useEffect(() => {
+    if (selectedDateIso < scheduleResult.earliestDate) {
+      setSelectedDateIso(scheduleResult.earliestDate);
+    }
+  }, [scheduleResult.earliestDate, selectedDateIso]);
+
+  useEffect(() => {
+    if (scheduleResult.availableTimeSlots.length > 0) {
+      if (!scheduleResult.availableTimeSlots.some((s) => s.timeStr === selectedTime24h)) {
+        setSelectedTime24h(scheduleResult.availableTimeSlots[0].timeStr);
+      }
+    }
+  }, [scheduleResult.availableTimeSlots, selectedTime24h]);
   const [deliveryAddress, setDeliveryAddress] = useState('');
 
   // Inquiry state
@@ -1093,6 +1119,12 @@ export function FourBlockBookingForm({
             </div>
           )}
 
+          {/* Smart Lead-Time & Opening Hours Helper Banner */}
+          <div className="rounded-xl bg-[#F6EBD2]/50 border border-champagne/40 px-3 py-2 text-xs font-semibold text-espresso flex items-center gap-2">
+            <Clock className="w-4 h-4 text-champagne shrink-0" />
+            <span className="leading-snug">{scheduleResult.helperText}</span>
+          </div>
+
           {/* Compact Responsive Date + 24-Hour Time Slot Picker */}
           <div className="space-y-1">
             <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate">
@@ -1103,9 +1135,9 @@ export function FourBlockBookingForm({
               <input
                 aria-label={t.booking.preferredDate}
                 type="date"
-                min={todayIso}
+                min={scheduleResult.earliestDate}
                 value={selectedDateIso}
-                onChange={(e) => setSelectedDateIso(e.target.value || todayIso)}
+                onChange={(e) => setSelectedDateIso(e.target.value || scheduleResult.earliestDate)}
                 className="w-full min-w-0 max-w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
               />
               <select
@@ -1114,16 +1146,19 @@ export function FourBlockBookingForm({
                 onChange={(e) => setSelectedTime24h(e.target.value)}
                 className="w-full min-w-0 max-w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
               >
-                {slotOptions.map((slot) => {
-                  const isDisabled =
-                    bookedTimesForDate.has(slot) || isSlotInPastToday(slot);
-                  return (
-                    <option key={slot} value={slot} disabled={isDisabled}>
-                      {slot}
-                      {bookedTimesForDate.has(slot) ? ' (Booked)' : ''}
-                    </option>
-                  );
-                })}
+                {scheduleResult.availableTimeSlots.length === 0 ? (
+                  <option value="" disabled>No available time slots on this date</option>
+                ) : (
+                  scheduleResult.availableTimeSlots.map((slot) => {
+                    const isBooked = bookedTimesForDate.has(slot.timeStr);
+                    return (
+                      <option key={slot.timeStr} value={slot.timeStr} disabled={isBooked}>
+                        {slot.label}
+                        {isBooked ? ' (Booked)' : ''}
+                      </option>
+                    );
+                  })
+                )}
               </select>
             </div>
           </div>
