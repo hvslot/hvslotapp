@@ -454,13 +454,25 @@ export interface GuestChatThreadMessage {
 export interface BrandNotificationRecord {
   id: string;
   brandSlug: string;
+  brandName?: string;
   ownerUid?: string;
-  threadId: string;
+  threadId?: string;
+  refCode?: string;
+  mode?: BookingIntentMode;
+  entryChannel?: 'live_booking_page' | 'manual_app_entry';
+  source?: string;
+  sourceCode?: string;
+  addedBy?: string;
+  actorUid?: string;
   guestName: string;
   guestContact?: string;
-  messagePreview: string;
-  type: 'chat_alert' | 'new_message' | 'escalation' | 'booking_alert';
-  read: boolean;
+  contactMethod?: string;
+  messagePreview?: string;
+  summary?: string;
+  targetUrl?: string;
+  type: 'new_booking' | 'chat_alert' | 'new_message' | 'escalation' | 'booking_alert';
+  read?: boolean;
+  readBy?: string[];
   createdAt: string;
 }
 

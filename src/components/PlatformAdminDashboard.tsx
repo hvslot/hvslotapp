@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
   Bell,
@@ -33,14 +33,10 @@ import { buildDefaultBrandDocument } from '../services/catalogService';
 import {
   registerHvslotServiceWorker,
   requestBrowserAndHomeScreenAlerts,
-  syncHomeScreenBadge,
-  triggerSystemAlert,
 } from '../services/alertService';
 import {
-  markBrandNotificationRead,
   playNotificationChime,
   subscribeToAdminChatThreads,
-  subscribeToAdminNotifications,
 } from '../services/chatService';
 import {
   buildBookingsDocReport,
@@ -84,17 +80,25 @@ import { GmailWorkspaceModal } from './GmailWorkspaceModal';
 import { GoogleDocsSyncModal } from './GoogleDocsSyncModal';
 import { GoogleFormsWorkspaceModal } from './GoogleFormsWorkspaceModal';
 import { GoogleSheetsSyncModal } from './GoogleSheetsSyncPanel';
+import { AdminTimeScheduleCard } from './workspace/AdminTimeScheduleCard';
 import { BookingDetailsCardModal } from './workspace/BookingDetailsCardModal';
 import { CatalogAndMediaPanel } from './workspace/CatalogAndMediaPanel';
 import { InstantAlertsSetupCard } from './workspace/InstantAlertsSetupCard';
 import { LiveChatInboxPanel } from './workspace/LiveChatInboxPanel';
 import { ManualBookingModal } from './workspace/ManualBookingModal';
+import {
+  NotificationBellDropdown,
+  NotificationToastBanner,
+  resolveNotificationTargetUrl,
+  useRealtimeNotifications,
+} from './workspace/NotificationCenter';
 import { SeoAndLlmsCard } from './workspace/SeoAndLlmsCard';
 import type { GoogleContactItem } from '../services/googleContacts';
 
 interface PlatformAdminDashboardProps {
   adminEmail: string;
   adminName: string;
+  currentUserUid?: string;
   isPrimaryAdmin: boolean;
   businesses: BusinessProfile[];
   guests: GuestProfile[];
@@ -108,6 +112,7 @@ interface PlatformAdminDashboardProps {
   onRefreshAll: () => void;
   onPreviewBrandPage: (brandSlug: string) => void;
   onOpenBrandWorkspace: (brandSlug: string) => void;
+  onOpenNotificationTarget?: (notif: BrandNotificationRecord, targetUrl: string) => void;
   onSwitchToOwnBusiness?: () => void;
   onCreateManualBooking?: (booking: BookingRecord) => void;
   onUpdateBookingStatus: (code: string, status: BookingStatus, brandSlug?: string) => void;
@@ -196,6 +201,7 @@ const ADMIN_STATUS_STYLES: Record<BookingStatus, string> = {
 export function PlatformAdminDashboard({
   adminEmail,
   adminName,
+  currentUserUid,
   isPrimaryAdmin,
   businesses,
   guests,
@@ -209,6 +215,7 @@ export function PlatformAdminDashboard({
   onRefreshAll,
   onPreviewBrandPage,
   onOpenBrandWorkspace,
+  onOpenNotificationTarget,
   onSwitchToOwnBusiness,
   onCreateManualBooking,
   onUpdateBookingStatus,
@@ -288,7 +295,6 @@ export function PlatformAdminDashboard({
   const [adminFocusedThreadId, setAdminFocusedThreadId] = useState<string | null>(null);
   const [adminLiveThreads, setAdminLiveThreads] = useState<GuestChatThread[]>([]);
   const [adminUnreadChatCount, setAdminUnreadChatCount] = useState(0);
-  const [latestAdminToast, setLatestAdminToast] = useState<BrandNotificationRecord | null>(null);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('hvslot_admin_sound_enabled');
@@ -310,8 +316,6 @@ export function PlatformAdminDashboard({
     }
     return false;
   });
-  const seenAdminNotifsRef = useRef<Set<string>>(new Set());
-  const adminNotifBootstrappedRef = useRef(false);
 
   useEffect(() => {
     void registerHvslotServiceWorker();
@@ -320,9 +324,50 @@ export function PlatformAdminDashboard({
   const adminUnreadBookingsCount = bookings.filter((b) => b.unreadForStaff).length;
   const totalAdminBadgeCount = adminUnreadChatCount + adminUnreadBookingsCount;
 
-  useEffect(() => {
-    syncHomeScreenBadge(totalAdminBadgeCount);
-  }, [totalAdminBadgeCount]);
+  const adminBrandNameMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    businesses.forEach((b) => {
+      map[b.brand] = b.businessName;
+    });
+    if (brandDocuments) {
+      Object.entries(brandDocuments).forEach(([slug, docItem]) => {
+        if (docItem?.businessName) map[slug] = docItem.businessName;
+      });
+    }
+    return map;
+  }, [businesses, brandDocuments]);
+
+  const {
+    notifications: adminNotifications,
+    unreadCount: adminNotifUnreadCount,
+    latestToast: latestAdminToast,
+    markRead: markAdminNotifRead,
+    markAllRead: markAllAdminNotifsRead,
+    dismissToast: dismissAdminToast,
+  } = useRealtimeNotifications({
+    scope: 'admin',
+    currentUserUid,
+    soundEnabled,
+    extraUnreadCount: totalAdminBadgeCount,
+    brandNameMap: adminBrandNameMap,
+  });
+
+  const handleSelectAdminNotification = (notif: BrandNotificationRecord) => {
+    void markAdminNotifRead(notif);
+    const targetUrl = resolveNotificationTargetUrl(notif);
+    if (onOpenNotificationTarget) {
+      onOpenNotificationTarget(notif, targetUrl);
+      return;
+    }
+    const isChat =
+      notif.type === 'chat_alert' || notif.type === 'escalation' || notif.type === 'new_message';
+    if (isChat) {
+      setAdminFocusedThreadId(notif.threadId || null);
+      setAdminChatDrawerOpen(true);
+    } else {
+      onOpenBrandWorkspace(notif.brandSlug);
+    }
+  };
 
   useEffect(() => {
     const unsubThreads = subscribeToAdminChatThreads((threads) => {
@@ -331,38 +376,10 @@ export function PlatformAdminDashboard({
         threads.filter((t) => t.unreadForStaff || t.unreadByAdmin || t.needsHumanReply).length
       );
     });
-    const unsubNotifs = subscribeToAdminNotifications((items) => {
-      if (!adminNotifBootstrappedRef.current) {
-        items.forEach((n) => seenAdminNotifsRef.current.add(n.id));
-        adminNotifBootstrappedRef.current = true;
-        return;
-      }
-      const fresh = items.find((n) => !n.read && !seenAdminNotifsRef.current.has(n.id));
-      items.forEach((n) => seenAdminNotifsRef.current.add(n.id));
-      if (fresh) {
-        setLatestAdminToast(fresh);
-        const targetBrandName =
-          brandDocuments?.[fresh.brandSlug]?.businessName || fresh.brandSlug;
-        const isBooking = fresh.type === 'booking_alert';
-        void triggerSystemAlert({
-          id: fresh.id,
-          title: isBooking
-            ? `New Booking — ${targetBrandName}`
-            : `New Live Chat — ${targetBrandName}`,
-          body: `${fresh.guestName}: ${fresh.messagePreview}`,
-          url: isBooking
-            ? `/${fresh.brandSlug}?tab=service_bookings`
-            : `/${fresh.brandSlug}?tab=chat&thread=${encodeURIComponent(fresh.threadId)}`,
-          tag: isBooking ? `booking-${fresh.threadId}` : `chat-${fresh.threadId}`,
-          soundEnabled,
-        });
-      }
-    });
     return () => {
       unsubThreads();
-      unsubNotifs();
     };
-  }, [soundEnabled, brandDocuments]);
+  }, []);
 
   const handleToggleSound = () => {
     const next = !soundEnabled;
@@ -718,6 +735,14 @@ export function PlatformAdminDashboard({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <NotificationBellDropdown
+            showBrandTag
+            notifications={adminNotifications}
+            unreadCount={adminNotifUnreadCount}
+            currentUserUid={currentUserUid}
+            onSelectNotification={handleSelectAdminNotification}
+            onMarkAllRead={() => void markAllAdminNotifsRead()}
+          />
           <button
             type="button"
             onClick={handleToggleSound}
@@ -758,63 +783,18 @@ export function PlatformAdminDashboard({
         </div>
       </div>
 
-      {/* Instant Chat & Booking Alerts Setup Card (shown until granted) */}
-      {alertPermission !== 'granted' && (
-        <InstantAlertsSetupCard
-          compact
-          brandName="HVSlot Root Admin"
-          soundEnabled={soundEnabled}
-          onToggleSound={handleToggleSound}
-          permissionState={alertPermission}
-          onPermissionChange={(next) => {
-            setAlertPermission(next);
-            setDesktopEnabled(next === 'granted');
+      {/* VIEW 2: Root Admin Cross-Brand Time-Arranged Schedule & Orders Card */}
+      {(isPrimaryAdmin || adminEmail.toLowerCase() === 'vothanhnien@gmail.com') && (
+        <AdminTimeScheduleCard
+          bookings={bookings}
+          businesses={businesses}
+          brandDocuments={brandDocuments}
+          statusStyles={ADMIN_STATUS_STYLES}
+          onSelectBooking={(booking) => {
+            setDetailModalJustCreated(false);
+            setDetailModalCode(booking.code);
           }}
         />
-      )}
-
-      {latestAdminToast && (
-        <div className="rounded-2xl bg-espresso text-white border border-champagne px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-sunburst">
-              {latestAdminToast.brandSlug}.hvslot.com ·{' '}
-              {latestAdminToast.type === 'escalation'
-                ? 'Human Reply Requested'
-                : latestAdminToast.type === 'booking_alert'
-                  ? 'New Booking Alert'
-                  : 'New Storefront Message'}
-            </div>
-            <div className="text-xs font-bold truncate">
-              {latestAdminToast.guestName}:{' '}
-              <span className="font-normal text-white/90">{latestAdminToast.messagePreview}</span>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                void markBrandNotificationRead(latestAdminToast.brandSlug, latestAdminToast.id);
-                setAdminFocusedThreadId(latestAdminToast.threadId);
-                setAdminChatDrawerOpen(true);
-                setLatestAdminToast(null);
-              }}
-              className="px-3 min-h-[32px] rounded-lg bg-sunburst text-espresso text-xs font-bold"
-            >
-              Reply Now
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                void markBrandNotificationRead(latestAdminToast.brandSlug, latestAdminToast.id);
-                setLatestAdminToast(null);
-              }}
-              className="w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center"
-              aria-label="Dismiss alert"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
       )}
 
       {/* Navigation Tabs */}
@@ -848,6 +828,28 @@ export function PlatformAdminDashboard({
           </button>
         ))}
       </div>
+
+      <NotificationToastBanner
+        showBrandTag
+        notification={latestAdminToast}
+        onOpen={handleSelectAdminNotification}
+        onDismiss={dismissAdminToast}
+      />
+
+      {/* Instant Chat & Booking Alerts Setup Card (shown until granted) */}
+      {alertPermission !== 'granted' && (
+        <InstantAlertsSetupCard
+          compact
+          brandName="HVSlot Root Admin"
+          soundEnabled={soundEnabled}
+          onToggleSound={handleToggleSound}
+          permissionState={alertPermission}
+          onPermissionChange={(next) => {
+            setAlertPermission(next);
+            setDesktopEnabled(next === 'granted');
+          }}
+        />
+      )}
 
       {contactToast && (
         <div className="bg-white rounded-xl border border-champagne px-3.5 py-2.5 text-xs font-semibold text-espresso flex items-center justify-between gap-2">
@@ -2542,7 +2544,13 @@ export function PlatformAdminDashboard({
               onDeleteBooking={onDeleteBooking}
               onOpenCustomerProfile={(b) => {
                 setDetailModalCode(null);
+                setDetailModalJustCreated(false);
                 onOpenBrandWorkspace(b.brandSlug);
+              }}
+              onOpenBrandWorkspace={(slug) => {
+                setDetailModalCode(null);
+                setDetailModalJustCreated(false);
+                onOpenBrandWorkspace(slug);
               }}
             />
           );

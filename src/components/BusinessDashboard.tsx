@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   BellOff,
@@ -29,18 +29,14 @@ import {
 import {
   registerHvslotServiceWorker,
   requestBrowserAndHomeScreenAlerts,
-  syncHomeScreenBadge,
-  triggerSystemAlert,
 } from '../services/alertService';
 import {
   isServiceBookingRecord,
 } from '../services/bookingService';
 import { getBrandModeCapabilities } from '../services/catalogService';
 import {
-  markBrandNotificationRead,
   playNotificationChime,
   subscribeToBrandChatThreads,
-  subscribeToBrandNotifications,
 } from '../services/chatService';
 import {
   buildBookingsDocReport,
@@ -91,6 +87,7 @@ import {
   type PreOrderFilterTab,
   type ServiceFilterTab,
 } from './workspace/BookingCrmViews';
+import { BrandTimeScheduleCard } from './workspace/BrandTimeScheduleCard';
 import { InstantAlertsSetupCard } from './workspace/InstantAlertsSetupCard';
 import { LiveChatInboxPanel } from './workspace/LiveChatInboxPanel';
 import { ManualBookingModal } from './workspace/ManualBookingModal';
@@ -275,19 +272,26 @@ export function BusinessDashboard({
   const [serviceStatusFilter, setServiceStatusFilter] = useState<ServiceFilterTab>('ALL');
   const [preOrderSearchQuery, setPreOrderSearchQuery] = useState('');
   const [preOrderStatusFilter, setPreOrderStatusFilter] = useState<PreOrderFilterTab>('ALL');
-  const [selectedCode, setSelectedCode] = useState<string | null>(null);
+  const [selectedCode, setSelectedCode] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    return (params.get('ref') || params.get('code') || '').trim().toUpperCase() || null;
+  });
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [manualDefaultMode, setManualDefaultMode] = useState<'booking' | 'preorder'>(
     defaultRecordMode
   );
   const [editingBooking, setEditingBooking] = useState<BookingRecord | null>(null);
-  const [cardModalCode, setCardModalCode] = useState<string | null>(null);
+  const [cardModalCode, setCardModalCode] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    return (params.get('ref') || params.get('code') || '').trim().toUpperCase() || null;
+  });
   const [cardModalJustCreated, setCardModalJustCreated] = useState(false);
   const [focusCustomerKey, setFocusCustomerKey] = useState<string | null>(null);
   const [showArchivedBookings, setShowArchivedBookings] = useState(false);
   const [unreadChatThreadsCount, setUnreadChatThreadsCount] = useState(0);
   const [liveThreads, setLiveThreads] = useState<GuestChatThread[]>([]);
-  const [latestToastNotif, setLatestToastNotif] = useState<BrandNotificationRecord | null>(null);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('hvslot_sound_enabled');
@@ -309,8 +313,6 @@ export function BusinessDashboard({
     }
     return false;
   });
-  const seenNotifIdsRef = useRef<Set<string>>(new Set());
-  const notifBootstrappedRef = useRef(false);
 
   useEffect(() => {
     void registerHvslotServiceWorker();
@@ -323,11 +325,22 @@ export function BusinessDashboard({
   }, [activeTab, canViewTeamTab]);
 
   useEffect(() => {
-    setSelectedCode(null);
-    notifBootstrappedRef.current = false;
-    seenNotifIdsRef.current = new Set();
-    setLatestToastNotif(null);
-  }, [business.brand]);
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const refParam = (params.get('ref') || params.get('code') || '').trim().toUpperCase();
+    const threadParam = (params.get('thread') || '').trim();
+    const tabParam = (params.get('tab') || '').toLowerCase();
+    if (tabParam === 'bookings' || tabParam === 'service_bookings') {
+      setActiveTab(supportsBooking ? 'service_bookings' : 'pre_orders');
+    } else if (tabParam === 'preorders' || tabParam === 'pre_orders') {
+      setActiveTab(supportsPreorder ? 'pre_orders' : 'service_bookings');
+    } else if (tabParam === 'chat') {
+      setActiveTab('chat');
+    }
+    setSelectedCode(refParam || null);
+    setCardModalCode(refParam || null);
+    if (threadParam) setFocusedThreadId(threadParam);
+  }, [business.brand, supportsBooking, supportsPreorder]);
 
   useEffect(() => {
     const unsubThreads = subscribeToBrandChatThreads(business.brand, (threads) => {
@@ -336,36 +349,10 @@ export function BusinessDashboard({
         threads.filter((t) => t.unreadForStaff || t.unreadByAdmin || t.needsHumanReply).length
       );
     });
-    const unsubNotifs = subscribeToBrandNotifications(business.brand, (items) => {
-      if (!notifBootstrappedRef.current) {
-        items.forEach((n) => seenNotifIdsRef.current.add(n.id));
-        notifBootstrappedRef.current = true;
-        return;
-      }
-      const freshUnread = items.find((n) => !n.read && !seenNotifIdsRef.current.has(n.id));
-      items.forEach((n) => seenNotifIdsRef.current.add(n.id));
-      if (freshUnread) {
-        setLatestToastNotif(freshUnread);
-        const isBooking = freshUnread.type === 'booking_alert';
-        void triggerSystemAlert({
-          id: freshUnread.id,
-          title: isBooking
-            ? `New Booking — ${business.businessName}`
-            : `New Live Chat — ${business.businessName}`,
-          body: `${freshUnread.guestName}: ${freshUnread.messagePreview}`,
-          url: isBooking
-            ? `/${business.brand}?tab=service_bookings`
-            : `/${business.brand}?tab=chat&thread=${encodeURIComponent(freshUnread.threadId)}`,
-          tag: isBooking ? `booking-${freshUnread.threadId}` : `chat-${freshUnread.threadId}`,
-          soundEnabled,
-        });
-      }
-    });
     return () => {
       unsubThreads();
-      unsubNotifs();
     };
-  }, [business.brand, business.businessName, soundEnabled]);
+  }, [business.brand]);
 
   const handleToggleSound = () => {
     const next = !soundEnabled;
@@ -583,9 +570,53 @@ export function BusinessDashboard({
   const totalBadgeCount =
     unreadChatThreadsCount + unreadServiceBookingsCount + unreadPreOrdersCount;
 
-  useEffect(() => {
-    syncHomeScreenBadge(totalBadgeCount);
-  }, [totalBadgeCount]);
+  const handleSelectWorkspaceNotification = (
+    notif: BrandNotificationRecord,
+    targetUrl: string
+  ) => {
+    const isChat =
+      notif.type === 'chat_alert' || notif.type === 'escalation' || notif.type === 'new_message';
+
+    if (typeof window !== 'undefined') {
+      try {
+        const nextUrl = new URL(window.location.href);
+        const parsedTarget = new URL(targetUrl, window.location.origin);
+        parsedTarget.searchParams.forEach((v, k) => nextUrl.searchParams.set(k, v));
+        if (isChat) {
+          nextUrl.searchParams.delete('ref');
+        } else {
+          nextUrl.searchParams.delete('thread');
+        }
+        window.history.replaceState({}, '', nextUrl.toString());
+      } catch {
+        // Ignore history update errors
+      }
+    }
+
+    if (isChat) {
+      setFocusedThreadId(notif.threadId || null);
+      handleWorkspaceTabChange('chat');
+      return;
+    }
+
+    const refCode = (notif.refCode || notif.threadId || '').trim().toUpperCase();
+    const targetTab: WorkspaceTabId =
+      notif.mode === 'preorder'
+        ? supportsPreorder
+          ? 'pre_orders'
+          : defaultLedgerTab
+        : supportsBooking
+          ? 'service_bookings'
+          : defaultLedgerTab;
+    setActiveTab(targetTab);
+    if (refCode) {
+      const matched = brandBookings.find((b) => b.code.toUpperCase() === refCode);
+      setSelectedCode(matched ? matched.code : refCode);
+      setCardModalJustCreated(false);
+      setCardModalCode(matched ? matched.code : refCode);
+      if (matched) onOpenChat(matched.code);
+    }
+  };
   const slugPreview = setBizSlug || 'your-brand';
   const normalizedSavedModes = [...brandDoc.enabledModes].sort().join(',');
   const normalizedCurrentModes = [...enabledModes].sort().join(',');
@@ -733,6 +764,10 @@ export function BusinessDashboard({
       accessibleBrands={accessibleBrands}
       onSwitchBrand={onSwitchBrand}
       isPlatformAdmin={isPlatformAdmin}
+      currentUserUid={currentUserUid}
+      soundEnabled={soundEnabled}
+      extraUnreadCount={totalBadgeCount}
+      onSelectNotification={handleSelectWorkspaceNotification}
       onOpenAdminConsole={onOpenAdminConsole}
       onOpenPortalRoot={onOpenPortalRoot}
       onPreviewBrandPage={onPreviewBrandPage}
@@ -804,6 +839,27 @@ export function BusinessDashboard({
         </div>
       </div>
 
+      {/* VIEW 1: Time-Arranged Bookings / Pre-Orders Schedule Card (Today Default) */}
+      {((activeTab === 'service_bookings' && supportsBooking) ||
+        (activeTab === 'pre_orders' && supportsPreorder)) &&
+        !selectedBooking && (
+          <BrandTimeScheduleCard
+            brandSlug={business.brand}
+            bookings={bookings}
+            activeMode={activeTab === 'pre_orders' ? 'preorder' : 'booking'}
+            supportsBooking={supportsBooking}
+            supportsPreorder={supportsPreorder}
+            statusStyles={STATUS_STYLES}
+            onSelectBooking={(booking) => {
+              setCardModalJustCreated(false);
+              setCardModalCode(booking.code);
+            }}
+            onSwitchMode={(mode) => {
+              setActiveTab(mode === 'preorder' ? 'pre_orders' : 'service_bookings');
+            }}
+          />
+        )}
+
       {/* Instant Chat & Booking Alerts Setup Banner (shown until permission granted) */}
       {alertPermission !== 'granted' && (
         <div className="mb-4">
@@ -819,56 +875,6 @@ export function BusinessDashboard({
               setDesktopEnabled(next === 'granted');
             }}
           />
-        </div>
-      )}
-
-      {/* Non-blocking Real-Time Visitor Alert Toast */}
-      {latestToastNotif && (
-        <div className="no-print mb-4 rounded-2xl bg-espresso text-white border border-champagne px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-sunburst">
-              {latestToastNotif.type === 'escalation'
-                ? 'Human Reply Requested'
-                : latestToastNotif.type === 'booking_alert'
-                  ? 'New Booking Alert'
-                  : 'New Storefront Message'}
-            </div>
-            <div className="text-xs font-bold truncate">
-              {latestToastNotif.guestName}:{' '}
-              <span className="font-normal text-white/90">{latestToastNotif.messagePreview}</span>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                void markBrandNotificationRead(business.brand, latestToastNotif.id);
-                if (latestToastNotif.type === 'booking_alert') {
-                  const matched = brandBookings.find((b) => b.code === latestToastNotif.threadId);
-                  if (matched) openBookingDetail(matched);
-                  else handleWorkspaceTabChange(defaultLedgerTab);
-                } else {
-                  setFocusedThreadId(latestToastNotif.threadId);
-                  handleWorkspaceTabChange('chat');
-                }
-                setLatestToastNotif(null);
-              }}
-              className="px-3 min-h-[32px] rounded-lg bg-sunburst text-espresso text-xs font-bold"
-            >
-              Reply Now
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                void markBrandNotificationRead(business.brand, latestToastNotif.id);
-                setLatestToastNotif(null);
-              }}
-              className="w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center"
-              aria-label="Dismiss alert"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
         </div>
       )}
 

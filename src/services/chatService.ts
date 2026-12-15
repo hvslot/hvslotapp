@@ -1,4 +1,5 @@
 import {
+  arrayUnion,
   collection,
   collectionGroup,
   doc,
@@ -156,29 +157,65 @@ function sortChatThreads(items: GuestChatThread[]): GuestChatThread[] {
   });
 }
 
-function mapNotificationDoc(
+export function mapNotificationDoc(
   docSnapId: string,
   d: Record<string, unknown>,
   fallbackBrandSlug?: string
 ): BrandNotificationRecord {
   const rawType = String(d.type || 'chat_alert');
   const type: BrandNotificationRecord['type'] =
+    rawType === 'new_booking' ||
     rawType === 'chat_alert' ||
     rawType === 'escalation' ||
     rawType === 'booking_alert' ||
     rawType === 'new_message'
       ? rawType
       : 'chat_alert';
+  const rawMode = String(d.mode || '');
+  const mode =
+    rawMode === 'booking' || rawMode === 'preorder' || rawMode === 'inquiry' ? rawMode : undefined;
+  const rawEntry = String(d.entryChannel || '');
+  const entryChannel =
+    rawEntry === 'live_booking_page' || rawEntry === 'manual_app_entry' ? rawEntry : undefined;
+  const readBy = Array.isArray(d.readBy)
+    ? d.readBy.filter((u): u is string => typeof u === 'string')
+    : undefined;
+  const brandSlug = normalizeBrandSlug(String(d.brandSlug || fallbackBrandSlug || ''));
+  const refCode = typeof d.refCode === 'string' && d.refCode.trim() ? d.refCode.trim() : undefined;
+  const threadId = String(d.threadId || refCode || '');
+  const summary =
+    typeof d.summary === 'string' && d.summary.trim()
+      ? d.summary.trim()
+      : String(d.messagePreview || '');
+  const targetUrl =
+    typeof d.targetUrl === 'string' && d.targetUrl.trim()
+      ? d.targetUrl.trim()
+      : type === 'new_booking' || type === 'booking_alert'
+        ? `/${brandSlug}?tab=${mode === 'preorder' ? 'preorders' : 'bookings'}&ref=${encodeURIComponent(refCode || threadId)}`
+        : `/${brandSlug}?tab=chat&thread=${encodeURIComponent(threadId)}`;
+
   return {
     id: String(d.id || docSnapId),
-    brandSlug: normalizeBrandSlug(String(d.brandSlug || fallbackBrandSlug || '')),
+    brandSlug,
+    brandName: typeof d.brandName === 'string' ? d.brandName : undefined,
     ownerUid: typeof d.ownerUid === 'string' ? d.ownerUid : undefined,
-    threadId: String(d.threadId || ''),
+    threadId,
+    refCode,
+    mode,
+    entryChannel,
+    source: typeof d.source === 'string' ? d.source : undefined,
+    sourceCode: typeof d.sourceCode === 'string' ? d.sourceCode : undefined,
+    addedBy: typeof d.addedBy === 'string' ? d.addedBy : undefined,
+    actorUid: typeof d.actorUid === 'string' ? d.actorUid : undefined,
     guestName: String(d.guestName || 'Website Guest'),
     guestContact: typeof d.guestContact === 'string' ? d.guestContact : undefined,
-    messagePreview: String(d.messagePreview || ''),
+    contactMethod: typeof d.contactMethod === 'string' ? d.contactMethod : undefined,
+    messagePreview: String(d.messagePreview || summary || ''),
+    summary,
+    targetUrl,
     type,
     read: Boolean(d.read),
+    readBy,
     createdAt: toIsoString(d.createdAt),
   };
 }
@@ -685,18 +722,27 @@ export async function createBrandNotification(params: {
   const cleanContact = (params.guestContact || '').trim().slice(0, 80);
   const cleanEmail = (params.guestEmail || '').trim().slice(0, 120);
   const cleanPreview = (params.messagePreview || '').trim().slice(0, 280);
+  const cleanBrandName = (params.brandName || cleanBrand).trim().slice(0, 120);
+  const targetUrl =
+    params.type === 'booking_alert'
+      ? `/${cleanBrand}?tab=bookings&ref=${encodeURIComponent(params.bookingCode || cleanThreadId)}`.slice(0, 320)
+      : `/${cleanBrand}?tab=chat&thread=${encodeURIComponent(cleanThreadId)}`.slice(0, 320);
 
   if (auth.currentUser) {
     const payload = {
       id: notifId,
       brandSlug: cleanBrand,
+      brandName: cleanBrandName,
       ...(params.ownerUid ? { ownerUid: params.ownerUid } : {}),
       threadId: cleanThreadId,
       guestName: cleanGuestName,
       ...(cleanContact ? { guestContact: cleanContact } : {}),
       messagePreview: cleanPreview,
+      summary: `${cleanGuestName}: ${cleanPreview}`.slice(0, 320),
+      targetUrl,
       type: params.type,
       read: false,
+      readBy: [] as string[],
       createdAt: serverTimestamp(),
     };
 
@@ -714,7 +760,7 @@ export async function createBrandNotification(params: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         brandSlug: cleanBrand,
-        brandName: params.brandName || cleanBrand,
+        brandName: cleanBrandName,
         type: params.type,
         bookingCode: params.bookingCode || (params.type === 'booking_alert' ? cleanThreadId : undefined),
         threadId: cleanThreadId,
@@ -731,14 +777,15 @@ export async function createBrandNotification(params: {
 
   const webhookUrl = (import.meta.env.VITE_NOTIFY_WEBHOOK_URL || '').trim();
   if (webhookUrl) {
-    const deepLinkUrl = `https://app.hvslot.com/${cleanBrand}?tab=chat&thread=${encodeURIComponent(cleanThreadId)}`;
+    const deepLinkUrl = `https://app.hvslot.com${targetUrl}`;
     fetch(webhookUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({
-        alertType: params.type === 'booking_alert' ? 'booking_alert' : 'chat_alert',
+        alertType: params.type === 'booking_alert' ? 'new_booking' : 'chat_alert',
         brandSlug: cleanBrand,
-        brandName: params.brandName || cleanBrand,
+        brandName: cleanBrandName,
         adminEmails: params.adminEmails || [],
         notifyRootAdmin: true,
         threadId: cleanThreadId,
@@ -1508,13 +1555,15 @@ export function subscribeToAdminNotifications(
 
 export async function markBrandNotificationRead(
   brandSlug: string,
-  notifId: string
+  notifId: string,
+  currentUserUid?: string
 ): Promise<void> {
   const cleanBrand = normalizeBrandSlug(brandSlug);
   if (!auth.currentUser || !cleanBrand || !notifId) return;
+  const uid = (currentUserUid || auth.currentUser.uid || '').trim();
   try {
     await updateDoc(doc(db, 'brands', cleanBrand, 'notifications', notifId), {
-      read: true,
+      ...(uid ? { readBy: arrayUnion(uid) } : { read: true }),
     });
   } catch {
     // Ignore read state failure

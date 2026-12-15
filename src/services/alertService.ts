@@ -123,7 +123,7 @@ export async function triggerSystemAlert(alert: AlertPayload): Promise<void> {
 }
 export interface IncomingNotificationDoc {
   id: string;
-  type: "new_booking" | "chat_alert";
+  type: "new_booking" | "booking_alert" | "chat_alert" | "escalation" | "new_message";
   mode?: "booking" | "preorder" | "inquiry";
   entryChannel?: "live_booking_page" | "manual_app_entry";
   brandSlug: string;
@@ -132,6 +132,7 @@ export interface IncomingNotificationDoc {
   threadId?: string;
   guestName?: string;
   summary?: string;
+  messagePreview?: string;
   actorUid?: string;
   targetUrl?: string;
 }
@@ -147,26 +148,34 @@ export async function dispatchIncomingNotificationToDevice(
   }
 
   const brandLabel = notif.brandName || notif.brandSlug;
-  const isChat = notif.type === "chat_alert";
+  const isChat =
+    notif.type === "chat_alert" || notif.type === "escalation" || notif.type === "new_message";
+  const isEscalation = notif.type === "escalation";
+  const code = notif.refCode || (!isChat ? notif.threadId : "") || "";
 
-  const title = isChat
+  const title = isEscalation
+    ? `🔔 Staff Reply Needed — ${brandLabel}`
+    : isChat
     ? `💬 Live Chat — ${brandLabel}`
     : notif.mode === "preorder"
-    ? `📦 New Pre-Order ${notif.refCode || ""} — ${brandLabel}`
+    ? `📦 New Pre-Order ${code} — ${brandLabel}`.trim()
     : notif.mode === "inquiry"
-    ? `📩 New Inquiry ${notif.refCode || ""} — ${brandLabel}`
-    : `📅 New Booking ${notif.refCode || ""} — ${brandLabel}`;
+    ? `📩 New Inquiry ${code} — ${brandLabel}`.trim()
+    : `📅 New Booking ${code} — ${brandLabel}`.trim();
 
   const defaultUrl = isChat
     ? `/${notif.brandSlug}?tab=chat&thread=${encodeURIComponent(notif.threadId || "")}`
-    : `/${notif.brandSlug}?tab=${notif.mode === "preorder" ? "preorders" : "bookings"}&ref=${encodeURIComponent(notif.refCode || "")}`;
+    : `/${notif.brandSlug}?tab=${notif.mode === "preorder" ? "preorders" : "bookings"}&ref=${encodeURIComponent(code)}`;
 
   await triggerSystemAlert({
     id: notif.id,
     title,
-    body: notif.summary || `${notif.guestName || "Guest"} submitted a new request.`,
+    body:
+      notif.summary ||
+      notif.messagePreview ||
+      `${notif.guestName || "Guest"} submitted a new request.`,
     url: notif.targetUrl || defaultUrl,
-    tag: isChat ? `chat-${notif.threadId || notif.id}` : `booking-${notif.refCode || notif.id}`,
+    tag: isChat ? `chat-${notif.threadId || notif.id}` : `booking-${code || notif.id}`,
     soundEnabled,
   });
 }

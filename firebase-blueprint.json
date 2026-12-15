@@ -297,21 +297,33 @@
     },
     "BrandNotification": {
       "title": "BrandNotification",
-      "description": "Instant staff & admin alert notifications triggered by live chat messages and human escalations.",
+      "description": "Unified real-time staff & admin alert notifications triggered by bookings, pre-orders, inquiries, manual entries, live chat messages, and escalations.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "brandSlug": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9-]+$" },
+        "brandName": { "type": "string", "maxLength": 120 },
         "ownerUid": { "type": "string", "maxLength": 128 },
         "threadId": { "type": "string", "maxLength": 128 },
+        "refCode": { "type": "string", "maxLength": 32 },
+        "mode": { "type": "string", "enum": ["booking", "preorder", "inquiry"] },
+        "entryChannel": { "type": "string", "enum": ["live_booking_page", "manual_app_entry"] },
+        "source": { "type": "string", "maxLength": 80 },
+        "sourceCode": { "type": "string", "maxLength": 64 },
+        "addedBy": { "type": "string", "maxLength": 160 },
+        "actorUid": { "type": "string", "maxLength": 128 },
         "guestName": { "type": "string", "maxLength": 100 },
         "guestContact": { "type": "string", "maxLength": 80 },
-        "messagePreview": { "type": "string", "maxLength": 300 },
-        "type": { "type": "string", "enum": ["chat_alert", "new_message", "escalation", "booking_alert"] },
+        "contactMethod": { "type": "string", "maxLength": 40 },
+        "messagePreview": { "type": "string", "maxLength": 320 },
+        "summary": { "type": "string", "maxLength": 320 },
+        "targetUrl": { "type": "string", "maxLength": 320 },
+        "type": { "type": "string", "enum": ["new_booking", "chat_alert", "new_message", "escalation", "booking_alert"] },
         "read": { "type": "boolean" },
+        "readBy": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "brandSlug", "threadId", "guestName", "messagePreview", "type", "read", "createdAt"]
+      "required": ["brandSlug", "guestName", "type", "createdAt"]
     },
     "BrandCustomer": {
       "title": "BrandCustomer",

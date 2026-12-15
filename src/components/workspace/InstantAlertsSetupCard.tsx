@@ -36,6 +36,11 @@ interface InstantAlertsSetupCardProps {
   compact?: boolean;
 }
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
+
 export function InstantAlertsSetupCard({
   brandSlug,
   brandName = 'HVSlot',
@@ -50,12 +55,17 @@ export function InstantAlertsSetupCard({
 }: InstantAlertsSetupCardProps) {
   const [iosGuideNeeded, setIosGuideNeeded] = useState(false);
   const [standalonePwa, setStandalonePwa] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [emailsInput, setEmailsInput] = useState(() => (notifyEmails || []).join(', '));
   const [savingEmails, setSavingEmails] = useState(false);
   const [emailStatus, setEmailStatus] = useState<EmailAlertStatusResponse | null>(null);
   const [sendingTestEmail, setSendingTestEmail] = useState(false);
+  const hasClientWebhook = Boolean(
+    typeof import.meta !== 'undefined' &&
+      (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_NOTIFY_WEBHOOK_URL?.trim()
+  );
 
   useEffect(() => {
     setIosGuideNeeded(isIosSafariWithoutPwa());
@@ -64,14 +74,36 @@ export function InstantAlertsSetupCard({
     void fetchEmailAlertStatus().then((st) => {
       if (active) setEmailStatus(st);
     });
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onAppInstalled = () => {
+      setInstallPrompt(null);
+      setStandalonePwa(true);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
     return () => {
       active = false;
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
     };
   }, []);
 
   useEffect(() => {
     setEmailsInput((notifyEmails || []).join(', '));
   }, [notifyEmails]);
+
+  const handleInstallApp = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const { outcome } = await installPrompt.userChoice;
+    if (outcome === 'accepted') {
+      setInstallPrompt(null);
+      setFeedback('HVSlot added to your Home Screen.');
+    }
+  };
 
   const handleEnableAlerts = async () => {
     setBusy(true);
@@ -198,23 +230,25 @@ export function InstantAlertsSetupCard({
               )}
               <span>{statusLabel}</span>
             </span>
-            {emailStatus && (
+            {(emailStatus || hasClientWebhook) && (
               <span
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold uppercase tracking-wide ${
-                  emailStatus.configured
+                  emailStatus?.configured || hasClientWebhook
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                     : 'bg-amber-50 border-amber-300 text-amber-900'
                 }`}
               >
-                {emailStatus.configured ? (
+                {emailStatus?.configured || hasClientWebhook ? (
                   <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                 ) : (
                   <AlertCircle className="w-3 h-3 text-amber-700" />
                 )}
                 <span>
-                  {emailStatus.configured
-                    ? `Email Active (${emailStatus.provider})`
-                    : 'Email Secret Needed'}
+                  {hasClientWebhook
+                    ? 'Email Active (Webhook)'
+                    : emailStatus?.configured
+                      ? `Email Active (${emailStatus.provider})`
+                      : 'Email Secret Needed'}
                 </span>
               </span>
             )}
@@ -235,6 +269,17 @@ export function InstantAlertsSetupCard({
             >
               <Bell className="w-3.5 h-3.5 shrink-0" />
               <span>{busy ? 'Enabling...' : 'Enable Browser & Home Screen Alerts'}</span>
+            </button>
+          )}
+
+          {installPrompt && !standalonePwa && (
+            <button
+              type="button"
+              onClick={() => void handleInstallApp()}
+              className="px-3 min-h-[38px] rounded-xl bg-espresso text-sunburst hover:brightness-110 font-bold text-xs inline-flex items-center gap-1.5 transition"
+            >
+              <Smartphone className="w-3.5 h-3.5 shrink-0" />
+              <span>Add to Home Screen</span>
             </button>
           )}
 
@@ -276,15 +321,19 @@ export function InstantAlertsSetupCard({
         </div>
       </div>
 
-      {emailStatus && !emailStatus.configured && (
+      {emailStatus && !emailStatus.configured && !hasClientWebhook && (
         <div className="rounded-xl bg-amber-50/90 border border-amber-300 px-3.5 py-2.5 text-xs text-amber-950 flex items-start gap-2.5">
           <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
           <div className="leading-relaxed">
-            <strong>Activate instant email delivery:</strong> Add either{' '}
+            <strong>Activate instant email delivery:</strong> Add{' '}
+            <code className="px-1 py-0.5 rounded bg-white border border-amber-200 font-mono text-[11px]">
+              VITE_NOTIFY_WEBHOOK_URL
+            </code>{' '}
+            (Google Apps Script Web App URL),{' '}
             <code className="px-1 py-0.5 rounded bg-white border border-amber-200 font-mono text-[11px]">
               RESEND_API_KEY
-            </code>{' '}
-            or Gmail{' '}
+            </code>
+            , or Gmail{' '}
             <code className="px-1 py-0.5 rounded bg-white border border-amber-200 font-mono text-[11px]">
               SMTP_USER
             </code>{' '}

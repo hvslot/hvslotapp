@@ -10,13 +10,16 @@ import { PublicReviewVerificationPage } from './components/PublicReviewVerificat
 import { PendingSetupScreen } from './components/storefront/PendingSetupScreen';
 import { WorkspaceAccessDenied } from './components/WorkspaceAccessDenied';
 import { WorkspaceAuthGate } from './components/WorkspaceAuthGate';
-import { createAuditChangeNote, formatReconfirmChannelLabel } from './services/bookingService';
+import { createAuditChangeNote } from './services/bookingService';
 import {
   adminUpdateBrandPublishAndTemplateInFirebase,
   resolveEffectiveBrandDocument,
   saveBrandDocumentPatchToFirebase,
 } from './services/brandService';
-import { collectBrandAlertEmails, createBrandNotification } from './services/chatService';
+import {
+  dispatchNewBookingAlert,
+  type BookingEntryChannel,
+} from './services/notificationDispatcher';
 import {
   buildLocalCustomerUpsert,
   fetchAllCustomersForAdminFromFirebase,
@@ -803,15 +806,33 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const navigateToPrivateWorkspace = (brandSlug: string) => {
+  const navigateToPrivateWorkspace = (
+    brandSlug: string,
+    extraSearchParams?: Record<string, string>
+  ) => {
     const clean = sanitizeSlug(brandSlug, true) || 'henryvoselects';
     const url = new URL(window.location.href);
     const hostname = window.location.hostname.toLowerCase();
     const onRealAppDomain = hostname === 'app.hvslot.com' && !url.searchParams.get('previewHost');
 
     if (isLiveHvslotHost && !url.searchParams.get('previewHost') && !onRealAppDomain) {
-      window.location.assign(`https://app.hvslot.com/${clean}`);
+      const target = new URL(`https://app.hvslot.com/${clean}`);
+      if (extraSearchParams) {
+        Object.entries(extraSearchParams).forEach(([k, v]) => {
+          if (v) target.searchParams.set(k, v);
+        });
+      }
+      window.location.assign(target.toString());
       return;
+    }
+
+    url.searchParams.delete('tab');
+    url.searchParams.delete('ref');
+    url.searchParams.delete('thread');
+    if (extraSearchParams) {
+      Object.entries(extraSearchParams).forEach(([k, v]) => {
+        if (v) url.searchParams.set(k, v);
+      });
     }
 
     if (onRealAppDomain) {
@@ -828,6 +849,23 @@ export default function App() {
     window.history.pushState({}, '', url.toString());
     setHostContext({ mode: 'portal_workspace', routeSlug: clean, previewParams: !onRealAppDomain });
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenNotificationTarget = (
+    notif: { brandSlug: string },
+    targetUrl: string
+  ) => {
+    const extra: Record<string, string> = {};
+    try {
+      const parsed = new URL(targetUrl, window.location.origin);
+      parsed.searchParams.forEach((v, k) => {
+        if (v) extra[k] = v;
+      });
+    } catch {
+      // Ignore malformed URL
+    }
+    setShowAdminConsole(false);
+    navigateToPrivateWorkspace(notif.brandSlug, extra);
   };
 
   const navigateToPortalRoot = () => {
@@ -1050,7 +1088,10 @@ export default function App() {
     return [nextProfile, ...list.filter((c) => !(c.brandSlug === slug && c.id === custId))];
   };
 
-  const handleCreateBooking = (record: BookingRecord) => {
+  const handleCreateBooking = (
+    record: BookingRecord,
+    entryChannel: BookingEntryChannel = 'live_booking_page'
+  ) => {
     const cur = dbRef.current;
     const normalizedSlug = sanitizeSlug(record.brandSlug, true) || record.brandSlug;
     const ownerProfile = resolveBrandProfile(cur, normalizedSlug);
@@ -1060,13 +1101,23 @@ export default function App() {
         b.brandSlug === normalizedSlug &&
         normalizeCustomerKey(b.contact || b.guestName) === customerKey
     );
+    const resolvedMode =
+      record.mode || (record.type === 'Pre-Order' ? 'preorder' : 'booking');
+    const resolvedSource =
+      entryChannel === 'manual_app_entry'
+        ? record.source || 'WhatsApp Chat'
+        : resolvedMode === 'inquiry'
+          ? 'Website Inquiry Form'
+          : record.source || 'Direct Web';
+
     const enrichedRecord: BookingRecord = {
       ...record,
       brandSlug: normalizedSlug,
+      mode: resolvedMode,
       customerKey,
       visits: Math.max(record.visits || 1, existingForGuest.length + 1),
       ownerUid: record.ownerUid || ownerProfile.uid || undefined,
-      source: record.source || 'Direct Web',
+      source: resolvedSource,
     };
     const nextCustomers = upsertLocalCustomerList(cur.customers || [], enrichedRecord);
     updateDb({
@@ -1075,49 +1126,64 @@ export default function App() {
       customers: nextCustomers,
     });
     dispatchHvslotEvent('booking_created', enrichedRecord.brandSlug, enrichedRecord);
-    saveBookingToFirebase(enrichedRecord).catch((err) =>
-      console.error('Failed to save booking to Firestore:', err)
-    );
+
+    const brandDoc = cur.brandDocuments?.[enrichedRecord.brandSlug] || ownerProfile.brandDocument || null;
+    const brandName = brandDoc?.businessName || ownerProfile.businessName || enrichedRecord.brandSlug;
+    const mergedBrandData: Record<string, unknown> = {
+      ...(brandDoc ? (brandDoc as unknown as Record<string, unknown>) : {}),
+      ownerUid: enrichedRecord.ownerUid || brandDoc?.ownerUid || ownerProfile.uid || '',
+      ownerEmail: ownerProfile.email || brandDoc?.businessInfo?.email || '',
+    };
+    const actorEmail =
+      entryChannel === 'manual_app_entry'
+        ? enrichedRecord.createdByEmail ||
+          (session && 'email' in session ? session.email : auth.currentUser?.email) ||
+          ''
+        : '';
+    const actorUid =
+      entryChannel === 'manual_app_entry'
+        ? auth.currentUser?.uid || session?.uid || ''
+        : '';
+
+    saveBookingToFirebase(enrichedRecord)
+      .then(() => {
+        void dispatchNewBookingAlert({
+          brandSlug: enrichedRecord.brandSlug,
+          brandName,
+          brandData: mergedBrandData,
+          refCode: enrichedRecord.code,
+          mode: resolvedMode,
+          entryChannel,
+          source: resolvedSource,
+          sourceCode: enrichedRecord.sourceCode,
+          addedBy: actorEmail || undefined,
+          actorUid: actorUid || undefined,
+          itemName: enrichedRecord.item,
+          quantityOrGuests: enrichedRecord.guestCount
+            ? `${enrichedRecord.guestCount} guest(s)`
+            : enrichedRecord.options || undefined,
+          totalCost: enrichedRecord.total,
+          fulfillmentOrVenue:
+            enrichedRecord.fulfillmentMethod ||
+            enrichedRecord.seatingArea ||
+            enrichedRecord.therapistOrRoom ||
+            enrichedRecord.address ||
+            undefined,
+          date: enrichedRecord.arrivalDate || enrichedRecord.datetime,
+          timeWindow: enrichedRecord.arrivalTime || undefined,
+          guestName: enrichedRecord.guestName,
+          guestContact: enrichedRecord.contact,
+          guestEmail: enrichedRecord.guestEmail,
+          countryGroup: enrichedRecord.countryGroup,
+          contactMethod: enrichedRecord.reconfirmChannel || enrichedRecord.channel || 'whatsapp_text',
+          notes: enrichedRecord.preferences || enrichedRecord.staffNote || undefined,
+        });
+      })
+      .catch((err) => console.error('Failed to save booking to Firestore:', err));
+
     syncBookingToCustomerInFirebase(enrichedRecord).catch((err) =>
       console.error('Failed to sync customer profile to Firestore:', err)
     );
-    const brandDoc = cur.brandDocuments?.[enrichedRecord.brandSlug] || ownerProfile.brandDocument || null;
-    const brandName = brandDoc?.businessName || ownerProfile.businessName || enrichedRecord.brandSlug;
-    const isManualEntry =
-      Boolean(enrichedRecord.createdByEmail) ||
-      (enrichedRecord.source !== undefined && enrichedRecord.source !== 'Direct Web');
-
-    void createBrandNotification({
-      brandSlug: enrichedRecord.brandSlug,
-      brandName,
-      ownerUid: enrichedRecord.ownerUid,
-      adminEmails: collectBrandAlertEmails(brandDoc),
-      threadId: enrichedRecord.code,
-      bookingCode: enrichedRecord.code,
-      guestName: enrichedRecord.guestName,
-      guestContact: enrichedRecord.contact,
-      guestEmail: enrichedRecord.guestEmail,
-      messagePreview: `${enrichedRecord.type}: ${enrichedRecord.item} (${enrichedRecord.datetime})`,
-      type: 'booking_alert',
-      bookingDetails: {
-        mode: enrichedRecord.mode || (enrichedRecord.type === 'Pre-Order' ? 'preorder' : 'booking'),
-        recordType: enrichedRecord.type,
-        status: enrichedRecord.status || 'Pending',
-        item: enrichedRecord.item,
-        datetime: enrichedRecord.datetime,
-        total: enrichedRecord.total,
-        source: enrichedRecord.source || 'Direct Web',
-        sourceCode: enrichedRecord.sourceCode,
-        reconfirmChannel: enrichedRecord.reconfirmChannel
-          ? formatReconfirmChannelLabel(enrichedRecord.reconfirmChannel)
-          : enrichedRecord.channel || 'WhatsApp',
-        guestCount: enrichedRecord.guestCount,
-        address: enrichedRecord.address,
-        fulfillmentMethod: enrichedRecord.fulfillmentMethod,
-        specialRequests: enrichedRecord.preferences || enrichedRecord.staffNote,
-        isManual: isManualEntry,
-      },
-    });
   };
 
   const handleSendGuestMessage = (code: string, text: string) => {
@@ -1913,7 +1979,7 @@ export default function App() {
           initialUpdateId={urlParamsState.updateId || undefined}
           initialReviewCode={urlParamsState.reviewCode || undefined}
           initialLookupCode={urlParamsState.lookupCode || undefined}
-          onCreateBooking={handleCreateBooking}
+          onCreateBooking={(rec) => handleCreateBooking(rec, 'live_booking_page')}
           onSendBookingMessage={handleSendGuestMessage}
           onAddAttachment={handleAddBookingAttachment}
           onLookupRemoteCode={handleLookupRemoteCode}
@@ -2041,7 +2107,7 @@ export default function App() {
                 }
               : undefined
           }
-          onCreateManualBooking={handleCreateBooking}
+          onCreateManualBooking={(rec) => handleCreateBooking(rec, 'manual_app_entry')}
           onUpdateBookingStatus={handleUpdateBookingStatus}
           onUpdateBookingWithAudit={handleUpdateBookingWithAudit}
           onDeleteBooking={handleDeleteBooking}
@@ -2056,6 +2122,8 @@ export default function App() {
           brandDocuments={db.brandDocuments}
           onSaveBrandDocumentPatch={handleSaveBrandDocumentPatch}
           onUpdateBrandMedia={(slug, patch) => handleUpdateBrandMedia(patch, slug)}
+          currentUserUid={session?.uid || auth.currentUser?.uid || ''}
+          onOpenNotificationTarget={handleOpenNotificationTarget}
           onSignOut={handleSignOut}
         />
       </div>
@@ -2210,7 +2278,7 @@ export default function App() {
             onSignOut={handleSignOut}
             onPreviewBrandPage={(slug) => navigateToPublicBrand(slug)}
             onOpenPortalRoot={navigateToPortalRoot}
-            onCreateManualBooking={handleCreateBooking}
+            onCreateManualBooking={(rec) => handleCreateBooking(rec, 'manual_app_entry')}
             onUpdateStatus={handleUpdateBookingStatus}
             onUpdateBookingDetails={handleUpdateBookingDetails}
             onUpdateBookingWithAudit={handleUpdateBookingWithAudit}
@@ -2383,7 +2451,7 @@ export default function App() {
           onSwitchToOwnBusiness={
             signedInBusiness ? () => setShowAdminConsole(false) : undefined
           }
-          onCreateManualBooking={handleCreateBooking}
+          onCreateManualBooking={(rec) => handleCreateBooking(rec, 'manual_app_entry')}
           onUpdateBookingStatus={handleUpdateBookingStatus}
           onUpdateBookingWithAudit={handleUpdateBookingWithAudit}
           onDeleteBooking={handleDeleteBooking}
@@ -2398,6 +2466,8 @@ export default function App() {
           brandDocuments={db.brandDocuments}
           onSaveBrandDocumentPatch={handleSaveBrandDocumentPatch}
           onUpdateBrandMedia={(slug, patch) => handleUpdateBrandMedia(patch, slug)}
+          currentUserUid={session?.uid || auth.currentUser?.uid || ''}
+          onOpenNotificationTarget={handleOpenNotificationTarget}
           onSignOut={handleSignOut}
         />
       </div>
@@ -2488,7 +2558,7 @@ export default function App() {
           onSignOut={handleSignOut}
           onPreviewBrandPage={(slug) => navigateToPublicBrand(slug)}
           onOpenPortalRoot={navigateToPortalRoot}
-          onCreateManualBooking={handleCreateBooking}
+          onCreateManualBooking={(rec) => handleCreateBooking(rec, 'manual_app_entry')}
           onUpdateStatus={handleUpdateBookingStatus}
           onUpdateBookingDetails={handleUpdateBookingDetails}
           onUpdateBookingWithAudit={handleUpdateBookingWithAudit}

@@ -61,6 +61,7 @@ interface BookingDetailsCardModalProps {
   ) => void;
   onDeleteBooking?: (code: string, brandSlug: string) => Promise<void> | void;
   onOpenCustomerProfile?: (booking: BookingRecord) => void;
+  onOpenBrandWorkspace?: (brandSlug: string, booking: BookingRecord) => void;
 }
 
 const SERVICE_STATUSES: BookingStatus[] = [
@@ -99,6 +100,7 @@ export function BookingDetailsCardModal({
   onUpdateBookingWithAudit,
   onDeleteBooking,
   onOpenCustomerProfile,
+  onOpenBrandWorkspace,
 }: BookingDetailsCardModalProps) {
   const isService = isServiceBookingRecord(booking);
   const canArchiveOrCancel = actorRole !== 'staff';
@@ -458,6 +460,17 @@ export function BookingDetailsCardModal({
               <Camera className="w-3.5 h-3.5" />
               <span>Screenshot Ready View</span>
             </button>
+
+            {onOpenBrandWorkspace && (
+              <button
+                type="button"
+                onClick={() => onOpenBrandWorkspace(booking.brandSlug, booking)}
+                className="h-10 px-3.5 rounded-xl bg-[#FAF8F5] border border-[#C89D44] hover:bg-[#F6EBD2]/70 text-xs font-bold text-[#2E1F14] inline-flex items-center gap-1.5"
+              >
+                <ExternalLink className="w-3.5 h-3.5 text-[#C89D44]" />
+                <span>Open in Brand Workspace</span>
+              </button>
+            )}
           </div>
 
           {/* 1-Tap Sharing Bar */}

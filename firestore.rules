@@ -335,22 +335,39 @@ service cloud.firestore {
 
     function isValidBrandNotification(data, brandSlug, notifId) {
       return data.keys().hasAll([
-          'id', 'brandSlug', 'threadId', 'guestName',
-          'messagePreview', 'type', 'read', 'createdAt'
+          'brandSlug', 'guestName', 'type', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'id', 'brandSlug', 'ownerUid', 'threadId', 'guestName',
-          'guestContact', 'messagePreview', 'type', 'read', 'createdAt'
+          'id', 'brandSlug', 'brandName', 'ownerUid', 'threadId', 'refCode',
+          'mode', 'entryChannel', 'source', 'sourceCode', 'addedBy', 'actorUid',
+          'guestName', 'guestContact', 'contactMethod', 'messagePreview', 'summary',
+          'targetUrl', 'type', 'read', 'readBy', 'createdAt'
         ])
-        && isValidId(data.id) && data.id == notifId
+        && (!('id' in data) || (isValidId(data.id) && data.id == notifId))
         && isValidBrandSlug(data.brandSlug) && data.brandSlug == brandSlug
+        && (!('brandName' in data) || (data.brandName is string && data.brandName.size() <= 120))
         && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128))
-        && isValidId(data.threadId)
+        && (!('threadId' in data) || isValidId(data.threadId))
+        && (!('refCode' in data) || (data.refCode is string && data.refCode.size() <= 32))
+        && (!('mode' in data) || data.mode in ['booking', 'preorder', 'inquiry'])
+        && (!('entryChannel' in data) || data.entryChannel in ['live_booking_page', 'manual_app_entry'])
+        && (!('source' in data) || (data.source is string && data.source.size() <= 80))
+        && (!('sourceCode' in data) || (data.sourceCode is string && data.sourceCode.size() <= 64))
+        && (!('addedBy' in data) || (data.addedBy is string && data.addedBy.size() <= 160))
+        && (!('actorUid' in data) || (data.actorUid is string && data.actorUid.size() <= 128))
         && data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 100
         && (!('guestContact' in data) || (data.guestContact is string && data.guestContact.size() <= 80))
-        && data.messagePreview is string && data.messagePreview.size() <= 300
-        && data.type in ['chat_alert', 'new_message', 'escalation', 'booking_alert']
-        && data.read is bool
+        && (!('contactMethod' in data) || (data.contactMethod is string && data.contactMethod.size() <= 40))
+        && (!('messagePreview' in data) || (data.messagePreview is string && data.messagePreview.size() <= 320))
+        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 320))
+        && (!('targetUrl' in data) || (data.targetUrl is string && data.targetUrl.size() <= 320))
+        && data.type in ['new_booking', 'chat_alert', 'new_message', 'escalation', 'booking_alert']
+        && (!('read' in data) || data.read is bool)
+        && (!('readBy' in data) || (
+          data.readBy is list
+          && data.readBy.size() <= 50
+          && (data.readBy.size() == 0 || data.readBy[0] is string)
+        ))
         && data.createdAt is timestamp;
     }
 
@@ -1028,8 +1045,10 @@ service cloud.firestore {
           && isValidId(brandSlug)
           && isValidId(notificationId)
           && isValidBrandNotification(incoming(), brandSlug, notificationId)
-          && incoming().type in ['chat_alert', 'new_message', 'escalation', 'booking_alert']
-          && incoming().read == false
+          && incoming().type in ['new_booking', 'chat_alert', 'new_message', 'escalation', 'booking_alert']
+          && (!('read' in incoming()) || incoming().read == false)
+          && (!('actorUid' in incoming()) || incoming().actorUid == '' || incoming().actorUid == request.auth.uid)
+          && (!('readBy' in incoming()) || incoming().readBy.size() == 0 || (incoming().readBy.size() == 1 && incoming().readBy[0] == request.auth.uid))
           && incoming().createdAt == request.time;
         allow update: if isSignedIn()
           && isValidId(brandSlug)
@@ -1041,12 +1060,11 @@ service cloud.firestore {
             || isOwnerOf(brandSlug)
             || ('ownerUid' in existing() && existing().ownerUid == request.auth.uid)
           )
-          && incoming().id == existing().id
           && incoming().brandSlug == existing().brandSlug
-          && incoming().threadId == existing().threadId
+          && (!('id' in existing()) || incoming().id == existing().id)
+          && (!('threadId' in existing()) || incoming().threadId == existing().threadId)
           && incoming().createdAt == existing().createdAt
-          && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
-          && incoming().read is bool;
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readBy']);
         allow delete: if isSignedIn()
           && isValidId(brandSlug)
           && isValidId(notificationId)

@@ -22,7 +22,18 @@ import {
   X,
 } from 'lucide-react';
 import { buildPublicBrandUrl } from '../services/hvslotStore';
-import type { BrandPublishStatus, BrandTeamRole, BusinessProfile } from '../types/hvslot';
+import type {
+  BrandNotificationRecord,
+  BrandPublishStatus,
+  BrandTeamRole,
+  BusinessProfile,
+} from '../types/hvslot';
+import {
+  NotificationBellDropdown,
+  NotificationToastBanner,
+  resolveNotificationTargetUrl,
+  useRealtimeNotifications,
+} from './workspace/NotificationCenter';
 
 export type WorkspaceTabId =
   | 'service_bookings'
@@ -57,6 +68,10 @@ interface AuthenticatedAppShellProps {
   accessibleBrands?: { brand: string; businessName: string }[];
   onSwitchBrand?: (brandSlug: string) => void;
   isPlatformAdmin?: boolean;
+  currentUserUid?: string;
+  soundEnabled?: boolean;
+  extraUnreadCount?: number;
+  onSelectNotification?: (notif: BrandNotificationRecord, targetUrl: string) => void;
   onOpenAdminConsole?: () => void;
   onOpenPortalRoot?: () => void;
   onPreviewBrandPage: (brandSlug: string) => void;
@@ -79,12 +94,41 @@ export function AuthenticatedAppShell({
   accessibleBrands = [],
   onSwitchBrand,
   isPlatformAdmin = false,
+  currentUserUid,
+  soundEnabled = true,
+  extraUnreadCount = 0,
+  onSelectNotification,
   onOpenAdminConsole,
   onOpenPortalRoot,
   onPreviewBrandPage,
   onSignOut,
   children,
 }: AuthenticatedAppShellProps) {
+  const {
+    notifications,
+    unreadCount: notifUnreadCount,
+    latestToast,
+    markRead,
+    markAllRead,
+    dismissToast,
+  } = useRealtimeNotifications({
+    scope: 'brand',
+    brandSlug: business.brand,
+    currentUserUid,
+    soundEnabled,
+    extraUnreadCount,
+    brandNameMap: { [business.brand]: business.businessName },
+  });
+
+  const handleNotificationSelect = (notif: BrandNotificationRecord) => {
+    void markRead(notif);
+    const targetUrl = resolveNotificationTargetUrl(notif);
+    if (onSelectNotification) {
+      onSelectNotification(notif, targetUrl);
+    } else if (typeof window !== 'undefined') {
+      window.location.href = targetUrl;
+    }
+  };
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [copiedPublic, setCopiedPublic] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
@@ -263,6 +307,15 @@ export function AuthenticatedAppShell({
               {business.businessName}
             </span>
           )}
+
+          <NotificationBellDropdown
+            compact
+            notifications={notifications}
+            unreadCount={notifUnreadCount}
+            currentUserUid={currentUserUid}
+            onSelectNotification={handleNotificationSelect}
+            onMarkAllRead={() => void markAllRead()}
+          />
 
           <button
             type="button"
@@ -618,6 +671,14 @@ export function AuthenticatedAppShell({
 
         {/* Right Quick Actions */}
         <div className="flex items-center gap-2 shrink-0">
+          <NotificationBellDropdown
+            notifications={notifications}
+            unreadCount={notifUnreadCount}
+            currentUserUid={currentUserUid}
+            onSelectNotification={handleNotificationSelect}
+            onMarkAllRead={() => void markAllRead()}
+          />
+
           <button
             type="button"
             onClick={() => void handleCopyPublicLink()}
@@ -741,7 +802,14 @@ export function AuthenticatedAppShell({
 
         {/* Scrollable Workspace Content */}
         <main className="flex-1 min-w-0 lg:overflow-y-auto px-3 sm:px-6 pt-4 sm:pt-5 pb-20 lg:pb-10">
-          <div className="max-w-6xl mx-auto">{children}</div>
+          <div className="max-w-6xl mx-auto">
+            <NotificationToastBanner
+              notification={latestToast}
+              onOpen={handleNotificationSelect}
+              onDismiss={dismissToast}
+            />
+            {children}
+          </div>
         </main>
       </div>
     </div>
