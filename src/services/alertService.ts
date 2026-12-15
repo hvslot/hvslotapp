@@ -121,3 +121,52 @@ export async function triggerSystemAlert(alert: AlertPayload): Promise<void> {
     n.close();
   };
 }
+export interface IncomingNotificationDoc {
+  id: string;
+  type: "new_booking" | "chat_alert";
+  mode?: "booking" | "preorder" | "inquiry";
+  entryChannel?: "live_booking_page" | "manual_app_entry";
+  brandSlug: string;
+  brandName?: string;
+  refCode?: string;
+  threadId?: string;
+  guestName?: string;
+  summary?: string;
+  actorUid?: string;
+  targetUrl?: string;
+}
+
+export async function dispatchIncomingNotificationToDevice(
+  notif: IncomingNotificationDoc,
+  currentUserUid?: string,
+  soundEnabled = true
+): Promise<void> {
+  // Avoid popping a duplicate system alert on the exact device that just saved a manual booking
+  if (notif.actorUid && currentUserUid && notif.actorUid === currentUserUid) {
+    return;
+  }
+
+  const brandLabel = notif.brandName || notif.brandSlug;
+  const isChat = notif.type === "chat_alert";
+
+  const title = isChat
+    ? `💬 Live Chat — ${brandLabel}`
+    : notif.mode === "preorder"
+    ? `📦 New Pre-Order ${notif.refCode || ""} — ${brandLabel}`
+    : notif.mode === "inquiry"
+    ? `📩 New Inquiry ${notif.refCode || ""} — ${brandLabel}`
+    : `📅 New Booking ${notif.refCode || ""} — ${brandLabel}`;
+
+  const defaultUrl = isChat
+    ? `/${notif.brandSlug}?tab=chat&thread=${encodeURIComponent(notif.threadId || "")}`
+    : `/${notif.brandSlug}?tab=${notif.mode === "preorder" ? "preorders" : "bookings"}&ref=${encodeURIComponent(notif.refCode || "")}`;
+
+  await triggerSystemAlert({
+    id: notif.id,
+    title,
+    body: notif.summary || `${notif.guestName || "Guest"} submitted a new request.`,
+    url: notif.targetUrl || defaultUrl,
+    tag: isChat ? `chat-${notif.threadId || notif.id}` : `booking-${notif.refCode || notif.id}`,
+    soundEnabled,
+  });
+}
