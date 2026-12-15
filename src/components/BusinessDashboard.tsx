@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileSpreadsheet,
   FileText,
+  FolderOpen,
   Loader2,
   Mail,
   MessageCircle,
@@ -77,6 +78,7 @@ import type { WorkspaceTabId } from './AuthenticatedAppShell';
 import { GmailWorkspaceModal } from './GmailWorkspaceModal';
 import { GoogleDocsSyncModal } from './GoogleDocsSyncModal';
 import { GoogleFormsWorkspaceModal } from './GoogleFormsWorkspaceModal';
+import { GooglePickerWorkspaceModal } from './GooglePickerWorkspaceModal';
 import { GoogleSheetsSyncModal } from './GoogleSheetsSyncPanel';
 import { MemberFollowUpPanel } from './MemberFollowUpPanel';
 import { CatalogAndMediaPanel } from './workspace/CatalogAndMediaPanel';
@@ -393,6 +395,7 @@ export function BusinessDashboard({
   const [docsSyncOpen, setDocsSyncOpen] = useState(false);
   const [gmailOpen, setGmailOpen] = useState(false);
   const [formsOpen, setFormsOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   // Review reply drafts
   const [replyDrafts, setReplyDrafts] = useState<Record<number, string>>({});
@@ -1113,6 +1116,15 @@ export function BusinessDashboard({
                       <ClipboardList className="w-3.5 h-3.5 text-champagne shrink-0" />
                       <span>Google Forms</span>
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPickerOpen(true)}
+                      className="px-3.5 min-h-[36px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5 text-champagne shrink-0" />
+                      <span>Google Picker</span>
+                    </button>
                   </div>
                 </div>
 
@@ -1142,8 +1154,8 @@ export function BusinessDashboard({
                 {!csvFeedback && !driveFeedback && (
                   <div className="text-[11px] text-slate">
                     {hasGoogleOwnerAccount
-                      ? 'Google Account connected: Drive, Sheets, Docs, Gmail & Forms ready.'
-                      : 'CSV download works for every account. Sign in with Google for Drive, Sheets, Docs, Gmail & Forms.'}
+                      ? 'Google Account connected: Drive, Picker, Sheets, Docs, Gmail & Forms ready.'
+                      : 'CSV download works for every account. Sign in with Google for Drive, Picker, Sheets, Docs, Gmail & Forms.'}
                   </div>
                 )}
               </div>
@@ -1719,6 +1731,14 @@ export function BusinessDashboard({
         contextLabel={business.businessName}
         presets={brandFormPresets}
         onClose={() => setFormsOpen(false)}
+      />
+
+      <GooglePickerWorkspaceModal
+        isOpen={pickerOpen}
+        contextLabel={business.businessName}
+        brandSlug={business.brand}
+        onClose={() => setPickerOpen(false)}
+        onMediaImported={isStaffRole ? undefined : onMediaUploaded}
       />
 
       {/* Persistent Floating Bottom-Right Live Chat Drawer Toggle (hidden on mobile detail screenshots) */}

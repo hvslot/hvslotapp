@@ -1,18 +1,25 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Bell,
   BellOff,
   Building2,
+  CalendarPlus,
   Check,
+  ChevronDown,
   ClipboardList,
+  Copy,
   Edit3,
   FileSpreadsheet,
   FileText,
+  FolderOpen,
+  LayoutDashboard,
   Lock,
   Mail,
+  Menu,
   MessageCircle,
   Package,
+  PackagePlus,
   Plus,
   QrCode,
   RefreshCw,
@@ -79,7 +86,23 @@ import type { PendingGoogleContactDraft } from './GoogleContactsSyncModal';
 import { GmailWorkspaceModal } from './GmailWorkspaceModal';
 import { GoogleDocsSyncModal } from './GoogleDocsSyncModal';
 import { GoogleFormsWorkspaceModal } from './GoogleFormsWorkspaceModal';
+import { GooglePickerWorkspaceModal } from './GooglePickerWorkspaceModal';
 import { GoogleSheetsSyncModal } from './GoogleSheetsSyncPanel';
+import {
+  RootAdminCreateBookingView,
+  RootAdminCreatePreOrderView,
+} from './admin/RootAdminAgentForms';
+import {
+  buildUnifiedAdminCustomers,
+  CustomerContactDrawer,
+  RootAdminCustomersPanel,
+} from './admin/RootAdminCustomersPanel';
+import { RootAdminGlobalSearch } from './admin/RootAdminGlobalSearch';
+import {
+  buildUnifiedOwnerRecords,
+  OwnerContactDrawer,
+  RootAdminOwnersPanel,
+} from './admin/RootAdminOwnersPanel';
 import { AdminTimeScheduleCard } from './workspace/AdminTimeScheduleCard';
 import { BookingDetailsCardModal } from './workspace/BookingDetailsCardModal';
 import { CatalogAndMediaPanel } from './workspace/CatalogAndMediaPanel';
@@ -94,6 +117,13 @@ import {
 } from './workspace/NotificationCenter';
 import { SeoAndLlmsCard } from './workspace/SeoAndLlmsCard';
 import type { GoogleContactItem } from '../services/googleContacts';
+
+type RootAdminSectionId =
+  | 'admin_dashboard'
+  | 'admin_owners'
+  | 'admin_customers'
+  | 'admin_create_booking'
+  | 'admin_create_preorder';
 
 interface PlatformAdminDashboardProps {
   adminEmail: string;
@@ -208,6 +238,7 @@ export function PlatformAdminDashboard({
   bookings,
   reviews,
   followUps,
+  customers = [],
   coAdmins,
   adminInvites,
   allUsers = [],
@@ -234,6 +265,12 @@ export function PlatformAdminDashboard({
   onUpdateBrandMedia,
   onSignOut,
 }: PlatformAdminDashboardProps) {
+  const [adminSection, setAdminSection] = useState<RootAdminSectionId>('admin_dashboard');
+  const [navDropdownOpen, setNavDropdownOpen] = useState(false);
+  const navDropdownRef = useRef<HTMLDivElement | null>(null);
+  const [copiedAdminLink, setCopiedAdminLink] = useState(false);
+  const [drawerOwnerSlug, setDrawerOwnerSlug] = useState<string | null>(null);
+  const [drawerCustomerId, setDrawerCustomerId] = useState<string | null>(null);
   const [tab, setTab] = useState<
     'overview' | 'owners' | 'guests' | 'bookings' | 'reviews' | 'catalogs' | 'admins' | 'users_admin'
   >('overview');
@@ -288,6 +325,7 @@ export function PlatformAdminDashboard({
   const [docsMode, setDocsMode] = useState<'platform' | 'bookings' | null>(null);
   const [gmailMode, setGmailMode] = useState<'owners' | 'bookings' | null>(null);
   const [formsOpen, setFormsOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [seoModalSlug, setSeoModalSlug] = useState<string | null>(null);
 
   // Platform-wide Live Chat & Alerts
@@ -660,212 +698,581 @@ export function PlatformAdminDashboard({
 
   const adminFormPresets = useMemo(() => buildAdminFormPresets(), []);
 
+  // Unified cross-brand directories for Global Search, Owners List & Customer List
+  const unifiedOwners = useMemo(
+    () =>
+      buildUnifiedOwnerRecords({
+        businesses,
+        brandDocuments,
+        bookings,
+        allUsers,
+      }),
+    [businesses, brandDocuments, bookings, allUsers]
+  );
+
+  const unifiedCustomers = useMemo(
+    () =>
+      buildUnifiedAdminCustomers({
+        bookings,
+        guests,
+        followUps,
+        customers,
+      }),
+    [bookings, guests, followUps, customers]
+  );
+
+  const brandNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    unifiedOwners.forEach((o) => map.set(o.brandSlug, o.businessName));
+    return map;
+  }, [unifiedOwners]);
+
+  const brandFilterOptions = useMemo(
+    () => unifiedOwners.map((o) => ({ slug: o.brandSlug, name: o.businessName })),
+    [unifiedOwners]
+  );
+
+  const activeDrawerOwner = useMemo(
+    () => (drawerOwnerSlug ? unifiedOwners.find((o) => o.brandSlug === drawerOwnerSlug) || null : null),
+    [drawerOwnerSlug, unifiedOwners]
+  );
+
+  const activeDrawerCustomer = useMemo(
+    () =>
+      drawerCustomerId ? unifiedCustomers.find((c) => c.id === drawerCustomerId) || null : null,
+    [drawerCustomerId, unifiedCustomers]
+  );
+
+  useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (navDropdownRef.current && !navDropdownRef.current.contains(e.target as Node)) {
+        setNavDropdownOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setNavDropdownOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  const rootAdminNavItems: Array<{
+    id: RootAdminSectionId;
+    label: string;
+    shortLabel: string;
+    count?: number;
+    icon: typeof LayoutDashboard;
+  }> = [
+    {
+      id: 'admin_dashboard',
+      label: 'Dashboard',
+      shortLabel: 'Dashboard',
+      icon: LayoutDashboard,
+    },
+    {
+      id: 'admin_owners',
+      label: 'Owners List',
+      shortLabel: 'Owners List',
+      count: unifiedOwners.length,
+      icon: Building2,
+    },
+    {
+      id: 'admin_customers',
+      label: 'Customer List',
+      shortLabel: 'Customer List',
+      count: unifiedCustomers.length,
+      icon: Users,
+    },
+    {
+      id: 'admin_create_booking',
+      label: 'Create Booking',
+      shortLabel: 'Create Booking',
+      icon: CalendarPlus,
+    },
+    {
+      id: 'admin_create_preorder',
+      label: 'Create Pre-Order',
+      shortLabel: 'Create Pre-Order',
+      icon: PackagePlus,
+    },
+  ];
+
+  const activeNavMeta =
+    rootAdminNavItems.find((item) => item.id === adminSection) || rootAdminNavItems[0];
+
+  const handleCopyAdminConsoleLink = async () => {
+    try {
+      await navigator.clipboard.writeText('https://app.hvslot.com/admin');
+      setCopiedAdminLink(true);
+      setTimeout(() => setCopiedAdminLink(false), 1800);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
   return (
-    <section className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-12 space-y-5">
-      {/* Top Admin Header */}
-      <div className="bg-white rounded-2xl border border-champagne/70 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate">
-            <span className="font-bold text-champagne">
-              app.hvslot.com · {isPrimaryAdmin ? 'Primary Admin Console' : 'Main Admin Console'}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono text-espresso">{adminEmail}</span>
-          </div>
-          <h1 className="text-xl font-bold text-espresso">
-            HVSlot Platform Control — {adminName}
-          </h1>
-          <p className="text-xs text-slate">
-            Platform-wide visibility across all Business Owners, Loyalty Guests, Bookings, Reviews, and Main Admins.
-          </p>
-        </div>
+    <div className="flex-1 w-full flex flex-col min-h-0">
+      {/* 1. Sticky Root Admin Top Navigation Header */}
+      <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-[#E5E2DC]">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
+          {/* Left: Tactile Root Admin Dropdown Menu Trigger */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="relative" ref={navDropdownRef}>
+              <button
+                type="button"
+                aria-expanded={navDropdownOpen}
+                aria-haspopup="menu"
+                onClick={() => setNavDropdownOpen((prev) => !prev)}
+                className="h-10 px-3 rounded-xl bg-[#F6EBD2] border border-[#E2C98F] hover:border-[#C89D44] text-xs sm:text-sm font-bold text-[#2E1F14] inline-flex items-center gap-2 whitespace-nowrap transition"
+              >
+                <Menu className="w-4 h-4 text-[#C89D44] shrink-0" />
+                <span>{activeNavMeta.label}</span>
+                <ChevronDown
+                  className={`w-4 h-4 text-[#2E1F14]/75 shrink-0 transition-transform ${
+                    navDropdownOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onRefreshAll}
-            disabled={refreshing}
-            className="px-3.5 min-h-[40px] rounded-xl bg-cream border border-champagne/55 hover:border-champagne text-xs font-bold text-espresso inline-flex items-center gap-1.5 transition"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 text-champagne ${refreshing ? 'animate-spin' : ''}`} />
-            <span>{refreshing ? 'Refreshing...' : 'Refresh Data'}</span>
-          </button>
-
-          {onSwitchToOwnBusiness && (
-            <button
-              type="button"
-              onClick={onSwitchToOwnBusiness}
-              className="px-3.5 min-h-[40px] rounded-xl bg-white border border-champagne text-xs font-bold text-espresso hover:bg-cream transition"
-            >
-              My Brand CRM
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="px-4 min-h-[40px] rounded-xl bg-sunburst hover:brightness-95 text-xs font-bold text-espresso transition"
-          >
-            Sign Out
-          </button>
-        </div>
-      </div>
-
-      {/* Persistent All-Brands Live Chat Bar */}
-      <div className="bg-white rounded-2xl border border-champagne/55 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={() => setAdminChatDrawerOpen(true)}
-            className="inline-flex items-center gap-2 px-3.5 min-h-[34px] rounded-xl bg-sunburst hover:brightness-95 text-xs font-bold text-espresso transition"
-          >
-            <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-            <span>Live Chat</span>
-            {adminUnreadChatCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded bg-espresso text-sunburst text-[10px] font-bold tabular-nums">
-                {adminUnreadChatCount}
-              </span>
-            )}
-          </button>
-          <span className="text-[11px] text-slate truncate">
-            {adminLiveThreads.some((t) => t.needsHumanReply)
-              ? `${adminLiveThreads.filter((t) => t.needsHumanReply).length} escalated visitor thread(s) across all brands`
-              : `${adminLiveThreads.length} visitor chat thread(s) across all brands`}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <NotificationBellDropdown
-            showBrandTag
-            notifications={adminNotifications}
-            unreadCount={adminNotifUnreadCount}
-            currentUserUid={currentUserUid}
-            onSelectNotification={handleSelectAdminNotification}
-            onMarkAllRead={() => void markAllAdminNotifsRead()}
-          />
-          <button
-            type="button"
-            onClick={handleToggleSound}
-            className={`px-2.5 min-h-[32px] rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition ${
-              soundEnabled
-                ? 'bg-cream border-champagne/60 text-espresso'
-                : 'bg-white border-champagne/30 text-slate'
-            }`}
-          >
-            {soundEnabled ? (
-              <Volume2 className="w-3.5 h-3.5 text-champagne" />
-            ) : (
-              <VolumeX className="w-3.5 h-3.5" />
-            )}
-            <span className="hidden sm:inline">{soundEnabled ? 'Sound On' : 'Sound Off'}</span>
-          </button>
-
-          {typeof window !== 'undefined' && 'Notification' in window && (
-            <button
-              type="button"
-              onClick={() => void handleToggleDesktopAlerts()}
-              className={`px-2.5 min-h-[32px] rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition ${
-                desktopEnabled
-                  ? 'bg-cream border-champagne/60 text-espresso'
-                  : 'bg-white border-champagne/30 text-slate'
-              }`}
-            >
-              {desktopEnabled ? (
-                <Bell className="w-3.5 h-3.5 text-champagne" />
-              ) : (
-                <BellOff className="w-3.5 h-3.5" />
+              {navDropdownOpen && (
+                <div
+                  role="menu"
+                  className="absolute left-0 mt-2 w-64 rounded-2xl bg-white border border-[#E2C98F] shadow-xl p-1.5 z-50 space-y-0.5"
+                >
+                  <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate border-b border-[#E5E2DC]/70 mb-1">
+                    Root Admin Console · app.hvslot.com/admin
+                  </div>
+                  {rootAdminNavItems.map((item) => {
+                    const Icon = item.icon;
+                    const active = adminSection === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAdminSection(item.id);
+                          setNavDropdownOpen(false);
+                        }}
+                        className={`w-full px-3 min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-between gap-2 transition ${
+                          active
+                            ? 'bg-[#F4C430] text-[#2E1F14]'
+                            : 'text-espresso hover:bg-[#FAF8F5]'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2 min-w-0">
+                          <Icon
+                            className={`w-4 h-4 shrink-0 ${active ? 'text-[#2E1F14]' : 'text-[#C89D44]'}`}
+                          />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {item.count !== undefined && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold tabular-nums ${
+                              active
+                                ? 'bg-[#2E1F14] text-[#F4C430]'
+                                : 'bg-[#F6EBD2] text-[#2E1F14]'
+                            }`}
+                          >
+                            {item.count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               )}
+            </div>
+
+            <div className="hidden md:flex items-center gap-2 text-xs text-slate min-w-0">
+              <span className="font-bold text-espresso truncate">HVSlot Root Admin</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono text-[11px] truncate">{adminEmail}</span>
+            </div>
+          </div>
+
+          {/* Right: Notification Bell + Copy Link + Refresh Data + Sign Out */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <NotificationBellDropdown
+              showBrandTag
+              notifications={adminNotifications}
+              unreadCount={adminNotifUnreadCount}
+              currentUserUid={currentUserUid}
+              onSelectNotification={handleSelectAdminNotification}
+              onMarkAllRead={() => void markAllAdminNotifsRead()}
+            />
+
+            <button
+              type="button"
+              onClick={() => void handleCopyAdminConsoleLink()}
+              title="Copy https://app.hvslot.com/admin"
+              className="px-2.5 sm:px-3 min-h-[36px] rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] hover:border-[#C89D44] text-xs font-bold text-espresso inline-flex items-center gap-1.5 whitespace-nowrap transition"
+            >
+              {copiedAdminLink ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span className="hidden sm:inline">Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 text-[#C89D44] shrink-0" />
+                  <span className="hidden sm:inline">Copy Link</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onRefreshAll}
+              disabled={refreshing}
+              className="px-2.5 sm:px-3 min-h-[36px] rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] hover:border-[#C89D44] text-xs font-bold text-espresso inline-flex items-center gap-1.5 whitespace-nowrap transition"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-[#C89D44] shrink-0 ${refreshing ? 'animate-spin' : ''}`}
+              />
               <span className="hidden sm:inline">
-                {desktopEnabled ? 'Desktop Alerts On' : 'Enable Desktop Alerts'}
+                {refreshing ? 'Refreshing...' : 'Refresh Data'}
               </span>
             </button>
+
+            {onSwitchToOwnBusiness && (
+              <button
+                type="button"
+                onClick={onSwitchToOwnBusiness}
+                className="hidden xl:inline-flex items-center px-3 min-h-[36px] rounded-xl bg-white border border-[#E2C98F] text-xs font-bold text-espresso hover:bg-[#FAF8F5] whitespace-nowrap transition"
+              >
+                My Brand CRM
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="px-3 sm:px-3.5 min-h-[36px] rounded-xl bg-[#F4C430] hover:brightness-95 text-xs font-bold text-[#2E1F14] whitespace-nowrap transition"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile Easy-Slide Horizontal Section Pills */}
+        <div className="lg:hidden border-t border-[#E5E2DC]/75 bg-[#FAF8F5] px-3 py-2 overflow-x-auto">
+          <div className="inline-flex items-center gap-1.5 min-w-full">
+            {rootAdminNavItems.map((item) => {
+              const Icon = item.icon;
+              const active = adminSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setAdminSection(item.id)}
+                  className={`px-3 min-h-[34px] rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
+                    active
+                      ? 'bg-[#F4C430] text-[#2E1F14] shadow-xs'
+                      : 'bg-white border border-[#E5E2DC] text-slate hover:text-espresso'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{item.shortLabel}</span>
+                  {item.count !== undefined && (
+                    <span className="text-[10px] font-mono tabular-nums opacity-80">
+                      ({item.count})
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </header>
+
+      {/* 2. Main Desktop Sidebar + Content Layout */}
+      <div className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-14 flex flex-col lg:flex-row gap-5 items-start">
+        {/* Desktop Sidebar Links */}
+        <aside className="no-print hidden lg:flex lg:flex-col w-60 shrink-0 sticky top-20 bg-white border border-[#E5E2DC] rounded-2xl p-3 shadow-xs space-y-3">
+          <div className="px-2 pt-1 pb-2 border-b border-[#E5E2DC]">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#C89D44]">
+              Root Admin Console
+            </div>
+            <div className="text-sm font-bold text-espresso truncate mt-0.5">{adminName}</div>
+            <div className="text-[11px] font-mono text-slate truncate">{adminEmail}</div>
+          </div>
+
+          <nav aria-label="Root Admin sections" className="space-y-1">
+            {rootAdminNavItems.map((item) => {
+              const Icon = item.icon;
+              const active = adminSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setAdminSection(item.id)}
+                  className={`w-full px-3 min-h-[40px] rounded-xl text-xs font-bold flex items-center justify-between gap-2 transition ${
+                    active
+                      ? 'bg-[#F4C430] text-[#2E1F14]'
+                      : 'text-espresso hover:bg-[#FAF8F5]'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${active ? 'text-[#2E1F14]' : 'text-[#C89D44]'}`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.count !== undefined && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold tabular-nums ${
+                        active ? 'bg-[#2E1F14] text-[#F4C430]' : 'bg-[#F6EBD2] text-[#2E1F14]'
+                      }`}
+                    >
+                      {item.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="pt-2 border-t border-[#E5E2DC] px-2 text-[11px] text-slate space-y-1 tabular-nums">
+            <div className="flex items-center justify-between">
+              <span>Live Bookings</span>
+              <strong className="text-espresso">{bookings.length}</strong>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>Unread Chats</span>
+              <strong className="text-espresso">{adminUnreadChatCount}</strong>
+            </div>
+          </div>
+        </aside>
+
+        {/* Main Content Viewport */}
+        <section className="flex-1 min-w-0 w-full space-y-4">
+          <NotificationToastBanner
+            showBrandTag
+            notification={latestAdminToast}
+            onOpen={handleSelectAdminNotification}
+            onDismiss={dismissAdminToast}
+          />
+
+          {contactToast && (
+            <div className="bg-white rounded-xl border border-champagne px-3.5 py-2.5 text-xs font-semibold text-espresso flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5">
+                <Check className="w-4 h-4 text-champagne shrink-0" />
+                <span>{contactToast}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setContactToast('')}
+                className="text-slate hover:text-espresso"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           )}
-        </div>
-      </div>
 
-      {/* VIEW 2: Root Admin Cross-Brand Time-Arranged Schedule & Orders Card */}
-      {(isPrimaryAdmin || adminEmail.toLowerCase() === 'vothanhnien@gmail.com') && (
-        <AdminTimeScheduleCard
-          bookings={bookings}
-          businesses={businesses}
-          brandDocuments={brandDocuments}
-          statusStyles={ADMIN_STATUS_STYLES}
-          onSelectBooking={(booking) => {
-            setDetailModalJustCreated(false);
-            setDetailModalCode(booking.code);
-          }}
-        />
-      )}
+          {/* SECTION 2: OWNERS LIST */}
+          {adminSection === 'admin_owners' && (
+            <RootAdminOwnersPanel
+              owners={unifiedOwners}
+              onSelectOwnerDrawer={(owner) => setDrawerOwnerSlug(owner.brandSlug)}
+              onOpenBrandWorkspace={onOpenBrandWorkspace}
+            />
+          )}
 
-      {/* Navigation Tabs */}
-      <div className="inline-flex bg-white border border-champagne/45 rounded-2xl p-1 gap-1 overflow-x-auto max-w-full">
-        {[
-          { id: 'overview', label: 'Overview & Privacy' },
-          { id: 'owners', label: `Business Owners (${businesses.length})` },
-          { id: 'catalogs', label: 'Catalogs & Inventory' },
-          { id: 'guests', label: `Guests & Contacts (${uniqueGuestRows.length})` },
-          { id: 'bookings', label: `All Bookings (${bookings.length})` },
-          {
-            id: 'reviews',
-            label: `Reviews${pendingReviewsCount > 0 ? ` (${pendingReviewsCount} Pending)` : ''}`,
-          },
-          { id: 'admins', label: `Main Admins (${activeAdminsTotal})` },
-          ...(isPrimaryAdmin
-            ? [{ id: 'users_admin', label: `Users & Brand Admins (${allUsers.length})` }]
-            : []),
-        ].map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setTab(item.id as typeof tab)}
-            className={`min-h-[38px] px-3.5 rounded-xl text-xs whitespace-nowrap shrink-0 transition ${
-              tab === item.id
-                ? 'bg-sunburst font-bold text-espresso'
-                : 'font-semibold text-slate hover:text-espresso'
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+          {/* SECTION 3: CUSTOMER LIST */}
+          {adminSection === 'admin_customers' && (
+            <RootAdminCustomersPanel
+              customers={unifiedCustomers}
+              brandOptions={brandFilterOptions}
+              brandNameMap={brandNameMap}
+              onSelectCustomer={(customer) => setDrawerCustomerId(customer.id)}
+            />
+          )}
 
-      <NotificationToastBanner
-        showBrandTag
-        notification={latestAdminToast}
-        onOpen={handleSelectAdminNotification}
-        onDismiss={dismissAdminToast}
-      />
+          {/* SECTION 4: CREATE BOOKING (BOOKING AGENT) */}
+          {adminSection === 'admin_create_booking' && (
+            <RootAdminCreateBookingView
+              businesses={businesses}
+              brandDocuments={brandDocuments}
+              existingBookings={bookings}
+              adminEmail={adminEmail}
+              onCreateAgentBooking={(created) => {
+                onCreateManualBooking?.(created);
+              }}
+              onOpenFullModal={(booking) => {
+                setDetailModalJustCreated(false);
+                setDetailModalCode(booking.code);
+              }}
+            />
+          )}
 
-      {/* Instant Chat & Booking Alerts Setup Card (shown until granted) */}
-      {alertPermission !== 'granted' && (
-        <InstantAlertsSetupCard
-          compact
-          brandName="HVSlot Root Admin"
-          soundEnabled={soundEnabled}
-          onToggleSound={handleToggleSound}
-          permissionState={alertPermission}
-          onPermissionChange={(next) => {
-            setAlertPermission(next);
-            setDesktopEnabled(next === 'granted');
-          }}
-        />
-      )}
+          {/* SECTION 5: CREATE PRE-ORDER (SALES AGENT) */}
+          {adminSection === 'admin_create_preorder' && (
+            <RootAdminCreatePreOrderView
+              businesses={businesses}
+              brandDocuments={brandDocuments}
+              existingBookings={bookings}
+              adminEmail={adminEmail}
+              onCreateAgentBooking={(created) => {
+                onCreateManualBooking?.(created);
+              }}
+              onOpenFullModal={(booking) => {
+                setDetailModalJustCreated(false);
+                setDetailModalCode(booking.code);
+              }}
+            />
+          )}
 
-      {contactToast && (
-        <div className="bg-white rounded-xl border border-champagne px-3.5 py-2.5 text-xs font-semibold text-espresso flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5">
-            <Check className="w-4 h-4 text-champagne shrink-0" />
-            <span>{contactToast}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setContactToast('')}
-            className="text-slate hover:text-espresso"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
+          {/* SECTION 1: DASHBOARD (DEFAULT ROOT ADMIN HOMEPAGE) */}
+          {adminSection === 'admin_dashboard' && (
+            <div className="space-y-4">
+              {/* GLOBAL SEARCH BOX IMMEDIATELY ABOVE LIVE CHAT */}
+              <RootAdminGlobalSearch
+                bookings={bookings}
+                owners={unifiedOwners}
+                customers={unifiedCustomers}
+                chatThreads={adminLiveThreads}
+                brandNameMap={brandNameMap}
+                statusStyles={ADMIN_STATUS_STYLES}
+                onSelectBooking={(booking) => {
+                  setDetailModalJustCreated(false);
+                  setDetailModalCode(booking.code);
+                }}
+                onSelectCustomer={(customer) => setDrawerCustomerId(customer.id)}
+                onSelectOwner={(owner) => setDrawerOwnerSlug(owner.brandSlug)}
+                onOpenBrandWorkspace={onOpenBrandWorkspace}
+                onSelectChatThread={(thread) => {
+                  setAdminFocusedThreadId(thread.id);
+                  setAdminChatDrawerOpen(true);
+                }}
+              />
+
+              {/* Persistent All-Brands Live Chat Bar */}
+              <div className="bg-white rounded-2xl border border-[#E5E2DC] px-4 py-2.5 shadow-xs flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setAdminChatDrawerOpen(true)}
+                    className="inline-flex items-center gap-2 px-3.5 min-h-[34px] rounded-xl bg-sunburst hover:brightness-95 text-xs font-bold text-espresso transition"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>Live Chat</span>
+                    {adminUnreadChatCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-espresso text-sunburst text-[10px] font-bold tabular-nums">
+                        {adminUnreadChatCount}
+                      </span>
+                    )}
+                  </button>
+                  <span className="text-[11px] text-slate truncate">
+                    {adminLiveThreads.some((t) => t.needsHumanReply)
+                      ? `${adminLiveThreads.filter((t) => t.needsHumanReply).length} escalated visitor thread(s) across all brands`
+                      : `${adminLiveThreads.length} visitor chat thread(s) across all brands`}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleToggleSound}
+                    className={`px-2.5 min-h-[32px] rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition ${
+                      soundEnabled
+                        ? 'bg-cream border-champagne/60 text-espresso'
+                        : 'bg-white border-champagne/30 text-slate'
+                    }`}
+                  >
+                    {soundEnabled ? (
+                      <Volume2 className="w-3.5 h-3.5 text-champagne" />
+                    ) : (
+                      <VolumeX className="w-3.5 h-3.5" />
+                    )}
+                    <span className="hidden sm:inline">{soundEnabled ? 'Sound On' : 'Sound Off'}</span>
+                  </button>
+
+                  {typeof window !== 'undefined' && 'Notification' in window && (
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleDesktopAlerts()}
+                      className={`px-2.5 min-h-[32px] rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition ${
+                        desktopEnabled
+                          ? 'bg-cream border-champagne/60 text-espresso'
+                          : 'bg-white border-champagne/30 text-slate'
+                      }`}
+                    >
+                      {desktopEnabled ? (
+                        <Bell className="w-3.5 h-3.5 text-champagne" />
+                      ) : (
+                        <BellOff className="w-3.5 h-3.5" />
+                      )}
+                      <span className="hidden sm:inline">
+                        {desktopEnabled ? 'Desktop Alerts On' : 'Enable Desktop Alerts'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* VIEW 2: Root Admin Cross-Brand Time-Arranged Schedule & Orders Card */}
+              <AdminTimeScheduleCard
+                bookings={bookings}
+                businesses={businesses}
+                brandDocuments={brandDocuments}
+                statusStyles={ADMIN_STATUS_STYLES}
+                onSelectBooking={(booking) => {
+                  setDetailModalJustCreated(false);
+                  setDetailModalCode(booking.code);
+                }}
+              />
+
+              {/* Platform Control Sub-Tabs */}
+              <div className="inline-flex bg-white border border-champagne/45 rounded-2xl p-1 gap-1 overflow-x-auto max-w-full">
+                {[
+                  { id: 'overview', label: 'Overview & Privacy' },
+                  { id: 'owners', label: `Business Owners (${businesses.length})` },
+                  { id: 'catalogs', label: 'Catalogs & Inventory' },
+                  { id: 'guests', label: `Guests & Contacts (${uniqueGuestRows.length})` },
+                  { id: 'bookings', label: `All Bookings (${bookings.length})` },
+                  {
+                    id: 'reviews',
+                    label: `Reviews${pendingReviewsCount > 0 ? ` (${pendingReviewsCount} Pending)` : ''}`,
+                  },
+                  { id: 'admins', label: `Main Admins (${activeAdminsTotal})` },
+                  ...(isPrimaryAdmin
+                    ? [{ id: 'users_admin', label: `Users & Brand Admins (${allUsers.length})` }]
+                    : []),
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setTab(item.id as typeof tab)}
+                    className={`min-h-[38px] px-3.5 rounded-xl text-xs whitespace-nowrap shrink-0 transition ${
+                      tab === item.id
+                        ? 'bg-sunburst font-bold text-espresso'
+                        : 'font-semibold text-slate hover:text-espresso'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Instant Chat & Booking Alerts Setup Card (shown until granted) */}
+              {alertPermission !== 'granted' && (
+                <InstantAlertsSetupCard
+                  compact
+                  brandName="HVSlot Root Admin"
+                  soundEnabled={soundEnabled}
+                  onToggleSound={handleToggleSound}
+                  permissionState={alertPermission}
+                  onPermissionChange={(next) => {
+                    setAlertPermission(next);
+                    setDesktopEnabled(next === 'granted');
+                  }}
+                />
+              )}
 
       {/* TAB 1: OVERVIEW & PRIVACY */}
       {tab === 'overview' && (
@@ -1022,6 +1429,14 @@ export function PlatformAdminDashboard({
               >
                 <ClipboardList className="w-3.5 h-3.5 text-champagne" />
                 <span>Google Forms</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPickerOpen(true)}
+                className="px-3.5 min-h-[40px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-champagne" />
+                <span>Google Picker</span>
               </button>
             </div>
           </div>
@@ -1470,6 +1885,14 @@ export function PlatformAdminDashboard({
               >
                 <ClipboardList className="w-3.5 h-3.5 text-champagne" />
                 <span>Google Forms</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPickerOpen(true)}
+                className="px-3.5 min-h-[40px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-champagne" />
+                <span>Google Picker</span>
               </button>
             </div>
           </div>
@@ -2304,6 +2727,8 @@ export function PlatformAdminDashboard({
           )}
         </div>
       )}
+            </div>
+          )}
 
       {/* Google Contacts & Google Sheets Modals */}
       <GoogleContactsImportModal
@@ -2361,6 +2786,12 @@ export function PlatformAdminDashboard({
         contextLabel="HVSlot Platform"
         presets={adminFormPresets}
         onClose={() => setFormsOpen(false)}
+      />
+
+      <GooglePickerWorkspaceModal
+        isOpen={pickerOpen}
+        contextLabel="HVSlot Platform"
+        onClose={() => setPickerOpen(false)}
       />
 
       {seoModalSlug && onSaveBrandDocumentPatch && (() => {
@@ -2555,6 +2986,48 @@ export function PlatformAdminDashboard({
             />
           );
         })()}
-    </section>
+
+      {/* Detailed Owner Contact & Brand Drawer */}
+      <OwnerContactDrawer
+        owner={activeDrawerOwner}
+        savingStatus={Boolean(activeDrawerOwner && brandSavingSlug === activeDrawerOwner.brandSlug)}
+        onClose={() => setDrawerOwnerSlug(null)}
+        onOpenBrandWorkspace={(slug) => {
+          setDrawerOwnerSlug(null);
+          onOpenBrandWorkspace(slug);
+        }}
+        onToggleBrandStatus={
+          onAdminUpdateBrandConfig
+            ? async (slug, nextStatus) => {
+                setBrandSavingSlug(slug);
+                try {
+                  await onAdminUpdateBrandConfig({
+                    brandSlug: slug,
+                    status: nextStatus,
+                    subdomainStatus: nextStatus === 'active' ? 'active' : 'pending',
+                  });
+                } finally {
+                  setBrandSavingSlug(null);
+                }
+              }
+            : undefined
+        }
+      />
+
+      {/* Detailed Customer Contact & Cross-Brand History Drawer */}
+      <CustomerContactDrawer
+        customer={activeDrawerCustomer}
+        brandNameMap={brandNameMap}
+        statusStyles={ADMIN_STATUS_STYLES}
+        onClose={() => setDrawerCustomerId(null)}
+        onSelectBooking={(booking) => {
+          setDrawerCustomerId(null);
+          setDetailModalJustCreated(false);
+          setDetailModalCode(booking.code);
+        }}
+      />
+        </section>
+      </div>
+    </div>
   );
 }

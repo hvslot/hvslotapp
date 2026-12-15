@@ -408,20 +408,22 @@ service cloud.firestore {
           'unreadForStaff', 'messages', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'code', 'refCode', 'brandSlug', 'ownerUid', 'guestUid', 'guestSessionUid',
+          'code', 'refCode', 'brandSlug', 'brandName', 'ownerUid', 'guestUid', 'guestSessionUid',
           'guestName', 'contact', 'countryCode', 'guestEmail', 'countryGroup',
           'channel', 'reconfirmChannel', 'source', 'sourceCode', 'mode',
           'type', 'item', 'items', 'estimatedTotal', 'productRefCode', 'options',
           'guestCount', 'preferences', 'datetime', 'arrivalDate', 'arrivalTime',
           'durationMins', 'seatingArea', 'therapistOrRoom', 'treatmentPreference',
-          'fulfillmentMethod', 'unitWeight', 'address', 'total', 'status', 'visits',
+          'fulfillmentMethod', 'paymentMethod', 'unitWeight', 'address', 'total', 'status', 'visits',
           'staffNote', 'assignedStaff', 'assignedStationOrTable', 'confirmedTimeWindow',
+          'bookedByAgent', 'salesAgent',
           'thankYouNote', 'archived', 'customerKey', 'createdByEmail', 'createdByRole',
           'changeNotes', 'unreadForStaff', 'messages', 'attachments', 'createdAt', 'updatedAt'
         ])
         && data.code is string && data.code == bookingCode && data.code.size() <= 24 && data.code.matches('^HVS-[0-9]{6}$')
         && (!('refCode' in data) || (data.refCode is string && data.refCode == bookingCode))
         && isValidBrandSlug(data.brandSlug)
+        && (!('brandName' in data) || (data.brandName is string && data.brandName.size() <= 120))
         && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128))
         && (!('guestUid' in data) || (data.guestUid is string && data.guestUid.size() <= 128))
         && (!('guestSessionUid' in data) || (data.guestSessionUid is string && data.guestSessionUid.size() <= 128))
@@ -454,6 +456,7 @@ service cloud.firestore {
         && (!('therapistOrRoom' in data) || (data.therapistOrRoom is string && data.therapistOrRoom.size() <= 100))
         && (!('treatmentPreference' in data) || (data.treatmentPreference is string && data.treatmentPreference.size() <= 200))
         && (!('fulfillmentMethod' in data) || (data.fulfillmentMethod is string && data.fulfillmentMethod.size() <= 80))
+        && (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 80))
         && (!('unitWeight' in data) || (data.unitWeight is string && data.unitWeight.size() <= 60))
         && (!('address' in data) || (data.address is string && data.address.size() <= 240))
         && data.total is string && data.total.size() <= 40
@@ -467,6 +470,8 @@ service cloud.firestore {
         && (!('assignedStaff' in data) || (data.assignedStaff is string && data.assignedStaff.size() <= 100))
         && (!('assignedStationOrTable' in data) || (data.assignedStationOrTable is string && data.assignedStationOrTable.size() <= 100))
         && (!('confirmedTimeWindow' in data) || (data.confirmedTimeWindow is string && data.confirmedTimeWindow.size() <= 100))
+        && (!('bookedByAgent' in data) || (data.bookedByAgent is string && data.bookedByAgent.size() <= 120))
+        && (!('salesAgent' in data) || (data.salesAgent is string && data.salesAgent.size() <= 120))
         && (!('thankYouNote' in data) || (data.thankYouNote is string && data.thankYouNote.size() <= 400))
         && (!('archived' in data) || data.archived is bool)
         && (!('customerKey' in data) || (data.customerKey is string && data.customerKey.size() <= 128))

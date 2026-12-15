@@ -65,6 +65,11 @@ export const GOOGLE_CONTACTS_SCOPES = [
   'https://www.googleapis.com/auth/user.phonenumbers.read',
 ] as const;
 
+export const GOOGLE_PICKER_SCOPES = [
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/drive.metadata.readonly',
+] as const;
+
 export const ALL_GOOGLE_WORKSPACE_SCOPES = Array.from(
   new Set([
     ...GOOGLE_CALENDAR_SCOPES,
@@ -73,6 +78,7 @@ export const ALL_GOOGLE_WORKSPACE_SCOPES = Array.from(
     ...GOOGLE_GMAIL_SCOPES,
     ...GOOGLE_FORMS_SCOPES,
     ...GOOGLE_CONTACTS_SCOPES,
+    ...GOOGLE_PICKER_SCOPES,
   ])
 );
 
@@ -109,7 +115,7 @@ export function isGoogleAccountSignedIn(): boolean {
 }
 
 export async function acquireGoogleWorkspaceAccessToken(params: {
-  scopeGroup: 'contacts' | 'sheets' | 'calendar' | 'drive' | 'docs' | 'gmail' | 'forms';
+  scopeGroup: 'contacts' | 'sheets' | 'calendar' | 'drive' | 'docs' | 'gmail' | 'forms' | 'picker';
   scopes: readonly string[];
   forceRefresh?: boolean;
 }): Promise<string> {
@@ -176,6 +182,7 @@ export async function signInWithGoogleWorkspacePopup(
       'docs',
       'gmail',
       'forms',
+      'picker',
     ]);
   }
   return result;

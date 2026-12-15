@@ -133,6 +133,7 @@ export interface BookingRecord {
   code: string;
   refCode?: string;
   brandSlug: string;
+  brandName?: string;
   ownerUid?: string;
   guestUid?: string;
   guestSessionUid?: string;
@@ -162,6 +163,7 @@ export interface BookingRecord {
   therapistOrRoom?: string;
   treatmentPreference?: string;
   fulfillmentMethod?: string;
+  paymentMethod?: string;
   unitWeight?: string;
   address?: string;
   total: string;
@@ -171,6 +173,8 @@ export interface BookingRecord {
   assignedStaff?: string;
   assignedStationOrTable?: string;
   confirmedTimeWindow?: string;
+  bookedByAgent?: string;
+  salesAgent?: string;
   thankYouNote?: string;
   archived?: boolean;
   customerKey?: string;

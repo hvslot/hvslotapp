@@ -6,10 +6,16 @@ import {
   Copy,
   ExternalLink,
   FileText,
+  FolderOpen,
   Loader2,
   Trash2,
   UploadCloud,
 } from 'lucide-react';
+import {
+  downloadPickedDriveFileAsFile,
+  openGooglePicker,
+} from '../services/googlePicker';
+import { isGoogleAccountSignedIn } from '../services/googleWorkspaceAuth';
 import {
   resolveR2Config,
   uploadToR2AndSaveFirestore,
@@ -65,6 +71,7 @@ export function FileUploadControl({
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [recentUpload, setRecentUpload] = useState<BrandMediaRecord | null>(null);
   const [r2MissingWarning, setR2MissingWarning] = useState(false);
+  const [pickingDrive, setPickingDrive] = useState(false);
 
   useEffect(() => {
     if (!showConfigWarning) return;
@@ -81,11 +88,7 @@ export function FileUploadControl({
     };
   }, [showConfigWarning]);
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
+  const uploadSelectedFile = async (file: File) => {
     setErrorMsg('');
     setProgress(0);
     setStatus('uploading');
@@ -106,6 +109,53 @@ export function FileUploadControl({
       setStatus('error');
       setProgress(0);
       setErrorMsg(err instanceof Error ? err.message : 'Upload failed. Please try again.');
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await uploadSelectedFile(file);
+  };
+
+  const handlePickFromGoogleDrive = async () => {
+    if (disabled || status === 'uploading' || pickingDrive) return;
+    setErrorMsg('');
+    if (!isGoogleAccountSignedIn()) {
+      setErrorMsg('Sign in with a Google Account to pick files from Google Drive.');
+      return;
+    }
+    setPickingDrive(true);
+    try {
+      const imageOnly = !accept.includes('pdf');
+      const res = await openGooglePicker({
+        viewMode: imageOnly ? 'images' : 'media',
+        multiSelect: false,
+        title: `Select ${label} from Google Drive`,
+      });
+      if (!res.ok) {
+        setErrorMsg(res.message || 'Could not open Google Picker.');
+        return;
+      }
+      if (res.action !== 'picked' || res.files.length === 0) {
+        return;
+      }
+      const picked = res.files[0];
+      setStatus('uploading');
+      setProgress(15);
+      const downloadedFile = await downloadPickedDriveFileAsFile(picked, res.accessToken);
+      await uploadSelectedFile(downloadedFile);
+    } catch (err) {
+      setStatus('error');
+      setProgress(0);
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Could not import selected file from Google Drive.'
+      );
+    } finally {
+      setPickingDrive(false);
     }
   };
 
@@ -227,15 +277,31 @@ export function FileUploadControl({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               type="button"
-              disabled={disabled || status === 'uploading'}
+              disabled={disabled || status === 'uploading' || pickingDrive}
               onClick={() => inputRef.current?.click()}
               className="px-2.5 min-h-[34px] rounded-lg bg-white border border-champagne/50 text-[11px] font-bold text-espresso hover:bg-sunburst/40 transition disabled:opacity-50"
             >
               {currentFile ? 'Replace' : 'Upload Another'}
             </button>
+            {!disabled && (
+              <button
+                type="button"
+                disabled={status === 'uploading' || pickingDrive}
+                onClick={handlePickFromGoogleDrive}
+                title="Pick file from Google Drive"
+                className="px-2.5 min-h-[34px] rounded-lg bg-white border border-champagne/50 text-[11px] font-bold text-espresso hover:bg-sunburst/40 inline-flex items-center gap-1 transition disabled:opacity-50"
+              >
+                {pickingDrive ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-champagne" />
+                ) : (
+                  <FolderOpen className="w-3.5 h-3.5 text-champagne" />
+                )}
+                <span>Drive</span>
+              </button>
+            )}
             {currentFile && onRemove && !disabled && (
               <button
                 type="button"
@@ -255,32 +321,51 @@ export function FileUploadControl({
           </div>
         </div>
       ) : (
-        <button
-          type="button"
-          disabled={disabled || status === 'uploading'}
-          onClick={() => inputRef.current?.click()}
-          className={`w-full rounded-xl border border-dashed border-champagne/70 bg-cream/70 hover:bg-cream text-left transition flex items-center gap-3 disabled:opacity-60 ${
-            compact ? 'px-3 py-2.5' : 'px-3.5 py-3'
-          }`}
-        >
-          <div className="w-9 h-9 rounded-lg bg-white border border-champagne/40 flex items-center justify-center text-champagne shrink-0">
-            {status === 'uploading' ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <UploadCloud className="w-4 h-4" />
-            )}
-          </div>
-          <div className="min-w-0">
-            <div className="text-xs font-bold text-espresso">
-              {disabled
-                ? 'Read-only (Brand Admin or Owner required to upload)'
-                : status === 'uploading'
-                  ? `Uploading (${progress}%)...`
-                  : 'Choose file or photo to upload'}
+        <div className="flex flex-col sm:flex-row gap-2">
+          <button
+            type="button"
+            disabled={disabled || status === 'uploading' || pickingDrive}
+            onClick={() => inputRef.current?.click()}
+            className={`flex-1 rounded-xl border border-dashed border-champagne/70 bg-cream/70 hover:bg-cream text-left transition flex items-center gap-3 disabled:opacity-60 ${
+              compact ? 'px-3 py-2.5' : 'px-3.5 py-3'
+            }`}
+          >
+            <div className="w-9 h-9 rounded-lg bg-white border border-champagne/40 flex items-center justify-center text-champagne shrink-0">
+              {status === 'uploading' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <UploadCloud className="w-4 h-4" />
+              )}
             </div>
-            <div className="text-[11px] text-slate truncate">{helperText}</div>
-          </div>
-        </button>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-espresso">
+                {disabled
+                  ? 'Read-only (Brand Admin or Owner required to upload)'
+                  : status === 'uploading'
+                    ? `Uploading (${progress}%)...`
+                    : 'Choose file or photo to upload'}
+              </div>
+              <div className="text-[11px] text-slate truncate">{helperText}</div>
+            </div>
+          </button>
+          {!disabled && (
+            <button
+              type="button"
+              disabled={status === 'uploading' || pickingDrive}
+              onClick={handlePickFromGoogleDrive}
+              className={`sm:w-auto rounded-xl border border-champagne/65 bg-white hover:bg-cream text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5 transition shrink-0 disabled:opacity-60 ${
+                compact ? 'px-3 py-2.5' : 'px-3.5 py-3'
+              }`}
+            >
+              {pickingDrive ? (
+                <Loader2 className="w-4 h-4 animate-spin text-champagne shrink-0" />
+              ) : (
+                <FolderOpen className="w-4 h-4 text-champagne shrink-0" />
+              )}
+              <span>{pickingDrive ? 'Opening Picker...' : 'Google Picker'}</span>
+            </button>
+          )}
+        </div>
       )}
 
       {status === 'uploading' && (

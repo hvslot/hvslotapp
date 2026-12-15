@@ -2024,7 +2024,10 @@ export default function App() {
       );
     }
 
-    if (!isAdminSession) {
+    const currentAuthEmail = (auth.currentUser?.email || adminEmail || '').toLowerCase().trim();
+    const isStrictRootAdmin = currentAuthEmail === PLATFORM_ADMIN_EMAIL;
+
+    if (!isStrictRootAdmin) {
       const fallbackSlug = signedInBusiness?.brand || userBrandSlugs[0];
       return (
         <div className="min-h-[100dvh] flex flex-col bg-cream text-espresso">
@@ -2039,12 +2042,13 @@ export default function App() {
                     app.hvslot.com/admin
                   </div>
                   <h1 className="text-lg font-bold text-espresso">
-                    Access Denied — Main Admin Console Only
+                    Access Denied — Root Admin Console Only
                   </h1>
                   <p className="text-xs text-slate mt-1 leading-relaxed">
-                    You are currently signed in without Main Admin privileges. Sign in with{' '}
-                    <span className="font-mono text-espresso">{PLATFORM_ADMIN_EMAIL}</span> or an
-                    authorized Co-Admin email to access platform-wide management.
+                    The Root Admin Console is strictly restricted to{' '}
+                    <span className="font-mono text-espresso">{PLATFORM_ADMIN_EMAIL}</span>. Sign in
+                    with the Root Admin account to manage all brands, owners, customers, and agent
+                    bookings.
                   </p>
                 </div>
               </div>

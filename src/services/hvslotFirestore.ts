@@ -706,6 +706,7 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
       code: cleanCode,
       refCode: cleanCode,
       brandSlug: cleanSlug,
+      brandName: record.brandName ? String(record.brandName).trim().slice(0, 120) : undefined,
       ownerUid: cleanOwnerUid,
       guestUid: resolvedGuestUid,
       guestSessionUid: resolvedGuestSessionUid,
@@ -753,6 +754,9 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
       fulfillmentMethod: record.fulfillmentMethod
         ? String(record.fulfillmentMethod).slice(0, 80)
         : undefined,
+      paymentMethod: record.paymentMethod
+        ? String(record.paymentMethod).slice(0, 80)
+        : undefined,
       unitWeight: record.unitWeight ? String(record.unitWeight).slice(0, 60) : undefined,
       address: record.address !== undefined ? String(record.address).slice(0, 240) : undefined,
       total: String(record.total || '0₫').slice(0, 40),
@@ -767,6 +771,12 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
         : undefined,
       confirmedTimeWindow: record.confirmedTimeWindow
         ? String(record.confirmedTimeWindow).slice(0, 100)
+        : undefined,
+      bookedByAgent: record.bookedByAgent
+        ? String(record.bookedByAgent).trim().slice(0, 120)
+        : undefined,
+      salesAgent: record.salesAgent
+        ? String(record.salesAgent).trim().slice(0, 120)
         : undefined,
       thankYouNote: record.thankYouNote ? String(record.thankYouNote).slice(0, 400) : undefined,
       archived: record.archived !== undefined ? Boolean(record.archived) : undefined,
@@ -835,6 +845,9 @@ export async function updateBookingInFirebase(
     if (patch.fulfillmentMethod !== undefined) {
       cleanPatch.fulfillmentMethod = String(patch.fulfillmentMethod).slice(0, 80);
     }
+    if (patch.paymentMethod !== undefined) {
+      cleanPatch.paymentMethod = String(patch.paymentMethod).slice(0, 80);
+    }
     if (patch.unitWeight !== undefined) cleanPatch.unitWeight = String(patch.unitWeight).slice(0, 60);
     if (patch.address !== undefined) cleanPatch.address = String(patch.address).slice(0, 240);
     if (patch.total !== undefined) cleanPatch.total = String(patch.total).slice(0, 40);
@@ -850,6 +863,12 @@ export async function updateBookingInFirebase(
     }
     if (patch.confirmedTimeWindow !== undefined) {
       cleanPatch.confirmedTimeWindow = String(patch.confirmedTimeWindow).slice(0, 100);
+    }
+    if (patch.bookedByAgent !== undefined) {
+      cleanPatch.bookedByAgent = String(patch.bookedByAgent).slice(0, 120);
+    }
+    if (patch.salesAgent !== undefined) {
+      cleanPatch.salesAgent = String(patch.salesAgent).slice(0, 120);
     }
     if (patch.thankYouNote !== undefined) cleanPatch.thankYouNote = String(patch.thankYouNote).slice(0, 400);
     if (patch.archived !== undefined) cleanPatch.archived = Boolean(patch.archived);
