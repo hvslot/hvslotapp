@@ -21,6 +21,7 @@ import {
   isServiceBookingRecord,
   parseMoneyNumber,
   PHONE_COUNTRY_CODES,
+  reconfirmChannelToLegacy,
   TIME_SLOTS_24H,
 } from '../../services/bookingService';
 import {
@@ -38,6 +39,7 @@ import type {
   BrandDocument,
   BrandTeamRole,
   BusinessProfile,
+  ReconfirmChannel,
 } from '../../types/hvslot';
 
 export interface ManualBookingModalProps {
@@ -74,17 +76,18 @@ interface DraftLineItem {
 }
 
 const EDITABLE_STATUS_OPTIONS: BookingStatus[] = [
-  'New',
+  'Pending',
   'Confirmed',
+  'Reconfirmed',
+  'Partial Show',
   'In Progress / Packed',
+  'Packed / Ready',
+  'Shipped',
   'Completed / Delivered',
+  'Completed',
   'Rescheduled',
   'Cancelled',
   'No-Show',
-  'Pending',
-  'Packed / Ready',
-  'Shipped',
-  'Completed',
 ];
 
 const FULFILLMENT_OPTIONS = ['Store Pickup', 'Local Delivery', 'Vietnam Shipping'] as const;
@@ -221,11 +224,12 @@ export function ManualBookingModal({
   // Tracking, Source & Audit
   const [source, setSource] = useState<BookingSource>('WhatsApp Chat');
   const [sourceCode, setSourceCode] = useState('');
+  const [reconfirmChannel, setReconfirmChannel] = useState<ReconfirmChannel>('whatsapp_text');
   const [preferences, setPreferences] = useState('');
   const [staffNote, setStaffNote] = useState('');
   const [thankYouNote, setThankYouNote] = useState('');
   const [changeNoteInput, setChangeNoteInput] = useState('');
-  const [status, setStatus] = useState<BookingStatus>('New');
+  const [status, setStatus] = useState<BookingStatus>('Pending');
   const [formError, setFormError] = useState('');
 
   const adaptiveCategory = useMemo(
@@ -317,12 +321,19 @@ export function ManualBookingModal({
       setDeliveryAddress(editingBooking.address || '');
       setSource(editingBooking.source || 'Direct Web');
       setSourceCode(editingBooking.sourceCode || '');
+      setReconfirmChannel(
+        editingBooking.reconfirmChannel === 'email' || editingBooking.channel === 'Email'
+          ? 'email'
+          : editingBooking.reconfirmChannel === 'phone_call' || editingBooking.channel === 'Phone'
+            ? 'phone_call'
+            : 'whatsapp_text'
+      );
       setPreferences(editingBooking.preferences || '');
       setStaffNote(editingBooking.staffNote || '');
       setThankYouNote(
         editingBooking.thankYouNote || buildDefaultThankYouNote(activeBusiness.businessName)
       );
-      setStatus(editingBooking.status || 'New');
+      setStatus(editingBooking.status || 'Pending');
 
       if (editingBooking.items && editingBooking.items.length > 0) {
         setLineItems(
@@ -395,10 +406,11 @@ export function ManualBookingModal({
     setDeliveryAddress('');
     setSource('WhatsApp Chat');
     setSourceCode('');
+    setReconfirmChannel('whatsapp_text');
     setPreferences('');
     setStaffNote('');
     setThankYouNote(buildDefaultThankYouNote(initialDoc.businessName));
-    setStatus('New');
+    setStatus('Pending');
 
     const firstRow = createDefaultRowForCatalog(initMode, initialDoc);
     setLineItems([firstRow]);
@@ -555,6 +567,10 @@ export function ManualBookingModal({
 
     const cleanName = guestName.trim();
     const cleanLocalPhone = phoneLocal.trim();
+    const cleanEmail = guestEmail.trim();
+    const isEmailRequired = recordMode === 'preorder' || reconfirmChannel === 'email';
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
     if (!isStaffEditing) {
       if (!cleanName) {
         setFormError('Guest Full Name is required.');
@@ -562,6 +578,18 @@ export function ManualBookingModal({
       }
       if (!cleanLocalPhone || cleanLocalPhone.replace(/\D/g, '').length < 6) {
         setFormError('Valid Phone / WhatsApp number is required.');
+        return;
+      }
+      if (isEmailRequired && (!cleanEmail || !emailPattern.test(cleanEmail))) {
+        setFormError(
+          recordMode === 'preorder'
+            ? 'A valid Email address is required for Pre-Orders.'
+            : 'A valid Email address is required when Confirmation via Email is selected.'
+        );
+        return;
+      }
+      if (cleanEmail && !emailPattern.test(cleanEmail)) {
+        setFormError('Please enter a valid Email address.');
         return;
       }
     }
@@ -651,8 +679,10 @@ export function ManualBookingModal({
         guestName: cleanName,
         contact: fullPhone,
         countryCode: countryPrefix,
-        guestEmail: guestEmail.trim(),
+        guestEmail: cleanEmail,
         countryGroup: countryGroup.trim(),
+        channel: reconfirmChannelToLegacy(reconfirmChannel),
+        reconfirmChannel,
         source,
         sourceCode: sourceCode.trim(),
         arrivalDate,
@@ -713,10 +743,10 @@ export function ManualBookingModal({
       guestName: cleanName,
       contact: fullPhone,
       countryCode: countryPrefix,
-      guestEmail: guestEmail.trim() || undefined,
+      guestEmail: cleanEmail || undefined,
       countryGroup: countryGroup.trim() || undefined,
-      channel: source === 'Zalo' ? 'Zalo' : source === 'Phone Call' ? 'Phone' : 'WhatsApp',
-      reconfirmChannel: source === 'Phone Call' ? 'phone_call' : 'whatsapp_text',
+      channel: reconfirmChannelToLegacy(reconfirmChannel),
+      reconfirmChannel,
       source,
       sourceCode: sourceCode.trim() || undefined,
       mode: recordMode,
@@ -746,7 +776,7 @@ export function ManualBookingModal({
           ? deliveryAddress.trim() || undefined
           : undefined,
       total: totalLabel,
-      status: 'New',
+      status: 'Pending',
       visits: priorVisits + 1,
       staffNote: staffNote.trim(),
       assignedStaff: assignedStaff.trim() || undefined,
@@ -983,11 +1013,17 @@ export function ManualBookingModal({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor="mb-guest-email" className="text-xs font-bold text-espresso block mb-1">
-                  Email <span className="font-normal text-slate">(Optional · Not required)</span>
+                  Email{' '}
+                  {recordMode === 'preorder' || reconfirmChannel === 'email' ? (
+                    <span className="text-champagne">*</span>
+                  ) : (
+                    <span className="font-normal text-slate">(Optional · Not required)</span>
+                  )}
                 </label>
                 <input
                   id="mb-guest-email"
                   type="email"
+                  required={recordMode === 'preorder' || reconfirmChannel === 'email'}
                   disabled={isStaffEditing}
                   value={guestEmail}
                   onChange={(e) => setGuestEmail(e.target.value)}
@@ -1599,10 +1635,40 @@ export function ManualBookingModal({
                   </select>
                 ) : (
                   <div className="h-10 px-3 rounded-xl bg-sunburst/30 border border-champagne flex items-center justify-between text-xs font-bold text-espresso">
-                    <span>New</span>
+                    <span>Pending</span>
                     <span className="text-[10px] font-mono text-champagne">Auto HVS-XXXXXX</span>
                   </div>
                 )}
+              </div>
+            </div>
+
+            {/* Confirmation Via Selector: WhatsApp | Email | Phone */}
+            <div>
+              <label className="text-xs font-bold text-espresso block mb-1">
+                Confirmation Via <span className="text-champagne">*</span>
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: 'whatsapp_text', label: 'WhatsApp' },
+                    { id: 'email', label: 'Email' },
+                    { id: 'phone_call', label: 'Phone' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={isStaffEditing}
+                    onClick={() => setReconfirmChannel(opt.id)}
+                    className={`h-9 rounded-xl border text-xs font-bold transition disabled:opacity-60 ${
+                      reconfirmChannel === opt.id
+                        ? 'bg-sunburst border-champagne text-espresso'
+                        : 'bg-cream/60 border-champagne/35 text-espresso hover:border-champagne'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
             </div>
 

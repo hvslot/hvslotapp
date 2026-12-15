@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Mail,
   MessageCircle,
   Phone,
   Plus,
@@ -231,6 +232,7 @@ export function FourBlockBookingForm({
   const [guestName, setGuestName] = useState('');
   const [countryCode, setCountryCode] = useState('+84');
   const [phoneInput, setPhoneInput] = useState('');
+  const [guestEmail, setGuestEmail] = useState('');
   const [reconfirmChannel, setReconfirmChannel] = useState<ReconfirmChannel>('whatsapp_text');
 
   // Optional collapsed notes / preferences
@@ -501,12 +503,30 @@ export function FourBlockBookingForm({
     return { displayLabel, numericEstimate };
   }, [cartItems, brandDoc.services, brandDoc.products, t.common.freeInquiry]);
 
+  const isPreorderFlow =
+    activeMode === 'preorder' ||
+    (activeMode !== 'inquiry' &&
+      cartItems.length > 0 &&
+      cartItems.every((c) => c.kind === 'product'));
+  const isEmailRequired = isPreorderFlow || reconfirmChannel === 'email';
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
 
     if (!guestName.trim() || !phoneInput.trim() || phoneInput.trim().length < 6) {
       setFormError(t.booking.errMissingContact);
+      return;
+    }
+
+    const cleanEmail = guestEmail.trim();
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (isEmailRequired && (!cleanEmail || !emailPattern.test(cleanEmail))) {
+      setFormError(t.booking.errInvalidEmail);
+      return;
+    }
+    if (cleanEmail && !emailPattern.test(cleanEmail)) {
+      setFormError(t.booking.errInvalidEmail);
       return;
     }
 
@@ -554,6 +574,7 @@ export function FourBlockBookingForm({
           guestName: guestName.trim(),
           contact: formattedPhone,
           countryCode,
+          guestEmail: cleanEmail || undefined,
           channel: reconfirmChannelToLegacy(reconfirmChannel),
           reconfirmChannel,
           mode: 'inquiry',
@@ -618,6 +639,7 @@ export function FourBlockBookingForm({
           guestName: guestName.trim(),
           contact: formattedPhone,
           countryCode,
+          guestEmail: cleanEmail || undefined,
           channel: reconfirmChannelToLegacy(reconfirmChannel),
           reconfirmChannel,
           mode: isPreorderMode ? 'preorder' : 'booking',
@@ -688,19 +710,20 @@ export function FourBlockBookingForm({
       }
     };
 
+    const brandEmail = (brandDoc.businessInfo.email || '').trim();
     return (
-      <div className="bg-white border-2 border-champagne rounded-2xl p-5 space-y-4 shadow-sm">
+      <div className="w-full min-w-0 max-w-full overflow-hidden bg-white border-2 border-champagne rounded-2xl p-4 sm:p-5 space-y-4 shadow-sm">
         <div className="flex items-start justify-between gap-3 border-b border-champagne/25 pb-3">
-          <div>
+          <div className="min-w-0">
             <div className="text-[11px] font-bold uppercase tracking-wider text-champagne flex items-center gap-1">
-              <Sparkles className="w-3.5 h-3.5" />
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
               <span>{t.booking.receiptTitle}</span>
             </div>
-            <h3 className="text-xl font-bold text-espresso font-mono mt-0.5">
+            <h3 className="text-xl font-bold text-espresso font-mono mt-0.5 break-all">
               {confirmedReceipt.code}
             </h3>
           </div>
-          <span className="px-2.5 py-1 rounded bg-sunburst/45 text-espresso text-xs font-bold">
+          <span className="px-2.5 py-1 rounded bg-sunburst/45 text-espresso text-xs font-bold shrink-0">
             {confirmedReceipt.status}
           </span>
         </div>
@@ -713,15 +736,20 @@ export function FourBlockBookingForm({
             </strong>
             .
           </p>
-          <div className="font-bold text-sm text-espresso">{confirmedReceipt.item}</div>
+          <div className="font-bold text-sm text-espresso break-words">{confirmedReceipt.item}</div>
           {confirmedReceipt.options && (
-            <div className="text-slate">{confirmedReceipt.options}</div>
+            <div className="text-slate break-words">{confirmedReceipt.options}</div>
           )}
           <div className="text-espresso font-medium">
             {t.booking.receiptScheduleLabel}: <strong>{confirmedReceipt.datetime}</strong>
           </div>
+          {confirmedReceipt.guestEmail && (
+            <div className="text-slate break-all">
+              {t.booking.emailLabel}: <strong className="text-espresso">{confirmedReceipt.guestEmail}</strong>
+            </div>
+          )}
           {confirmedReceipt.address && (
-            <div className="text-slate">{confirmedReceipt.address}</div>
+            <div className="text-slate break-words">{confirmedReceipt.address}</div>
           )}
           <div className="pt-1 text-sm font-bold text-espresso tabular-nums">
             {t.booking.estimatedTotal}: {confirmedReceipt.total} ·{' '}
@@ -729,21 +757,21 @@ export function FourBlockBookingForm({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2">
           <button
             type="button"
             onClick={() => void handleCopy()}
-            className="min-h-[40px] px-3 rounded-xl bg-cream border border-champagne/50 hover:border-champagne text-xs font-bold text-espresso inline-flex items-center justify-center gap-1.5 transition"
+            className="min-h-[42px] px-3 rounded-xl bg-cream border border-champagne/50 hover:border-champagne text-xs font-bold text-espresso inline-flex items-center justify-center gap-1.5 transition"
           >
             {copiedSummary ? (
               <>
-                <Check className="w-3.5 h-3.5 text-champagne" />
-                <span>{t.common.copied}</span>
+                <Check className="w-3.5 h-3.5 text-champagne shrink-0" />
+                <span className="truncate">{t.common.copied}</span>
               </>
             ) : (
               <>
-                <Copy className="w-3.5 h-3.5 text-champagne" />
-                <span>{t.booking.receiptRefLabel}</span>
+                <Copy className="w-3.5 h-3.5 text-champagne shrink-0" />
+                <span className="truncate">{t.booking.receiptRefLabel}</span>
               </>
             )}
           </button>
@@ -751,29 +779,39 @@ export function FourBlockBookingForm({
           <button
             type="button"
             onClick={() => onOpenGuestChat(confirmedReceipt.code)}
-            className="min-h-[40px] px-3 rounded-xl bg-espresso text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition"
+            className="min-h-[42px] px-3 rounded-xl bg-espresso text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition"
           >
-            <MessageCircle className="w-3.5 h-3.5 text-sunburst" />
-            <span>{t.booking.receiptOpenChat}</span>
+            <MessageCircle className="w-3.5 h-3.5 text-sunburst shrink-0" />
+            <span className="truncate">{t.booking.receiptOpenChat}</span>
           </button>
 
           <a
             href={waTextUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="min-h-[40px] px-3 rounded-xl bg-sunburst hover:brightness-95 text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
+            className="min-h-[42px] px-3 rounded-xl bg-sunburst hover:brightness-95 text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
           >
-            <MessageCircle className="w-3.5 h-3.5" />
-            <span>{t.booking.channelWaText}</span>
+            <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{t.booking.channelWaText}</span>
           </a>
 
-          <a
-            href={telUrl}
-            className="min-h-[40px] px-3 rounded-xl bg-white border border-champagne/50 hover:border-champagne text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
-          >
-            <Phone className="w-3.5 h-3.5 text-champagne" />
-            <span>{t.booking.channelPhoneCall}</span>
-          </a>
+          {brandEmail ? (
+            <a
+              href={`mailto:${brandEmail}?subject=${encodeURIComponent(`${brandDoc.businessName} · ${confirmedReceipt.code}`)}&body=${encodeURIComponent(summaryText)}`}
+              className="min-h-[42px] px-3 rounded-xl bg-white border border-champagne/50 hover:border-champagne text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
+            >
+              <Mail className="w-3.5 h-3.5 text-champagne shrink-0" />
+              <span className="truncate">{t.booking.channelEmail}</span>
+            </a>
+          ) : (
+            <a
+              href={telUrl}
+              className="min-h-[42px] px-3 rounded-xl bg-white border border-champagne/50 hover:border-champagne text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
+            >
+              <Phone className="w-3.5 h-3.5 text-champagne shrink-0" />
+              <span className="truncate">{t.booking.channelPhoneCall}</span>
+            </a>
+          )}
         </div>
 
         {confirmedReceipt.mode !== 'inquiry' && (
@@ -821,26 +859,26 @@ export function FourBlockBookingForm({
     <form
       id="booking-panel"
       onSubmit={handleSubmit}
-      className="bg-white border border-champagne/45 rounded-2xl p-5 space-y-5 shadow-sm"
+      className="w-full min-w-0 max-w-full overflow-hidden bg-white border border-champagne/45 rounded-2xl p-4 sm:p-5 space-y-5 shadow-sm"
     >
       {/* BLOCK 1: Mode Switcher + Zero Deposit Assurance */}
       <div className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-espresso">
-          <span className="inline-flex items-center gap-1.5 text-champagne">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] font-bold text-espresso">
+          <span className="inline-flex items-center gap-1.5 text-champagne min-w-0">
             <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span>{t.booking.zeroDepositBadge}</span>
+            <span className="leading-snug">{t.booking.zeroDepositBadge}</span>
           </span>
           <span className="text-slate shrink-0">{t.common.noLoginNeeded}</span>
         </div>
 
         {modeTabs.length > 1 && (
-          <div className="grid grid-cols-2 sm:flex gap-1.5 bg-cream p-1 rounded-xl border border-champagne/30">
+          <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:flex gap-1.5 bg-cream p-1 rounded-xl border border-champagne/30">
             {modeTabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => onChangeMode(tab.id)}
-                className={`flex-1 min-h-[38px] px-2.5 rounded-lg text-xs font-bold transition ${
+                className={`flex-1 min-w-0 min-h-[38px] px-2.5 rounded-lg text-xs font-bold truncate transition ${
                   activeMode === tab.id
                     ? 'bg-sunburst text-espresso shadow-xs'
                     : 'text-slate hover:text-espresso'
@@ -907,7 +945,7 @@ export function FourBlockBookingForm({
                             aria-label={`${displayName} option`}
                             value={item.variantLabel}
                             onChange={(e) => handleChangeCartRowVariant(idx, e.target.value)}
-                            className="flex-1 min-w-[130px] h-8 px-2 rounded-lg bg-white border border-champagne/40 text-[11px] font-semibold text-espresso focus:outline-none focus:border-champagne"
+                            className="w-full sm:w-auto flex-1 min-w-0 max-w-full h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-espresso truncate focus:outline-none focus:border-champagne"
                           >
                             {variants.map((v) => (
                               <option key={v.label} value={v.label}>
@@ -916,12 +954,12 @@ export function FourBlockBookingForm({
                             ))}
                           </select>
                         ) : (
-                          <span className="text-[11px] font-medium text-slate">
+                          <span className="text-[11px] font-medium text-slate min-w-0 break-words">
                             {item.variantLabel}
                           </span>
                         )}
 
-                        <div className="flex items-center gap-2 ml-auto">
+                        <div className="flex items-center gap-2 ml-auto shrink-0">
                           <div className="inline-flex items-center border border-champagne/45 rounded-lg bg-white overflow-hidden h-8">
                             <button
                               type="button"
@@ -942,7 +980,7 @@ export function FourBlockBookingForm({
                             </button>
                           </div>
 
-                          <span className="text-xs font-bold text-espresso tabular-nums min-w-[74px] text-right">
+                          <span className="text-xs font-bold text-espresso tabular-nums min-w-[68px] text-right">
                             {formatCatalogPrice(item.lineTotal, currency, t.common.freeInquiry)}
                           </span>
                         </div>
@@ -953,15 +991,18 @@ export function FourBlockBookingForm({
               </div>
             )}
 
-            {/* + Add Another Item Dropdown */}
+            {/* Responsive + Add Another Item Button/Picker */}
             {(availableServicesForAdd.length > 0 || availableProductsForAdd.length > 0) && (
-              <div className="flex items-center gap-2">
-                <Plus className="w-3.5 h-3.5 text-champagne shrink-0" />
+              <div className="relative w-full min-w-0">
+                <Plus
+                  aria-hidden="true"
+                  className="w-4 h-4 text-champagne pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 z-10"
+                />
                 <select
                   aria-label={t.booking.addAnotherItem}
                   value={addDropdownValue}
                   onChange={(e) => handleAddItemFromDropdown(e.target.value)}
-                  className="flex-1 min-h-[38px] px-2.5 rounded-xl bg-white border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne"
+                  className="w-full min-w-0 max-w-full min-h-[44px] pl-9 pr-9 rounded-xl bg-cream/65 hover:bg-cream border border-dashed border-champagne/70 hover:border-champagne text-xs sm:text-sm font-bold text-espresso appearance-none truncate cursor-pointer focus:outline-none focus:border-champagne focus:bg-white transition"
                 >
                   <option value="">{t.booking.addAnotherItem}</option>
                   {availableServicesForAdd.length > 0 && (
@@ -999,6 +1040,10 @@ export function FourBlockBookingForm({
                     </optgroup>
                   )}
                 </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="w-4 h-4 text-champagne pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 z-10"
+                />
               </div>
             )}
           </div>
@@ -1018,7 +1063,7 @@ export function FourBlockBookingForm({
                   onChange={(e) =>
                     setFulfillmentType(e.target.value as 'local' | 'pickup' | 'crossborder')
                   }
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm font-semibold text-espresso focus:outline-none focus:border-champagne"
+                  className="w-full min-w-0 max-w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm font-semibold text-espresso truncate focus:outline-none focus:border-champagne"
                 >
                   <option value="local">{t.booking.fulfillmentCourier}</option>
                   <option value="pickup">{t.booking.fulfillmentPickup}</option>
@@ -1041,33 +1086,33 @@ export function FourBlockBookingForm({
                     value={deliveryAddress}
                     onChange={(e) => setDeliveryAddress(e.target.value)}
                     placeholder={t.booking.addressPlaceholder}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+                    className="w-full min-w-0 min-h-[44px] px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
                   />
                 </div>
               )}
             </div>
           )}
 
-          {/* Compact 2-Column Date + 24-Hour Time Slot Picker */}
+          {/* Compact Responsive Date + 24-Hour Time Slot Picker */}
           <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px] text-slate">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate">
               <span className="font-bold text-espresso text-xs">{t.booking.preferredDate}</span>
               <span>{t.booking.timezoneHint}</span>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-2">
               <input
                 aria-label={t.booking.preferredDate}
                 type="date"
                 min={todayIso}
                 value={selectedDateIso}
                 onChange={(e) => setSelectedDateIso(e.target.value || todayIso)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
+                className="w-full min-w-0 max-w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
               />
               <select
                 aria-label={t.booking.timeSlot24h}
                 value={selectedTime24h}
                 onChange={(e) => setSelectedTime24h(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
+                className="w-full min-w-0 max-w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
               >
                 {slotOptions.map((slot) => {
                   const isDisabled =
@@ -1148,16 +1193,16 @@ export function FourBlockBookingForm({
             />
           </div>
 
-          <div>
+          <div className="min-w-0">
             <label htmlFor="guest-phone-input" className="block text-xs font-bold text-espresso mb-1">
               {t.booking.contactLabel} *
             </label>
-            <div className="flex gap-1.5">
+            <div className="flex gap-1.5 min-w-0 w-full">
               <select
                 aria-label="Country dial code"
                 value={countryCode}
                 onChange={(e) => setCountryCode(e.target.value)}
-                className="w-24 min-h-[44px] px-1.5 rounded-xl bg-cream border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne shrink-0"
+                className="w-[88px] sm:w-24 min-h-[44px] px-1.5 rounded-xl bg-cream border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne shrink-0"
               >
                 {COUNTRY_CODES.map((c) => (
                   <option key={c.code} value={c.code}>
@@ -1178,14 +1223,37 @@ export function FourBlockBookingForm({
           </div>
         </div>
 
-        {/* Required 3-Channel Reconfirmation */}
+        {/* Email Field: Optional for Service Booking, Required (*) for Pre-Order or Email confirmation */}
+        <div className="min-w-0">
+          <label htmlFor="guest-email-input" className="block text-xs font-bold text-espresso mb-1">
+            {t.booking.emailLabel}{' '}
+            {isEmailRequired ? (
+              <span className="text-champagne">*</span>
+            ) : (
+              <span className="font-normal text-slate">({t.booking.emailOptionalHint})</span>
+            )}
+          </label>
+          <input
+            id="guest-email-input"
+            type="email"
+            inputMode="email"
+            autoComplete="email"
+            required={isEmailRequired}
+            value={guestEmail}
+            onChange={(e) => setGuestEmail(e.target.value)}
+            placeholder={t.booking.emailPlaceholder}
+            className="w-full min-w-0 min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+          />
+        </div>
+
+        {/* Required 3-Channel Confirmation Via: WhatsApp | Email | Phone */}
         <div className="space-y-1.5">
           <div className="text-xs font-bold text-espresso">{t.booking.reconfirmLabel} *</div>
           <div className="grid grid-cols-3 gap-1.5">
             {(
               [
                 { id: 'whatsapp_text', label: t.booking.channelWaText },
-                { id: 'whatsapp_call', label: t.booking.channelWaCall },
+                { id: 'email', label: t.booking.channelEmail },
                 { id: 'phone_call', label: t.booking.channelPhoneCall },
               ] as const
             ).map((opt) => (
@@ -1193,7 +1261,7 @@ export function FourBlockBookingForm({
                 key={opt.id}
                 type="button"
                 onClick={() => setReconfirmChannel(opt.id)}
-                className={`min-h-[38px] px-2 rounded-xl border text-[11px] font-bold transition ${
+                className={`min-w-0 min-h-[40px] px-2 rounded-xl border text-xs font-bold truncate transition ${
                   reconfirmChannel === opt.id
                     ? 'bg-sunburst border-champagne text-espresso'
                     : 'bg-cream/60 border-champagne/35 text-espresso hover:border-champagne'
@@ -1210,13 +1278,13 @@ export function FourBlockBookingForm({
           <button
             type="button"
             onClick={() => setDetailsExpanded((v) => !v)}
-            className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold text-espresso"
+            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-semibold text-espresso"
           >
-            <span>{detailsExpanded ? t.booking.hideNoteToggle : t.booking.addNoteToggle}</span>
+            <span className="truncate">{detailsExpanded ? t.booking.hideNoteToggle : t.booking.addNoteToggle}</span>
             {detailsExpanded ? (
-              <ChevronUp className="w-4 h-4 text-champagne" />
+              <ChevronUp className="w-4 h-4 text-champagne shrink-0" />
             ) : (
-              <ChevronDown className="w-4 h-4 text-champagne" />
+              <ChevronDown className="w-4 h-4 text-champagne shrink-0" />
             )}
           </button>
 
@@ -1224,9 +1292,9 @@ export function FourBlockBookingForm({
             <div className="px-3.5 pb-3.5 space-y-2.5 border-t border-champagne/20 pt-2.5">
               {supportsBooking && activeMode === 'booking' && (
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-bold text-espresso">{t.booking.guestCountLabel}</span>
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1">
                       {[1, 2, 3, 4, 5, 6].map((cnt) => (
                         <button
                           key={cnt}
@@ -1244,12 +1312,12 @@ export function FourBlockBookingForm({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <select
                       aria-label="Therapist preference"
                       value={therapistPref}
                       onChange={(e) => setTherapistPref(e.target.value)}
-                      className="min-h-[38px] px-2.5 rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-espresso"
+                      className="w-full min-w-0 min-h-[38px] px-2.5 rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-espresso"
                     >
                       <option value="Any Available">Any Therapist</option>
                       <option value="Female Specialist">Female Specialist</option>
@@ -1261,7 +1329,7 @@ export function FourBlockBookingForm({
                         aria-label="Massage pressure"
                         value={pressurePref}
                         onChange={(e) => setPressurePref(e.target.value)}
-                        className="min-h-[38px] px-2.5 rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-espresso"
+                        className="w-full min-w-0 min-h-[38px] px-2.5 rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-espresso"
                       >
                         <option value="Gentle">Gentle Pressure</option>
                         <option value="Medium">Medium Pressure</option>

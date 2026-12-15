@@ -567,18 +567,110 @@ export function collectBrandAlertEmails(brandDoc?: BrandDocument | null): string
   ).slice(0, 12);
 }
 
+export interface BookingAlertEmailDetails {
+  mode?: string;
+  recordType?: string;
+  status?: string;
+  item?: string;
+  datetime?: string;
+  total?: string;
+  source?: string;
+  sourceCode?: string;
+  reconfirmChannel?: string;
+  guestCount?: number;
+  address?: string;
+  fulfillmentMethod?: string;
+  specialRequests?: string;
+  isManual?: boolean;
+}
+
+export interface EmailAlertStatusResponse {
+  configured: boolean;
+  provider: string | null;
+  rootAdminEmail: string;
+}
+
+export interface SendTestEmailAlertResult {
+  ok: boolean;
+  delivered: boolean;
+  provider: string | null;
+  recipientCount: number;
+  reason?: string;
+}
+
+export async function fetchEmailAlertStatus(): Promise<EmailAlertStatusResponse> {
+  try {
+    const res = await fetch('/api/notify-email/status');
+    if (!res.ok) {
+      return { configured: false, provider: null, rootAdminEmail: 'vothanhnien@gmail.com' };
+    }
+    return (await res.json()) as EmailAlertStatusResponse;
+  } catch {
+    return { configured: false, provider: null, rootAdminEmail: 'vothanhnien@gmail.com' };
+  }
+}
+
+export async function sendTestEmailAlert(
+  brandSlug: string,
+  brandName?: string
+): Promise<SendTestEmailAlertResult> {
+  const cleanBrand = normalizeBrandSlug(brandSlug || 'henryvoselects');
+  try {
+    const res = await fetch('/api/notify-email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        brandSlug: cleanBrand,
+        brandName: brandName || cleanBrand,
+        type: 'booking_alert',
+        isTest: true,
+        bookingCode: 'HVS-000000',
+        threadId: 'HVS-000000',
+        guestName: 'HVSlot Test Alert',
+        guestContact: '+84 900 000 000',
+        guestEmail: 'test@hvslot.com',
+        messagePreview: 'Test instant booking & pre-order email alert.',
+        bookingDetails: {
+          mode: 'booking',
+          recordType: 'Service',
+          status: 'Pending',
+          item: 'Instant Email Alert Verification Test',
+          datetime: new Date().toLocaleString(),
+          total: 'Test Only',
+          source: 'Direct Web',
+          reconfirmChannel: 'WhatsApp',
+          guestCount: 2,
+          specialRequests: 'This confirms instant email alerts are delivering to brand recipients and Root Admin.',
+        },
+      }),
+    });
+    return (await res.json()) as SendTestEmailAlertResult;
+  } catch (err) {
+    return {
+      ok: false,
+      delivered: false,
+      provider: null,
+      recipientCount: 0,
+      reason: err instanceof Error ? err.message : 'Unable to reach email alert service.',
+    };
+  }
+}
+
 export async function createBrandNotification(params: {
   brandSlug: string;
   brandName?: string;
   ownerUid?: string;
   adminEmails?: string[];
   threadId: string;
+  bookingCode?: string;
   guestName: string;
   guestContact?: string;
+  guestEmail?: string;
   guestMessage?: string;
   botReply?: string;
   messagePreview: string;
   type: BrandNotificationRecord['type'];
+  bookingDetails?: BookingAlertEmailDetails;
 }): Promise<void> {
   const cleanBrand = normalizeBrandSlug(params.brandSlug);
   const cleanThreadId = params.threadId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
@@ -587,29 +679,54 @@ export async function createBrandNotification(params: {
   if (!auth.currentUser) {
     await ensureGuestAnonymousAuth();
   }
-  if (!auth.currentUser) return;
 
   const notifId = `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const cleanGuestName = (params.guestName || 'Website Guest').trim().slice(0, 100) || 'Website Guest';
   const cleanContact = (params.guestContact || '').trim().slice(0, 80);
+  const cleanEmail = (params.guestEmail || '').trim().slice(0, 120);
   const cleanPreview = (params.messagePreview || '').trim().slice(0, 280);
-  const payload = {
-    id: notifId,
-    brandSlug: cleanBrand,
-    ...(params.ownerUid ? { ownerUid: params.ownerUid } : {}),
-    threadId: cleanThreadId,
-    guestName: cleanGuestName,
-    ...(cleanContact ? { guestContact: cleanContact } : {}),
-    messagePreview: cleanPreview,
-    type: params.type,
-    read: false,
-    createdAt: serverTimestamp(),
-  };
 
-  try {
-    await setDoc(doc(db, 'brands', cleanBrand, 'notifications', notifId), payload);
-  } catch (err) {
-    console.error('Brand notification write failed:', err);
+  if (auth.currentUser) {
+    const payload = {
+      id: notifId,
+      brandSlug: cleanBrand,
+      ...(params.ownerUid ? { ownerUid: params.ownerUid } : {}),
+      threadId: cleanThreadId,
+      guestName: cleanGuestName,
+      ...(cleanContact ? { guestContact: cleanContact } : {}),
+      messagePreview: cleanPreview,
+      type: params.type,
+      read: false,
+      createdAt: serverTimestamp(),
+    };
+
+    try {
+      await setDoc(doc(db, 'brands', cleanBrand, 'notifications', notifId), payload);
+    } catch (err) {
+      console.error('Brand notification write failed:', err);
+    }
+  }
+
+  // Always dispatch server-side instant email alert (resolves brand recipients + Root Admin securely on backend)
+  if (typeof fetch !== 'undefined') {
+    fetch('/api/notify-email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        brandSlug: cleanBrand,
+        brandName: params.brandName || cleanBrand,
+        type: params.type,
+        bookingCode: params.bookingCode || (params.type === 'booking_alert' ? cleanThreadId : undefined),
+        threadId: cleanThreadId,
+        guestName: cleanGuestName,
+        guestContact: cleanContact || undefined,
+        guestEmail: cleanEmail || undefined,
+        guestMessage: (params.guestMessage || cleanPreview).slice(0, 1000),
+        botReply: (params.botReply || '').slice(0, 1000),
+        messagePreview: cleanPreview,
+        bookingDetails: params.bookingDetails,
+      }),
+    }).catch(() => undefined);
   }
 
   const webhookUrl = (import.meta.env.VITE_NOTIFY_WEBHOOK_URL || '').trim();
@@ -627,12 +744,14 @@ export async function createBrandNotification(params: {
         threadId: cleanThreadId,
         guestName: cleanGuestName,
         guestContact: cleanContact,
+        guestEmail: cleanEmail || undefined,
         guestMessage: (params.guestMessage || cleanPreview).slice(0, 1200),
         botReply: (params.botReply || '').slice(0, 1200),
         deepLinkUrl,
         id: notifId,
         type: params.type,
         messagePreview: cleanPreview,
+        bookingDetails: params.bookingDetails,
         createdAt: new Date().toISOString(),
       }),
     }).catch(() => undefined);

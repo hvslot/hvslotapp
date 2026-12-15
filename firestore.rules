@@ -301,7 +301,7 @@ service cloud.firestore {
         && data.guestSessionUid is string && data.guestSessionUid.size() >= 1 && data.guestSessionUid.size() <= 128
         && data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 100
         && (!('guestContact' in data) || (data.guestContact is string && data.guestContact.size() <= 80))
-        && (!('reconfirmChannel' in data) || data.reconfirmChannel in ['whatsapp_text', 'whatsapp_call', 'phone_call'])
+        && (!('reconfirmChannel' in data) || data.reconfirmChannel in ['whatsapp_text', 'whatsapp_call', 'email', 'phone_call'])
         && (!('bookingCode' in data) || (data.bookingCode is string && data.bookingCode.size() <= 24))
         && data.status in ['open', 'resolved']
         && data.unreadForStaff is bool
@@ -413,8 +413,8 @@ service cloud.firestore {
         && (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 16))
         && (!('guestEmail' in data) || (data.guestEmail is string && data.guestEmail.size() <= 160))
         && (!('countryGroup' in data) || (data.countryGroup is string && data.countryGroup.size() <= 60))
-        && (!('channel' in data) || data.channel in ['WhatsApp', 'Zalo', 'Phone'])
-        && (!('reconfirmChannel' in data) || data.reconfirmChannel in ['whatsapp_text', 'whatsapp_call', 'phone_call'])
+        && (!('channel' in data) || data.channel in ['WhatsApp', 'Email', 'Zalo', 'Phone'])
+        && (!('reconfirmChannel' in data) || data.reconfirmChannel in ['whatsapp_text', 'whatsapp_call', 'email', 'phone_call'])
         && (!('source' in data) || data.source in [
           'Direct Web', 'WhatsApp Chat', 'Zalo', 'Phone Call', 'Walk-In',
           'Website Inquiry Form', 'Business Partner / OTA', 'Social Media', 'Other'
@@ -441,9 +441,9 @@ service cloud.firestore {
         && (!('address' in data) || (data.address is string && data.address.size() <= 240))
         && data.total is string && data.total.size() <= 40
         && data.status in [
-          'New', 'Pending', 'Reconfirmed', 'Confirmed', 'In Progress / Packed',
+          'Pending', 'Reconfirmed', 'Confirmed', 'In Progress / Packed',
           'Packed / Ready', 'Shipped', 'Completed / Delivered', 'Completed',
-          'Rescheduled', 'Cancelled', 'No-Show', 'lead'
+          'Partial Show', 'Rescheduled', 'Cancelled', 'No-Show', 'lead'
         ]
         && data.visits is number && data.visits >= 1 && data.visits <= 10000
         && data.staffNote is string && data.staffNote.size() <= 500

@@ -507,6 +507,19 @@ export async function fetchBrandMediaFromFirebase(
   }
 }
 
+function normalizeBookingStatus(status: unknown): BookingRecord['status'] {
+  const s = String(status || '').trim();
+  if (!s || s === 'New') return 'Pending';
+  return s as BookingRecord['status'];
+}
+
+function normalizeBookingRecord(raw: BookingRecord): BookingRecord {
+  return {
+    ...raw,
+    status: normalizeBookingStatus(raw.status),
+  };
+}
+
 export async function fetchOwnerBookingsFromFirebase(
   ownerUid: string,
   includeAllForAdmin = false,
@@ -519,7 +532,7 @@ export async function fetchOwnerBookingsFromFirebase(
         ? query(collection(db, 'bookings'), where('brandSlug', '==', brandSlug), limit(100))
         : query(collection(db, 'bookings'), where('ownerUid', '==', ownerUid), limit(100));
     const snap = await getDocs(q);
-    return snap.docs.map((docSnap) => docSnap.data() as BookingRecord);
+    return snap.docs.map((docSnap) => normalizeBookingRecord(docSnap.data() as BookingRecord));
   } catch (error) {
     if (isOfflineFirestoreError(error)) {
       return [];
@@ -574,7 +587,7 @@ export async function fetchGuestBookingsFromFirebase(guestUid: string): Promise<
   try {
     const q = query(collection(db, 'bookings'), where('guestUid', '==', guestUid), limit(50));
     const snap = await getDocs(q);
-    return snap.docs.map((docSnap) => docSnap.data() as BookingRecord);
+    return snap.docs.map((docSnap) => normalizeBookingRecord(docSnap.data() as BookingRecord));
   } catch (error) {
     if (isOfflineFirestoreError(error)) {
       return [];
@@ -609,7 +622,7 @@ export async function fetchBookingByCodeFromFirebase(
   const path = `bookings/${bookingCode}`;
   try {
     const snap = await getDoc(doc(db, 'bookings', bookingCode));
-    return snap.exists() ? (snap.data() as BookingRecord) : null;
+    return snap.exists() ? normalizeBookingRecord(snap.data() as BookingRecord) : null;
   } catch (error) {
     if (isOfflineFirestoreError(error)) {
       return null;
@@ -743,7 +756,7 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
       unitWeight: record.unitWeight ? String(record.unitWeight).slice(0, 60) : undefined,
       address: record.address !== undefined ? String(record.address).slice(0, 240) : undefined,
       total: String(record.total || '0₫').slice(0, 40),
-      status: record.status,
+      status: normalizeBookingStatus(record.status),
       visits: Math.min(10000, Math.max(1, Number(record.visits) || 1)),
       staffNote: String(record.staffNote || '').slice(0, 500),
       assignedStaff: record.assignedStaff
@@ -825,7 +838,7 @@ export async function updateBookingInFirebase(
     if (patch.unitWeight !== undefined) cleanPatch.unitWeight = String(patch.unitWeight).slice(0, 60);
     if (patch.address !== undefined) cleanPatch.address = String(patch.address).slice(0, 240);
     if (patch.total !== undefined) cleanPatch.total = String(patch.total).slice(0, 40);
-    if (patch.status !== undefined) cleanPatch.status = patch.status;
+    if (patch.status !== undefined) cleanPatch.status = normalizeBookingStatus(patch.status);
     if (patch.visits !== undefined) cleanPatch.visits = Math.min(10000, Math.max(1, Number(patch.visits) || 1));
     if (patch.staffNote !== undefined) cleanPatch.staffNote = String(patch.staffNote).slice(0, 500);
     if (patch.unreadForStaff !== undefined) cleanPatch.unreadForStaff = Boolean(patch.unreadForStaff);

@@ -10,13 +10,13 @@ import { PublicReviewVerificationPage } from './components/PublicReviewVerificat
 import { PendingSetupScreen } from './components/storefront/PendingSetupScreen';
 import { WorkspaceAccessDenied } from './components/WorkspaceAccessDenied';
 import { WorkspaceAuthGate } from './components/WorkspaceAuthGate';
-import { createAuditChangeNote } from './services/bookingService';
+import { createAuditChangeNote, formatReconfirmChannelLabel } from './services/bookingService';
 import {
   adminUpdateBrandPublishAndTemplateInFirebase,
   resolveEffectiveBrandDocument,
   saveBrandDocumentPatchToFirebase,
 } from './services/brandService';
-import { createBrandNotification } from './services/chatService';
+import { collectBrandAlertEmails, createBrandNotification } from './services/chatService';
 import {
   buildLocalCustomerUpsert,
   fetchAllCustomersForAdminFromFirebase,
@@ -1081,14 +1081,42 @@ export default function App() {
     syncBookingToCustomerInFirebase(enrichedRecord).catch((err) =>
       console.error('Failed to sync customer profile to Firestore:', err)
     );
+    const brandDoc = cur.brandDocuments?.[enrichedRecord.brandSlug] || ownerProfile.brandDocument || null;
+    const brandName = brandDoc?.businessName || ownerProfile.businessName || enrichedRecord.brandSlug;
+    const isManualEntry =
+      Boolean(enrichedRecord.createdByEmail) ||
+      (enrichedRecord.source !== undefined && enrichedRecord.source !== 'Direct Web');
+
     void createBrandNotification({
       brandSlug: enrichedRecord.brandSlug,
+      brandName,
       ownerUid: enrichedRecord.ownerUid,
+      adminEmails: collectBrandAlertEmails(brandDoc),
       threadId: enrichedRecord.code,
+      bookingCode: enrichedRecord.code,
       guestName: enrichedRecord.guestName,
       guestContact: enrichedRecord.contact,
+      guestEmail: enrichedRecord.guestEmail,
       messagePreview: `${enrichedRecord.type}: ${enrichedRecord.item} (${enrichedRecord.datetime})`,
       type: 'booking_alert',
+      bookingDetails: {
+        mode: enrichedRecord.mode || (enrichedRecord.type === 'Pre-Order' ? 'preorder' : 'booking'),
+        recordType: enrichedRecord.type,
+        status: enrichedRecord.status || 'Pending',
+        item: enrichedRecord.item,
+        datetime: enrichedRecord.datetime,
+        total: enrichedRecord.total,
+        source: enrichedRecord.source || 'Direct Web',
+        sourceCode: enrichedRecord.sourceCode,
+        reconfirmChannel: enrichedRecord.reconfirmChannel
+          ? formatReconfirmChannelLabel(enrichedRecord.reconfirmChannel)
+          : enrichedRecord.channel || 'WhatsApp',
+        guestCount: enrichedRecord.guestCount,
+        address: enrichedRecord.address,
+        fulfillmentMethod: enrichedRecord.fulfillmentMethod,
+        specialRequests: enrichedRecord.preferences || enrichedRecord.staffNote,
+        isManual: isManualEntry,
+      },
     });
   };
 

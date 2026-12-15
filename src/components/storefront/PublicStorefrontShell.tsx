@@ -136,22 +136,22 @@ export function PublicStorefrontShell({
   };
 
   return (
-    <div className="min-h-[100dvh] flex flex-col bg-cream text-espresso">
+    <div className="min-h-[100dvh] flex flex-col bg-cream text-espresso overflow-x-clip">
       {/* Optional Max-1 Pinned Announcement Bar */}
       {topAnnouncement}
 
       {/* Clean Public Consumer Header — Zero SaaS Sidebar / Zero Owner Sign-In */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-champagne/30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <a href="#home" className="flex items-center gap-3 min-w-0">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
+          <a href="#home" className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             {media.logoUrl ? (
               <img
                 src={media.logoUrl}
                 alt={businessName}
-                className="w-10 h-10 rounded-xl object-cover border border-champagne/40 shrink-0"
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-cover border border-champagne/40 shrink-0"
               />
             ) : (
-              <div className="w-10 h-10 rounded-xl bg-espresso text-sunburst flex items-center justify-center font-bold text-sm shrink-0">
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-espresso text-sunburst flex items-center justify-center font-bold text-xs sm:text-sm shrink-0">
                 {businessName.slice(0, 2).toUpperCase()}
               </div>
             )}
@@ -171,7 +171,7 @@ export function PublicStorefrontShell({
             </div>
           </a>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Language Switcher EN | VI | KO | JA */}
             <div
               className="flex items-center border border-champagne/35 rounded-lg bg-cream p-0.5"
@@ -183,7 +183,7 @@ export function PublicStorefrontShell({
                   key={code}
                   type="button"
                   onClick={() => handleLanguageSwitch(code)}
-                  className={`px-2 py-1 rounded text-[11px] font-bold uppercase transition ${
+                  className={`px-1.5 sm:px-2 py-1 rounded text-[11px] font-bold uppercase transition ${
                     activeLang === code
                       ? 'bg-espresso text-white'
                       : 'text-slate hover:text-espresso'
@@ -244,10 +244,10 @@ export function PublicStorefrontShell({
       </header>
 
       {/* Main Content Area — Desktop >=1024px: 62% / 38% Sticky Right Card */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-6 pb-24 lg:pb-14">
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,62%)_minmax(0,38%)] gap-8 items-start">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 pt-5 sm:pt-6 pb-24 lg:pb-14">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,62%)_minmax(0,38%)] gap-6 lg:gap-8 items-start">
           <div className="min-w-0 space-y-10">{leftContent}</div>
-          <aside id="book" className="min-w-0 scroll-mt-28 lg:sticky lg:top-[116px]">
+          <aside id="book" className="w-full min-w-0 scroll-mt-28 lg:sticky lg:top-[116px]">
             {rightStickyCard}
           </aside>
         </div>

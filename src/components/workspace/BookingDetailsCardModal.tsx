@@ -64,18 +64,17 @@ interface BookingDetailsCardModalProps {
 }
 
 const SERVICE_STATUSES: BookingStatus[] = [
-  'New',
   'Pending',
   'Confirmed',
   'Reconfirmed',
   'Rescheduled',
+  'Partial Show',
   'Completed',
   'No-Show',
   'Cancelled',
 ];
 
 const PREORDER_STATUSES: BookingStatus[] = [
-  'New',
   'Pending',
   'Confirmed',
   'In Progress / Packed',
@@ -180,7 +179,7 @@ export function BookingDetailsCardModal({
       booking.code,
       {
         archived: nextArchived,
-        status: nextArchived && booking.status === 'New' ? 'Cancelled' : booking.status,
+        status: nextArchived && booking.status === 'Pending' ? 'Cancelled' : booking.status,
       },
       label,
       nextArchived ? 'archived' : 'restored'

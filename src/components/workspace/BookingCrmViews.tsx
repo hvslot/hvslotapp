@@ -18,10 +18,15 @@ import {
 } from '../../services/bookingService';
 import type { BookingRecord, BookingStatus } from '../../types/hvslot';
 
-export type ServiceFilterTab = 'ALL' | 'New' | 'Pending' | 'Confirmed' | 'Completed' | 'Cancelled';
+export type ServiceFilterTab =
+  | 'ALL'
+  | 'Pending'
+  | 'Confirmed'
+  | 'Partial Show'
+  | 'Completed'
+  | 'Cancelled';
 export type PreOrderFilterTab =
   | 'ALL'
-  | 'New'
   | 'Pending'
   | 'Confirmed'
   | 'PACKED_OR_SHIPPED'
@@ -41,9 +46,9 @@ interface ServiceBookingsListViewProps {
 
 const SERVICE_FILTER_TABS: { id: ServiceFilterTab; label: string }[] = [
   { id: 'ALL', label: 'All' },
-  { id: 'New', label: 'New' },
   { id: 'Pending', label: 'Pending' },
   { id: 'Confirmed', label: 'Confirmed' },
+  { id: 'Partial Show', label: 'Partial Show' },
   { id: 'Completed', label: 'Completed' },
   { id: 'Cancelled', label: 'Cancelled / No-Show' },
 ];
@@ -112,8 +117,7 @@ export function ServiceBookingsListView({
         <div className="grid grid-cols-1 gap-2.5">
           {sorted.map((b) => {
             const { dateLabel, timeLabel } = splitBookingDateTime(b.datetime);
-            const isHighlighted =
-              b.status === 'New' || b.status === 'Pending' || b.unreadForStaff;
+            const isHighlighted = b.status === 'Pending' || b.unreadForStaff;
             const channelLabel = formatReconfirmChannelLabel(b.reconfirmChannel);
             const assignedDisplay = [b.assignedStaff, b.therapistOrRoom || b.assignedStationOrTable]
               .filter(Boolean)
@@ -156,7 +160,7 @@ export function ServiceBookingsListView({
                         {b.sourceCode}
                       </span>
                     )}
-                    {b.unreadForStaff && b.status !== 'New' && (
+                    {b.unreadForStaff && (
                       <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-espresso text-sunburst">
                         Unread
                       </span>
@@ -237,7 +241,6 @@ interface PreOrdersListViewProps {
 
 const PREORDER_FILTER_TABS: { id: PreOrderFilterTab; label: string }[] = [
   { id: 'ALL', label: 'All' },
-  { id: 'New', label: 'New' },
   { id: 'Pending', label: 'Pending' },
   { id: 'Confirmed', label: 'Confirmed' },
   { id: 'PACKED_OR_SHIPPED', label: 'Packed / Shipped' },
@@ -311,7 +314,7 @@ export function PreOrdersListView({
             const { dateLabel, timeLabel } = splitBookingDateTime(b.datetime);
             const fulfillment = deriveFulfillmentBadge(b);
             const isHighlighted =
-              b.status === 'New' || b.status === 'Pending' || b.status === 'lead' || b.unreadForStaff;
+              b.status === 'Pending' || b.status === 'lead' || b.unreadForStaff;
             const paymentTag = /custom quote/i.test(b.total)
               ? b.total
               : `${b.total} • COD`;
@@ -356,7 +359,7 @@ export function PreOrdersListView({
                         {b.sourceCode}
                       </span>
                     )}
-                    {b.unreadForStaff && b.status !== 'New' && (
+                    {b.unreadForStaff && (
                       <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-espresso text-sunburst">
                         Unread
                       </span>

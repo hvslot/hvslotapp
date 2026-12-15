@@ -99,6 +99,7 @@ export function GoodsPreOrderFlow({
   const [email, setEmail] = useState(
     session?.role === 'guest' ? session.email || '' : prefill?.email || ''
   );
+  const [confirmChannel, setConfirmChannel] = useState<'WhatsApp' | 'Email' | 'Phone'>('WhatsApp');
   const [password, setPassword] = useState('');
   const [step1Error, setStep1Error] = useState('');
   const [step3Error, setStep3Error] = useState('');
@@ -176,7 +177,11 @@ export function GoodsPreOrderFlow({
         return;
       }
       if (phone.trim().replace(/\s+/g, '').length < 6) {
-        setStep3Error('Please enter a valid WhatsApp / Zalo / Phone number (at least 6 characters).');
+        setStep3Error('Please enter a valid WhatsApp / Phone number (at least 6 characters).');
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+        setStep3Error('Please enter a valid Email address (required for pre-orders).');
         return;
       }
 
@@ -184,10 +189,6 @@ export function GoodsPreOrderFlow({
         session?.role === 'guest' ? session.uid : undefined;
 
       if (!session && orderAccountMode === 'signup') {
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-          setStep3Error('Please enter a valid Email address to create a guest account.');
-          return;
-        }
         if (password.length < 6) {
           setStep3Error('Password must be at least 6 characters.');
           return;
@@ -248,6 +249,15 @@ export function GoodsPreOrderFlow({
           guestUid: resolvedGuestUid,
           guestName: name.trim(),
           contact: phone.trim(),
+          guestEmail: email.trim(),
+          channel: confirmChannel,
+          reconfirmChannel:
+            confirmChannel === 'Email'
+              ? 'email'
+              : confirmChannel === 'Phone'
+                ? 'phone_call'
+                : 'whatsapp_text',
+          mode: 'preorder',
           type: 'Pre-Order',
           item: itemSummary,
           options: modeLabel,
@@ -676,7 +686,7 @@ export function GoodsPreOrderFlow({
                   </p>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-2.5">
                   {[
                     { id: 'local', title: 'Local Delivery', sub: 'Courier COD' },
                     { id: 'shipping', title: 'Shipping', sub: 'Insulated Pack' },
@@ -945,9 +955,27 @@ export function GoodsPreOrderFlow({
                     </div>
                   )}
 
-                  <label className="text-xs font-bold text-espresso block">
-                    Recipient Contact {!session && orderAccountMode === 'guest' ? '(No Sign-Up Needed)' : ''}
-                  </label>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-espresso">
+                      Recipient Contact {!session && orderAccountMode === 'guest' ? '(No Sign-Up Needed)' : ''}
+                    </label>
+                    <div className="inline-flex bg-cream border border-champagne/35 rounded-lg p-0.5 gap-0.5">
+                      {(['WhatsApp', 'Email', 'Phone'] as const).map((ch) => (
+                        <button
+                          key={ch}
+                          type="button"
+                          onClick={() => setConfirmChannel(ch)}
+                          className={`px-2 py-0.5 text-[11px] rounded-md transition ${
+                            confirmChannel === ch
+                              ? 'bg-sunburst font-bold text-espresso'
+                              : 'text-slate font-semibold'
+                          }`}
+                        >
+                          {ch}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <input
                     type="text"
                     value={name}
@@ -959,26 +987,31 @@ export function GoodsPreOrderFlow({
                     type="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    placeholder="WhatsApp / Zalo / Phone *"
+                    placeholder="WhatsApp / Phone *"
                     className="w-full h-12 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
                   />
+                  <div>
+                    <label htmlFor="gds-email" className="text-xs font-bold text-espresso block mb-1">
+                      Email <span className="text-champagne">*</span>
+                    </label>
+                    <input
+                      id="gds-email"
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="Email Address *"
+                      className="w-full h-12 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+                    />
+                  </div>
                   {!session && orderAccountMode === 'signup' && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <input
-                        type="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="Email Address *"
-                        className="w-full h-12 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
-                      />
-                      <input
-                        type="password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Password (min 6 chars) *"
-                        className="w-full h-12 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
-                      />
-                    </div>
+                    <input
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Password (min 6 chars) *"
+                      className="w-full h-12 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+                    />
                   )}
                   {step3Error && (
                     <p className="text-xs font-semibold text-espresso bg-sunburst/30 border border-champagne rounded-xl px-3 py-2">

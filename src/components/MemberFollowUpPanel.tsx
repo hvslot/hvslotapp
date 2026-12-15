@@ -301,7 +301,7 @@ export function MemberFollowUpPanel({
       } else {
         const id = buildFollowUpDocId(b.brandSlug, b.guestUid || b.contact || b.guestName);
         const derivedStatus: FollowUpStatus =
-          b.status === 'Pending' || b.status === 'New'
+          b.status === 'Pending'
             ? 'To Follow Up'
             : b.status === 'Completed' || b.status === 'Completed / Delivered'
               ? 'Completed'

@@ -158,10 +158,10 @@ interface BusinessDashboardProps {
 }
 
 const STATUS_STYLES: Record<BookingStatus, string> = {
-  New: 'bg-sunburst/60 text-espresso border-[#C89D44]',
-  Pending: 'bg-cream text-champagne border-champagne',
+  Pending: 'bg-sunburst/60 text-espresso border-[#C89D44]',
   Reconfirmed: 'bg-sunburst/25 text-espresso border-champagne',
   Confirmed: 'bg-sunburst/45 text-espresso border-champagne/70',
+  'Partial Show': 'bg-amber-100 text-amber-950 border-amber-400',
   'In Progress / Packed': 'bg-[#F6EBD2] text-[#2E1F14] border-[#C89D44]',
   'Packed / Ready': 'bg-[#F6EBD2] text-[#2E1F14] border-[#C89D44]',
   Shipped: 'bg-espresso text-sunburst border-espresso',

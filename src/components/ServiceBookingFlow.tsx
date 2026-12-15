@@ -75,7 +75,7 @@ export function ServiceBookingFlow({
   const [seatingPref, setSeatingPref] = useState('Indoor AC');
   const [dateIdx, setDateIdx] = useState(0);
   const [slotTime, setSlotTime] = useState(presetSlot || '14:30');
-  const [channel, setChannel] = useState<'WhatsApp' | 'Zalo' | 'Phone'>('WhatsApp');
+  const [channel, setChannel] = useState<'WhatsApp' | 'Email' | 'Phone'>('WhatsApp');
   const [bookingAccountMode, setBookingAccountMode] = useState<'guest' | 'signup'>('guest');
   const [guestName, setGuestName] = useState(
     session?.role === 'guest' ? session.name : prefill?.name || ''
@@ -161,11 +161,18 @@ export function ServiceBookingFlow({
       return;
     }
     if (!guestName.trim() || !guestPhone.trim()) {
-      setFormError('Please enter your Full Name and WhatsApp / Zalo / Phone.');
+      setFormError('Please enter your Full Name and WhatsApp / Phone.');
       return;
     }
     if (guestPhone.trim().replace(/\s+/g, '').length < 6) {
-      setFormError('Please enter a valid WhatsApp / Zalo / Phone number (at least 6 characters).');
+      setFormError('Please enter a valid WhatsApp / Phone number (at least 6 characters).');
+      return;
+    }
+    if (
+      (channel === 'Email' || guestEmail.trim().length > 0) &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guestEmail.trim())
+    ) {
+      setFormError('Please enter a valid Email address.');
       return;
     }
 
@@ -226,16 +233,24 @@ export function ServiceBookingFlow({
         guestUid: resolvedGuestUid,
         guestName: guestName.trim(),
         contact: guestPhone.trim(),
+        guestEmail: guestEmail.trim() || undefined,
         channel,
+        reconfirmChannel:
+          channel === 'Email'
+            ? 'email'
+            : channel === 'Phone'
+              ? 'phone_call'
+              : 'whatsapp_text',
+        mode: 'booking',
         type: 'Service',
         item: `${selectedService.name} (${totals.duration} min)`,
         options: allOptions,
         datetime: whenStr,
         total: totalStr,
-        status: 'Confirmed',
+        status: 'Pending',
         visits: priorVisits + 1,
         staffNote: guestNotes.trim(),
-        unreadForStaff: Boolean(guestNotes.trim() || uploadedAttachments.length > 0),
+        unreadForStaff: true,
         messages: guestNotes.trim()
           ? [{ sender: 'guest', text: `Booking note: ${guestNotes.trim()}`, time: nowTime() }]
           : [],
@@ -711,7 +726,7 @@ export function ServiceBookingFlow({
                   {SLOT_GROUPS.map((group) => (
                     <div key={group.title} className="space-y-2">
                       <div className="text-xs font-bold text-slate">{group.title}</div>
-                      <div className="grid grid-cols-4 gap-2">
+                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                         {group.times.map((t) => {
                           const isBooked = liveBookedTimes.has(t);
                           const isSelected = effectiveSlot === t && !isBooked;
@@ -830,12 +845,12 @@ export function ServiceBookingFlow({
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                       <label htmlFor="svc-phone" className="text-xs font-bold text-espresso">
-                        WhatsApp / Zalo / Phone <span className="text-champagne">*</span>
+                        WhatsApp / Phone <span className="text-champagne">*</span>
                       </label>
                       <div className="inline-flex bg-cream border border-champagne/35 rounded-lg p-0.5 gap-0.5">
-                        {(['WhatsApp', 'Zalo', 'Phone'] as const).map((ch) => (
+                        {(['WhatsApp', 'Email', 'Phone'] as const).map((ch) => (
                           <button
                             key={ch}
                             type="button"
@@ -864,10 +879,10 @@ export function ServiceBookingFlow({
                   <div>
                     <label htmlFor="svc-email" className="text-xs font-bold text-espresso block mb-1.5">
                       Email{' '}
-                      {!session && bookingAccountMode === 'signup' ? (
+                      {(!session && bookingAccountMode === 'signup') || channel === 'Email' ? (
                         <span className="text-champagne">*</span>
                       ) : (
-                        <span className="text-slate font-normal">(Optional, for copy)</span>
+                        <span className="text-slate font-normal">(Optional)</span>
                       )}
                     </label>
                     <input

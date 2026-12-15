@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   Bell,
   BellRing,
   CheckCircle2,
@@ -16,6 +17,11 @@ import {
   requestBrowserAndHomeScreenAlerts,
   triggerSystemAlert,
 } from '../../services/alertService';
+import {
+  fetchEmailAlertStatus,
+  sendTestEmailAlert,
+  type EmailAlertStatusResponse,
+} from '../../services/chatService';
 
 interface InstantAlertsSetupCardProps {
   brandSlug?: string;
@@ -48,10 +54,19 @@ export function InstantAlertsSetupCard({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [emailsInput, setEmailsInput] = useState(() => (notifyEmails || []).join(', '));
   const [savingEmails, setSavingEmails] = useState(false);
+  const [emailStatus, setEmailStatus] = useState<EmailAlertStatusResponse | null>(null);
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
 
   useEffect(() => {
     setIosGuideNeeded(isIosSafariWithoutPwa());
     setStandalonePwa(isRunningStandalonePwa());
+    let active = true;
+    void fetchEmailAlertStatus().then((st) => {
+      if (active) setEmailStatus(st);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -67,9 +82,13 @@ export function InstantAlertsSetupCard({
       if (next === 'granted') {
         setFeedback('Browser & Home Screen alerts are now active.');
       } else if (next === 'denied') {
-        setFeedback('Notifications are blocked in your browser site settings. Allow notifications for this site and reload.');
+        setFeedback(
+          'Notifications are blocked in your browser site settings. Allow notifications for this site and reload.'
+        );
       } else if (next === 'unsupported') {
-        setFeedback('This browser requires adding HVSlot to your Home Screen before enabling alerts.');
+        setFeedback(
+          'This browser requires adding HVSlot to your Home Screen before enabling alerts.'
+        );
       } else {
         setFeedback('Notification prompt dismissed. Tap Enable Alerts whenever ready.');
       }
@@ -91,13 +110,33 @@ export function InstantAlertsSetupCard({
         : '/';
     await triggerSystemAlert({
       id: `manual-test-${Date.now()}`,
-      title: `New Live Chat — ${brandName}`,
-      body: 'Test notification: tap to jump straight to the Live Chat Inbox.',
+      title: `New Booking / Live Chat — ${brandName}`,
+      body: 'Test notification: tap to jump straight to your HVSlot workspace.',
       url: targetUrl,
       tag: `hvslot-test-${brandSlug || 'admin'}`,
       soundEnabled,
     });
-    setFeedback('Test alert dispatched.');
+    setFeedback('Test browser alert dispatched.');
+  };
+
+  const handleSendTestEmail = async () => {
+    setSendingTestEmail(true);
+    setFeedback(null);
+    try {
+      const res = await sendTestEmailAlert(brandSlug || 'henryvoselects', brandName);
+      if (res.delivered) {
+        setFeedback(
+          `Test alert email sent via ${res.provider || 'Email'} to ${res.recipientCount} verified recipient(s) (including Root Admin) ✓`
+        );
+      } else {
+        setFeedback(
+          res.reason ||
+            'Email delivery needs a provider secret (RESEND_API_KEY or SMTP_USER + SMTP_PASS) in Settings → Secrets.'
+        );
+      }
+    } finally {
+      setSendingTestEmail(false);
+    }
   };
 
   const handleSaveEmails = async (e: React.FormEvent) => {
@@ -145,7 +184,7 @@ export function InstantAlertsSetupCard({
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 text-sm font-bold text-espresso">
               <BellRing className="w-4 h-4 text-champagne shrink-0" />
-              <span>Instant Chat &amp; Booking Alerts Setup</span>
+              <span>Instant Booking, Pre-Order &amp; Chat Alerts</span>
             </span>
             <span
               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold uppercase tracking-wide ${
@@ -159,10 +198,30 @@ export function InstantAlertsSetupCard({
               )}
               <span>{statusLabel}</span>
             </span>
+            {emailStatus && (
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold uppercase tracking-wide ${
+                  emailStatus.configured
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-amber-50 border-amber-300 text-amber-900'
+                }`}
+              >
+                {emailStatus.configured ? (
+                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                ) : (
+                  <AlertCircle className="w-3 h-3 text-amber-700" />
+                )}
+                <span>
+                  {emailStatus.configured
+                    ? `Email Active (${emailStatus.provider})`
+                    : 'Email Secret Needed'}
+                </span>
+              </span>
+            )}
           </div>
           <p className="text-xs text-slate leading-relaxed">
-            Receive real-time desktop, mobile Home Screen badge, sound chime, and email alerts
-            whenever a visitor sends a message or requests human staff.
+            Receive instant email, desktop, mobile Home Screen, and sound alerts for every new
+            service booking, pre-order, global inquiry, manual entry, and live chat message.
           </p>
         </div>
 
@@ -175,9 +234,7 @@ export function InstantAlertsSetupCard({
               className="px-3.5 min-h-[38px] rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition disabled:opacity-60"
             >
               <Bell className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {busy ? 'Enabling...' : 'Enable Browser & Home Screen Alerts'}
-              </span>
+              <span>{busy ? 'Enabling...' : 'Enable Browser & Home Screen Alerts'}</span>
             </button>
           )}
 
@@ -187,7 +244,17 @@ export function InstantAlertsSetupCard({
             className="px-3 min-h-[38px] rounded-xl bg-white border border-champagne/60 hover:border-champagne text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition"
           >
             <Send className="w-3.5 h-3.5 text-champagne shrink-0" />
-            <span>Send Test Alert</span>
+            <span>Test Browser Alert</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={sendingTestEmail}
+            onClick={() => void handleSendTestEmail()}
+            className="px-3 min-h-[38px] rounded-xl bg-white border border-champagne/60 hover:border-champagne text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition disabled:opacity-60"
+          >
+            <Mail className="w-3.5 h-3.5 text-champagne shrink-0" />
+            <span>{sendingTestEmail ? 'Sending Email...' : 'Send Test Email'}</span>
           </button>
 
           <button
@@ -209,17 +276,45 @@ export function InstantAlertsSetupCard({
         </div>
       </div>
 
+      {emailStatus && !emailStatus.configured && (
+        <div className="rounded-xl bg-amber-50/90 border border-amber-300 px-3.5 py-2.5 text-xs text-amber-950 flex items-start gap-2.5">
+          <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <div className="leading-relaxed">
+            <strong>Activate instant email delivery:</strong> Add either{' '}
+            <code className="px-1 py-0.5 rounded bg-white border border-amber-200 font-mono text-[11px]">
+              RESEND_API_KEY
+            </code>{' '}
+            or Gmail{' '}
+            <code className="px-1 py-0.5 rounded bg-white border border-amber-200 font-mono text-[11px]">
+              SMTP_USER
+            </code>{' '}
+            +{' '}
+            <code className="px-1 py-0.5 rounded bg-white border border-amber-200 font-mono text-[11px]">
+              SMTP_PASS
+            </code>{' '}
+            (16-character Google App Password) in <strong>Settings → Secrets</strong>. Once saved,
+            every new booking, pre-order, inquiry, manual entry, and live chat message emails your
+            brand recipients and Root Admin ({emailStatus.rootAdminEmail}) automatically.
+          </div>
+        </div>
+      )}
+
       {iosGuideNeeded && (
         <div className="rounded-xl bg-white border border-champagne/55 px-3.5 py-2.5 text-xs text-espresso flex items-start gap-2.5">
           <Smartphone className="w-4 h-4 text-champagne shrink-0 mt-0.5" />
           <div className="space-y-0.5 leading-relaxed">
             <div className="font-bold">iPhone / iPad Home Screen Alerts Guide (2 steps)</div>
             <div className="text-slate">
-              1. Tap <span className="inline-flex items-center gap-0.5 font-bold text-espresso">Share (<Share className="w-3 h-3 inline" />)</span> in Safari →{' '}
+              1. Tap{' '}
+              <span className="inline-flex items-center gap-0.5 font-bold text-espresso">
+                Share (<Share className="w-3 h-3 inline" />)
+              </span>{' '}
+              in Safari →{' '}
               <strong className="text-espresso">&ldquo;Add to Home Screen&rdquo;</strong>.
               <br />
               2. Open <strong className="text-espresso">HVSlot</strong> from your Home Screen and
-              tap <strong className="text-espresso">Enable Browser &amp; Home Screen Alerts</strong>.
+              tap <strong className="text-espresso">Enable Browser &amp; Home Screen Alerts</strong>
+              .
             </div>
           </div>
         </div>
@@ -230,12 +325,12 @@ export function InstantAlertsSetupCard({
           onSubmit={(e) => void handleSaveEmails(e)}
           className="pt-2 border-t border-champagne/25 flex flex-col sm:flex-row sm:items-end gap-2"
         >
-          <div className="flex-1">
+          <div className="flex-1 min-w-0">
             <label
               htmlFor="alert-notify-emails"
               className="text-[11px] font-bold text-espresso flex items-center gap-1 mb-1"
             >
-              <Mail className="w-3.5 h-3.5 text-champagne" />
+              <Mail className="w-3.5 h-3.5 text-champagne shrink-0" />
               <span>Instant Email Alert Recipients (Root Admin always included)</span>
             </label>
             <input
@@ -268,3 +363,4 @@ export function InstantAlertsSetupCard({
     </div>
   );
 }
+

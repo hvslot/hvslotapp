@@ -66,18 +66,17 @@ interface PostBookingCrmPanelProps {
 }
 
 const SERVICE_CARD_STATUSES: BookingStatus[] = [
-  'New',
   'Pending',
   'Confirmed',
   'Reconfirmed',
   'Rescheduled',
+  'Partial Show',
   'Completed',
   'No-Show',
   'Cancelled',
 ];
 
 const PREORDER_CARD_STATUSES: BookingStatus[] = [
-  'New',
   'Pending',
   'Confirmed',
   'In Progress / Packed',
@@ -172,9 +171,11 @@ export function PostBookingCrmPanel({
     isService ? 'service booking' : 'pre-order'
   } ${booking.code} (${booking.item}) for ${booking.datetime}. Reply YES to reconfirm!`;
   const reconfirmActionHref =
-    booking.reconfirmChannel === 'phone_call'
-      ? buildTelUrl(booking.contact)
-      : buildWhatsAppReconfirmUrl(booking.contact, reconfirmMessage);
+    booking.reconfirmChannel === 'email' && booking.guestEmail
+      ? `mailto:${booking.guestEmail}?subject=${encodeURIComponent(`${business.businessName} · Confirmation ${booking.code}`)}&body=${encodeURIComponent(reconfirmMessage)}`
+      : booking.reconfirmChannel === 'phone_call'
+        ? buildTelUrl(booking.contact)
+        : buildWhatsAppReconfirmUrl(booking.contact, reconfirmMessage);
 
   const reconfirmQrUrl = buildBookingReconfirmQrUrl(business.brand, booking.code);
   const reviewUrl = buildBrandReviewUrl(business.brand, booking.code);
@@ -299,7 +300,7 @@ export function PostBookingCrmPanel({
   };
 
   const handleReconfirmTrigger = () => {
-    if (booking.status === 'New' || booking.status === 'Pending' || booking.status === 'lead') {
+    if (booking.status === 'Pending' || booking.status === 'lead') {
       onUpdateStatus(booking.code, 'Confirmed');
     }
   };
@@ -420,12 +421,18 @@ export function PostBookingCrmPanel({
         <div className="no-print flex flex-wrap items-center gap-2">
           <a
             href={reconfirmActionHref}
-            target={booking.reconfirmChannel === 'phone_call' ? undefined : '_blank'}
+            target={
+              booking.reconfirmChannel === 'phone_call' || booking.reconfirmChannel === 'email'
+                ? undefined
+                : '_blank'
+            }
             rel="noopener noreferrer"
             onClick={handleReconfirmTrigger}
             className="flex-1 min-w-[200px] min-h-[42px] px-3.5 rounded-xl bg-sunburst hover:brightness-95 text-[#2E1F14] font-bold text-xs inline-flex items-center justify-center gap-1.5 transition shadow-xs"
           >
-            {booking.reconfirmChannel === 'phone_call' ? (
+            {booking.reconfirmChannel === 'email' ? (
+              <Mail className="w-3.5 h-3.5 shrink-0" />
+            ) : booking.reconfirmChannel === 'phone_call' ? (
               <Phone className="w-3.5 h-3.5 shrink-0" />
             ) : (
               <MessageCircle className="w-3.5 h-3.5 shrink-0" />

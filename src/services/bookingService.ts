@@ -17,15 +17,16 @@ export {
 
 export function reconfirmChannelToLegacy(
   channel?: ReconfirmChannel
-): 'WhatsApp' | 'Zalo' | 'Phone' {
+): 'WhatsApp' | 'Email' | 'Zalo' | 'Phone' {
+  if (channel === 'email') return 'Email';
   if (channel === 'phone_call') return 'Phone';
   return 'WhatsApp';
 }
 
 export function formatReconfirmChannelLabel(channel?: ReconfirmChannel): string {
-  if (channel === 'whatsapp_call') return 'WhatsApp Call';
-  if (channel === 'phone_call') return 'Phone Call';
-  return 'WhatsApp Text';
+  if (channel === 'email') return 'Email';
+  if (channel === 'phone_call') return 'Phone';
+  return 'WhatsApp';
 }
 
 export function isServiceBookingRecord(booking: Pick<BookingRecord, 'mode' | 'type'>): boolean {
@@ -171,6 +172,7 @@ export function buildFrontDeskSummaryText(params: {
     booking.options ? `Options: ${booking.options}` : '',
     `Staff / Room / Table: ${assignedDisplay}`,
     `Guest: ${booking.guestName} (${booking.contact}) • ${formatReconfirmChannelLabel(booking.reconfirmChannel)}`,
+    booking.guestEmail ? `Email: ${booking.guestEmail}` : '',
     `Reminders & Notes: ${reminders}`,
   ]
     .filter(Boolean)
@@ -197,6 +199,7 @@ export function buildVendorSummaryText(params: {
     booking.options ? `Options: ${booking.options}` : '',
     `Location / Delivery: ${booking.address || deriveFulfillmentBadge(booking)}`,
     `Guest: ${booking.guestName} (${booking.contact}) • ${formatReconfirmChannelLabel(booking.reconfirmChannel)}`,
+    booking.guestEmail ? `Email: ${booking.guestEmail}` : '',
     `Prep / Packing Reminders: ${packingNotes}`,
     `Assigned: ${booking.assignedStaff || 'Unassigned'}`,
   ]

@@ -94,9 +94,13 @@ export interface StorefrontCopy {
     guestNamePlaceholder: string;
     contactLabel: string;
     contactPlaceholder: string;
+    emailLabel: string;
+    emailOptionalHint: string;
+    emailPlaceholder: string;
     reconfirmLabel: string;
     channelWaText: string;
     channelWaCall: string;
+    channelEmail: string;
     channelPhoneCall: string;
     addressLabel: string;
     addressPlaceholder: string;
@@ -109,6 +113,7 @@ export interface StorefrontCopy {
     submitInquiry: string;
     submitting: string;
     errMissingContact: string;
+    errInvalidEmail: string;
     errEmptyCart: string;
     errMissingAddress: string;
     receiptTitle: string;
@@ -292,10 +297,14 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
       guestNamePlaceholder: 'Full name',
       contactLabel: 'WhatsApp / Phone',
       contactPlaceholder: '+84 90... or international #',
-      reconfirmLabel: 'Reconfirm via',
-      channelWaText: 'WhatsApp Text',
-      channelWaCall: 'WhatsApp Call',
-      channelPhoneCall: 'Phone Call',
+      emailLabel: 'Email',
+      emailOptionalHint: 'Optional',
+      emailPlaceholder: 'name@example.com',
+      reconfirmLabel: 'Confirmation via',
+      channelWaText: 'WhatsApp',
+      channelWaCall: 'WhatsApp',
+      channelEmail: 'Email',
+      channelPhoneCall: 'Phone',
       addressLabel: 'Delivery Street, Ward & City',
       addressPlaceholder: 'House #, street, ward, district/city',
       addNoteToggle: '+ Add note or special preference',
@@ -307,6 +316,7 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
       submitInquiry: 'Send Direct Inquiry',
       submitting: 'Confirming...',
       errMissingContact: 'Please enter your name and WhatsApp / phone number.',
+      errInvalidEmail: 'Please enter a valid email address.',
       errEmptyCart: 'Please select at least one service or item first.',
       errMissingAddress: 'Please enter a delivery address for courier / global delivery.',
       receiptTitle: 'Booking Reference Saved',
@@ -406,7 +416,7 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
         bookingPolicyTitle: 'Booking & Pre-Order Policy',
         bookingPolicyBody: [
           'Standard appointments and Vietnam domestic COD pre-orders require 0₫ online deposit.',
-          'After submission, you receive an instant HVS-XXXXXX reference code and our team reconfirms through your chosen channel (WhatsApp Text, WhatsApp Call, or Phone Call).',
+          'After submission, you receive an instant HVS-XXXXXX reference code and our team reconfirms through your chosen channel (WhatsApp, Email, or Phone).',
           'For groups of 5+ or custom cross-border sourcing, our team will verify exact timing and freight details with you directly.',
         ],
         cancellationTitle: 'Cancellation & Refund Policy',
@@ -514,10 +524,14 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
       guestNamePlaceholder: 'Nhập tên của bạn',
       contactLabel: 'WhatsApp / Số Điện Thoại',
       contactPlaceholder: '+84 90... hoặc số quốc tế',
+      emailLabel: 'Email',
+      emailOptionalHint: 'Không bắt buộc',
+      emailPlaceholder: 'name@example.com',
       reconfirmLabel: 'Xác nhận qua',
-      channelWaText: 'Nhắn WhatsApp',
-      channelWaCall: 'Gọi WhatsApp',
-      channelPhoneCall: 'Gọi Điện Thoại',
+      channelWaText: 'WhatsApp',
+      channelWaCall: 'WhatsApp',
+      channelEmail: 'Email',
+      channelPhoneCall: 'Điện thoại',
       addressLabel: 'Địa Chỉ Nhận Hàng',
       addressPlaceholder: 'Số nhà, đường, phường/xã, quận/huyện, thành phố',
       addNoteToggle: '+ Thêm ghi chú hoặc yêu cầu riêng',
@@ -529,6 +543,7 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
       submitInquiry: 'Gửi Yêu Cầu Tư Vấn',
       submitting: 'Đang gửi...',
       errMissingContact: 'Vui lòng nhập họ tên và số WhatsApp / điện thoại.',
+      errInvalidEmail: 'Vui lòng nhập địa chỉ email hợp lệ.',
       errEmptyCart: 'Vui lòng chọn ít nhất một dịch vụ hoặc sản phẩm.',
       errMissingAddress: 'Vui lòng nhập địa chỉ giao hàng.',
       receiptTitle: 'Đã Lưu Mã Đặt Chỗ',
@@ -627,7 +642,7 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
         bookingPolicyTitle: 'Chính Sách Đặt Lịch & Đặt Trước',
         bookingPolicyBody: [
           'Lịch hẹn cá nhân/nhóm nhỏ và đơn hàng COD nội địa Việt Nam đều không yêu cầu đặt cọc online.',
-          'Ngay sau khi gửi, bạn nhận được mã HVS-XXXXXX và nhân viên sẽ xác nhận lại qua kênh bạn chọn (Nhắn WhatsApp, Gọi WhatsApp hoặc Gọi Điện).',
+          'Ngay sau khi gửi, bạn nhận được mã HVS-XXXXXX và nhân viên sẽ xác nhận lại qua kênh bạn chọn (WhatsApp, Email hoặc Điện thoại).',
         ],
         cancellationTitle: 'Chính Sách Hủy Lịch & Đổi Trả',
         cancellationBody: [
@@ -733,10 +748,14 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
       guestNamePlaceholder: '예약자 성함',
       contactLabel: 'WhatsApp / 전화번호',
       contactPlaceholder: '+84 또는 +82 번호 입력',
-      reconfirmLabel: '재확인 방법',
-      channelWaText: 'WhatsApp 메시지',
-      channelWaCall: 'WhatsApp 통화',
-      channelPhoneCall: '일반 전화',
+      emailLabel: '이메일',
+      emailOptionalHint: '선택 사항',
+      emailPlaceholder: 'name@example.com',
+      reconfirmLabel: '확정 안내 채널',
+      channelWaText: 'WhatsApp',
+      channelWaCall: 'WhatsApp',
+      channelEmail: '이메일',
+      channelPhoneCall: '전화',
       addressLabel: '배송지 주소',
       addressPlaceholder: '상세 주소, 구/군, 도시',
       addNoteToggle: '+ 요청사항 또는 메모 추가',
@@ -748,6 +767,7 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
       submitInquiry: '직접 문의 보내기',
       submitting: '전송 중...',
       errMissingContact: '성함과 WhatsApp / 전화번호를 입력해 주세요.',
+      errInvalidEmail: '유효한 이메일 주소를 입력해 주세요.',
       errEmptyCart: '최소 한 개 이상의 서비스나 상품을 선택해 주세요.',
       errMissingAddress: '배송 주소를 입력해 주세요.',
       receiptTitle: '예약 번호가 발급되었습니다',
@@ -950,10 +970,14 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
       guestNamePlaceholder: 'お名前をご入力',
       contactLabel: 'WhatsApp / 電話番号',
       contactPlaceholder: '+84 または +81 番号',
+      emailLabel: 'メールアドレス',
+      emailOptionalHint: '任意',
+      emailPlaceholder: 'name@example.com',
       reconfirmLabel: '確定連絡方法',
-      channelWaText: 'WhatsApp メッセージ',
-      channelWaCall: 'WhatsApp 通話',
-      channelPhoneCall: '電話連絡',
+      channelWaText: 'WhatsApp',
+      channelWaCall: 'WhatsApp',
+      channelEmail: 'メール',
+      channelPhoneCall: '電話',
       addressLabel: 'お届け先住所',
       addressPlaceholder: '番地・通り名・区・都市',
       addNoteToggle: '+ 要望・メモを追加する',
@@ -965,6 +989,7 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
       submitInquiry: '相談を送信する',
       submitting: '送信中...',
       errMissingContact: 'お名前とWhatsApp・電話番号をご入力ください。',
+      errInvalidEmail: '有効なメールアドレスをご入力ください。',
       errEmptyCart: 'サービスまたは商品を1つ以上選択してください。',
       errMissingAddress: '配送先住所をご入力ください。',
       receiptTitle: '予約番号が発行されました',

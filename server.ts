@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { GoogleGenAI, Type } from '@google/genai';
+import nodemailer from 'nodemailer';
 
 const PORT = Number(process.env.PORT || 3000);
 const UPLOADS_DIR = path.resolve(process.cwd(), '.hvslot-uploads');
@@ -12,6 +13,10 @@ const ALLOWED_FOLDERS = new Set(['logos', 'catalog', 'attachments', 'general']);
 
 const DEFAULT_R2_UPLOAD_URL = 'https://media.hvslot.com/upload';
 const DEFAULT_R2_PUBLIC_BASE_URL = 'https://media.hvslot.com';
+const ROOT_ADMIN_EMAIL = 'vothanhnien@gmail.com';
+const EMAIL_RATE_LIMIT_MAX = 20;
+const EMAIL_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
+const emailRateLimitStore = new Map<string, number[]>();
 
 interface FirebaseAppletConfigFile {
   projectId?: string;
@@ -128,6 +133,481 @@ function resolveRequestOrigin(req: Request): string {
   return `${proto}://${host}`;
 }
 
+function escapeHtml(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function stripHeaderCrlf(raw: string): string {
+  return String(raw || '')
+    .replace(/[\r\n]+/g, ' ')
+    .trim();
+}
+
+function isValidEmailAddress(raw: string): boolean {
+  const trimmed = String(raw || '').trim().toLowerCase();
+  return trimmed.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed);
+}
+
+function checkEmailRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const key = ip || 'unknown';
+  const existing = (emailRateLimitStore.get(key) || []).filter(
+    (ts) => now - ts < EMAIL_RATE_LIMIT_WINDOW_MS
+  );
+  if (existing.length >= EMAIL_RATE_LIMIT_MAX) {
+    emailRateLimitStore.set(key, existing);
+    return false;
+  }
+  existing.push(now);
+  emailRateLimitStore.set(key, existing);
+  if (emailRateLimitStore.size > 500) {
+    for (const [k, list] of emailRateLimitStore.entries()) {
+      const fresh = list.filter((ts) => now - ts < EMAIL_RATE_LIMIT_WINDOW_MS);
+      if (fresh.length === 0) {
+        emailRateLimitStore.delete(k);
+      } else {
+        emailRateLimitStore.set(k, fresh);
+      }
+    }
+  }
+  return true;
+}
+
+function resolveEmailProviderStatus(): {
+  configured: boolean;
+  provider: string | null;
+} {
+  if ((process.env.RESEND_API_KEY || '').trim()) {
+    return { configured: true, provider: 'Resend' };
+  }
+  if ((process.env.SMTP_USER || '').trim() && (process.env.SMTP_PASS || '').trim()) {
+    const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim().toLowerCase();
+    return { configured: true, provider: host.includes('gmail') ? 'Gmail SMTP' : 'SMTP' };
+  }
+  if ((process.env.BREVO_API_KEY || '').trim()) {
+    return { configured: true, provider: 'Brevo' };
+  }
+  if ((process.env.SENDGRID_API_KEY || '').trim()) {
+    return { configured: true, provider: 'SendGrid' };
+  }
+  const webhookUrl = (process.env.NOTIFY_WEBHOOK_URL || '').trim();
+  if (webhookUrl) {
+    try {
+      const parsed = new URL(webhookUrl);
+      if (parsed.protocol === 'https:') {
+        return { configured: true, provider: 'HTTPS Webhook' };
+      }
+    } catch {
+      // Ignore invalid webhook URL
+    }
+  }
+  return { configured: false, provider: null };
+}
+
+async function resolveAuthoritativeBrandRecipients(brandSlug: string): Promise<{
+  recipients: string[];
+  brandName?: string;
+}> {
+  const candidates: string[] = [ROOT_ADMIN_EMAIL];
+  let brandName: string | undefined;
+
+  const fbCfg = loadFirebaseAppletConfig();
+  if (fbCfg.projectId && fbCfg.firestoreDatabaseId && /^[a-z0-9-]+$/.test(brandSlug)) {
+    try {
+      const restUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        fbCfg.projectId
+      )}/databases/${encodeURIComponent(fbCfg.firestoreDatabaseId)}/documents/brands/${encodeURIComponent(
+        brandSlug
+      )}`;
+      const fbRes = await fetch(restUrl);
+      if (fbRes.ok) {
+        const docJson = (await fbRes.json()) as { fields?: Record<string, unknown> };
+        const data: Record<string, unknown> = {};
+        Object.entries(docJson.fields || {}).forEach(([k, val]) => {
+          data[k] = decodeFirestoreValue(val);
+        });
+
+        if (typeof data.businessName === 'string' && data.businessName.trim()) {
+          brandName = data.businessName.trim().slice(0, 120);
+        }
+
+        const notifSettings = data.notificationSettings as Record<string, unknown> | undefined;
+        if (notifSettings && Array.isArray(notifSettings.notifyEmails)) {
+          notifSettings.notifyEmails.forEach((e) => {
+            if (typeof e === 'string') candidates.push(e);
+          });
+        }
+        if (notifSettings && typeof notifSettings.webhookEmail === 'string') {
+          candidates.push(notifSettings.webhookEmail);
+        }
+
+        const bizInfo = data.businessInfo as Record<string, unknown> | undefined;
+        if (bizInfo && typeof bizInfo.email === 'string') {
+          candidates.push(bizInfo.email);
+        }
+
+        const teamMembers = data.teamMembers as Record<string, unknown> | undefined;
+        if (teamMembers && typeof teamMembers === 'object') {
+          Object.values(teamMembers).forEach((member) => {
+            if (member && typeof member === 'object') {
+              const memberEmail = (member as Record<string, unknown>).email;
+              if (typeof memberEmail === 'string') candidates.push(memberEmail);
+            }
+          });
+        }
+      }
+    } catch (err) {
+      console.warn('Firestore brand recipient lookup fallback to Root Admin:', err);
+    }
+  }
+
+  const recipients = Array.from(
+    new Set(
+      candidates
+        .map((e) => String(e || '').trim().toLowerCase())
+        .filter((e) => isValidEmailAddress(e))
+    )
+  ).slice(0, 15);
+
+  return { recipients, brandName };
+}
+
+interface AlertEmailPayload {
+  brandSlug: string;
+  brandName: string;
+  type: 'booking_alert' | 'chat_alert' | 'escalation';
+  isTest?: boolean;
+  bookingCode?: string;
+  threadId?: string;
+  guestName: string;
+  guestContact?: string;
+  guestEmail?: string;
+  messagePreview?: string;
+  guestMessage?: string;
+  botReply?: string;
+  bookingDetails?: {
+    mode?: string;
+    recordType?: string;
+    status?: string;
+    item?: string;
+    datetime?: string;
+    total?: string;
+    source?: string;
+    sourceCode?: string;
+    reconfirmChannel?: string;
+    guestCount?: number;
+    address?: string;
+    fulfillmentMethod?: string;
+    specialRequests?: string;
+    isManual?: boolean;
+  };
+}
+
+function buildAlertEmailMessage(payload: AlertEmailPayload): {
+  subject: string;
+  text: string;
+  html: string;
+} {
+  const details = payload.bookingDetails || {};
+  const isBooking = payload.type === 'booking_alert';
+  const isEscalation = payload.type === 'escalation';
+  const modeLower = String(details.mode || '').toLowerCase();
+  const typeLabel = isBooking
+    ? details.isManual
+      ? modeLower === 'preorder'
+        ? 'Manual Pre-Order Added'
+        : 'Manual Booking Added'
+      : modeLower === 'preorder'
+        ? 'New Pre-Order'
+        : modeLower === 'inquiry'
+          ? 'New Global Inquiry'
+          : 'New Service Booking'
+    : isEscalation
+      ? 'Human Staff Reply Requested'
+      : 'New Live Chat Message';
+
+  const testPrefix = payload.isTest ? '[TEST] ' : '';
+  const codeSuffix = payload.bookingCode ? ` (${payload.bookingCode})` : '';
+  const subject = stripHeaderCrlf(
+    `${testPrefix}[HVSlot · ${payload.brandName}] ${typeLabel}${codeSuffix} — ${payload.guestName}`
+  ).slice(0, 180);
+
+  const deepLinkUrl = isBooking
+    ? `https://app.hvslot.com/${encodeURIComponent(payload.brandSlug)}`
+    : `https://app.hvslot.com/${encodeURIComponent(payload.brandSlug)}?tab=chat${
+        payload.threadId ? `&thread=${encodeURIComponent(payload.threadId)}` : ''
+      }`;
+
+  const rows: Array<{ label: string; value: string }> = [
+    { label: 'Brand', value: `${payload.brandName} (${payload.brandSlug})` },
+    { label: 'Alert Type', value: typeLabel },
+  ];
+  if (payload.bookingCode) rows.push({ label: 'Booking Code', value: payload.bookingCode });
+  if (details.status) rows.push({ label: 'Status', value: details.status });
+  rows.push({ label: 'Guest Name', value: payload.guestName });
+  if (payload.guestContact) rows.push({ label: 'Phone / WhatsApp', value: payload.guestContact });
+  if (payload.guestEmail) rows.push({ label: 'Guest Email', value: payload.guestEmail });
+  if (details.reconfirmChannel) rows.push({ label: 'Confirmation Via', value: details.reconfirmChannel });
+  if (details.item) rows.push({ label: 'Items / Services', value: details.item });
+  if (details.datetime) rows.push({ label: 'Schedule / Date', value: details.datetime });
+  if (typeof details.guestCount === 'number' && details.guestCount > 0) {
+    rows.push({ label: 'Guests / Party Size', value: String(details.guestCount) });
+  }
+  if (details.total) rows.push({ label: 'Estimated Total', value: details.total });
+  if (details.fulfillmentMethod) rows.push({ label: 'Fulfillment', value: details.fulfillmentMethod });
+  if (details.address) rows.push({ label: 'Delivery Address', value: details.address });
+  if (details.source) {
+    rows.push({
+      label: 'Source',
+      value: details.sourceCode ? `${details.source} (Ref: ${details.sourceCode})` : details.source,
+    });
+  }
+  if (details.specialRequests) rows.push({ label: 'Notes / Requests', value: details.specialRequests });
+  if (!isBooking && (payload.guestMessage || payload.messagePreview)) {
+    rows.push({ label: 'Guest Message', value: payload.guestMessage || payload.messagePreview || '' });
+  }
+  if (!isBooking && payload.botReply) {
+    rows.push({ label: 'Concierge Reply', value: payload.botReply });
+  }
+
+  const textLines = [
+    `${testPrefix}${typeLabel} — ${payload.brandName}`,
+    '----------------------------------------',
+    ...rows.map((r) => `${r.label}: ${r.value}`),
+    '----------------------------------------',
+    `Open Workspace: ${deepLinkUrl}`,
+  ];
+  const text = textLines.join('\n');
+
+  const htmlRows = rows
+    .map(
+      (r) =>
+        `<tr><td style="padding:8px 12px;border-bottom:1px solid #EFE4CC;color:#6E6259;font-size:13px;font-weight:600;width:36%;vertical-align:top;">${escapeHtml(
+          r.label
+        )}</td><td style="padding:8px 12px;border-bottom:1px solid #EFE4CC;color:#2E1A12;font-size:13px;font-weight:500;vertical-align:top;">${escapeHtml(
+          r.value
+        )}</td></tr>`
+    )
+    .join('');
+
+  const html = `<!doctype html>
+<html>
+<body style="margin:0;padding:20px;background-color:#FAF6EE;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#2E1A12;">
+  <div style="max-width:600px;margin:0 auto;background:#FFFFFF;border:1px solid #E3CFA3;border-radius:16px;overflow:hidden;">
+    <div style="background:#2E1A12;padding:18px 22px;color:#F8D47C;">
+      <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;">HVSlot Instant Alert</div>
+      <div style="font-size:18px;font-weight:700;color:#FFFFFF;margin-top:4px;">${escapeHtml(
+        `${testPrefix}${typeLabel}`
+      )}</div>
+      <div style="font-size:12px;color:#EFE4CC;margin-top:2px;">${escapeHtml(payload.brandName)}</div>
+    </div>
+    <div style="padding:18px 22px;">
+      <table style="width:100%;border-collapse:collapse;">${htmlRows}</table>
+      <div style="margin-top:20px;">
+        <a href="${escapeHtml(
+          deepLinkUrl
+        )}" style="display:inline-block;background:#F8D47C;color:#2E1A12;text-decoration:none;font-weight:700;font-size:13px;padding:11px 18px;border-radius:10px;">Open HVSlot Workspace</a>
+      </div>
+    </div>
+    <div style="padding:12px 22px;background:#FAF6EE;border-top:1px solid #EFE4CC;font-size:11px;color:#6E6259;">
+      Sent automatically by HVSlot to verified brand alert recipients and Root Admin.
+    </div>
+  </div>
+</body>
+</html>`;
+
+  return { subject, text, html };
+}
+
+async function dispatchOutboundAlertEmail(params: {
+  recipients: string[];
+  subject: string;
+  text: string;
+  html: string;
+  payload: AlertEmailPayload;
+}): Promise<{ delivered: boolean; provider: string | null; reason?: string }> {
+  const { recipients, subject, text, html, payload } = params;
+  if (recipients.length === 0) {
+    return { delivered: false, provider: null, reason: 'No valid recipient emails found.' };
+  }
+
+  const fromEmail = stripHeaderCrlf(
+    process.env.ALERT_FROM_EMAIL || process.env.SMTP_USER || 'HVSlot Alerts <onboarding@resend.dev>'
+  );
+
+  // 1. Resend REST API
+  const resendKey = (process.env.RESEND_API_KEY || '').trim();
+  if (resendKey) {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromEmail,
+        to: recipients,
+        subject,
+        html,
+        text,
+      }),
+    });
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      return {
+        delivered: false,
+        provider: 'Resend',
+        reason: `Resend HTTP ${res.status}: ${errBody.slice(0, 200)}`,
+      };
+    }
+    return { delivered: true, provider: 'Resend' };
+  }
+
+  // 2. SMTP (Gmail App Password or custom SMTP via nodemailer)
+  const smtpUser = (process.env.SMTP_USER || '').trim();
+  const smtpPass = (process.env.SMTP_PASS || '').trim();
+  if (smtpUser && smtpPass) {
+    const smtpHost = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
+    const smtpPort = Number(process.env.SMTP_PORT || 465);
+    const smtpSecure =
+      process.env.SMTP_SECURE !== undefined
+        ? process.env.SMTP_SECURE === 'true'
+        : smtpPort === 465;
+
+    const transporter = nodemailer.createTransport({
+      host: smtpHost,
+      port: smtpPort,
+      secure: smtpSecure,
+      auth: {
+        user: smtpUser,
+        pass: smtpPass,
+      },
+    });
+
+    await transporter.sendMail({
+      from: stripHeaderCrlf(process.env.ALERT_FROM_EMAIL || `HVSlot Alerts <${smtpUser}>`),
+      to: recipients.join(', '),
+      subject,
+      text,
+      html,
+    });
+    return {
+      delivered: true,
+      provider: smtpHost.toLowerCase().includes('gmail') ? 'Gmail SMTP' : 'SMTP',
+    };
+  }
+
+  // 3. Brevo transactional API
+  const brevoKey = (process.env.BREVO_API_KEY || '').trim();
+  if (brevoKey) {
+    const senderMatch = fromEmail.match(/<([^>]+)>/);
+    const senderEmail = senderMatch ? senderMatch[1] : isValidEmailAddress(fromEmail) ? fromEmail : ROOT_ADMIN_EMAIL;
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': brevoKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        sender: { name: 'HVSlot Alerts', email: senderEmail },
+        to: recipients.map((email) => ({ email })),
+        subject,
+        htmlContent: html,
+        textContent: text,
+      }),
+    });
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      return {
+        delivered: false,
+        provider: 'Brevo',
+        reason: `Brevo HTTP ${res.status}: ${errBody.slice(0, 200)}`,
+      };
+    }
+    return { delivered: true, provider: 'Brevo' };
+  }
+
+  // 4. SendGrid API
+  const sendgridKey = (process.env.SENDGRID_API_KEY || '').trim();
+  if (sendgridKey) {
+    const senderMatch = fromEmail.match(/<([^>]+)>/);
+    const senderEmail = senderMatch ? senderMatch[1] : isValidEmailAddress(fromEmail) ? fromEmail : ROOT_ADMIN_EMAIL;
+    const res = await fetch('https://api.sendgrid.com/v3/mail/send', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${sendgridKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        personalizations: [{ to: recipients.map((email) => ({ email })) }],
+        from: { email: senderEmail, name: 'HVSlot Alerts' },
+        subject,
+        content: [
+          { type: 'text/plain', value: text },
+          { type: 'text/html', value: html },
+        ],
+      }),
+    });
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      return {
+        delivered: false,
+        provider: 'SendGrid',
+        reason: `SendGrid HTTP ${res.status}: ${errBody.slice(0, 200)}`,
+      };
+    }
+    return { delivered: true, provider: 'SendGrid' };
+  }
+
+  // 5. Optional server-side HTTPS webhook
+  const webhookUrl = (process.env.NOTIFY_WEBHOOK_URL || '').trim();
+  if (webhookUrl) {
+    try {
+      const parsed = new URL(webhookUrl);
+      if (parsed.protocol === 'https:') {
+        const res = await fetch(parsed.toString(), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recipients,
+            subject,
+            text,
+            html,
+            payload,
+            createdAt: new Date().toISOString(),
+          }),
+        });
+        if (!res.ok) {
+          return {
+            delivered: false,
+            provider: 'HTTPS Webhook',
+            reason: `Webhook HTTP ${res.status}`,
+          };
+        }
+        return { delivered: true, provider: 'HTTPS Webhook' };
+      }
+    } catch (err) {
+      return {
+        delivered: false,
+        provider: 'HTTPS Webhook',
+        reason: err instanceof Error ? err.message : 'Webhook request failed.',
+      };
+    }
+  }
+
+  return {
+    delivered: false,
+    provider: null,
+    reason:
+      'No outbound email secret configured yet. Add RESEND_API_KEY or SMTP_USER + SMTP_PASS (Gmail App Password) in Settings → Secrets.',
+  };
+}
+
 async function startServer() {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
@@ -155,6 +635,149 @@ async function startServer() {
       r2UploadUrl: cfg.uploadUrl,
       r2PublicBaseUrl: cfg.publicBaseUrl,
     });
+  });
+
+  // Non-secret email delivery status check for Workspace & Admin alerts UI
+  app.get('/api/notify-email/status', (_req: Request, res: Response) => {
+    const status = resolveEmailProviderStatus();
+    res.status(200).json({
+      configured: status.configured,
+      provider: status.provider,
+      rootAdminEmail: ROOT_ADMIN_EMAIL,
+    });
+  });
+
+  // Server-side instant email alert delivery (new bookings, pre-orders, inquiries, manual entries, live chat)
+  app.post('/api/notify-email', express.json({ limit: '32kb' }), async (req: Request, res: Response) => {
+    try {
+      const clientIp =
+        String(req.headers['x-forwarded-for'] || req.ip || req.socket.remoteAddress || 'unknown')
+          .split(',')[0]
+          .trim();
+      if (!checkEmailRateLimit(clientIp)) {
+        res.status(429).json({
+          ok: false,
+          delivered: false,
+          provider: null,
+          recipientCount: 0,
+          reason: 'Too many alert requests from this client. Please wait a few minutes.',
+        });
+        return;
+      }
+
+      const body = (req.body || {}) as Record<string, unknown>;
+      const rawBrandSlug = String(body.brandSlug || '').trim().toLowerCase();
+      if (!/^[a-z0-9-]+$/.test(rawBrandSlug) || rawBrandSlug.length > 80) {
+        res.status(400).json({
+          ok: false,
+          delivered: false,
+          provider: null,
+          recipientCount: 0,
+          reason: 'Valid brandSlug is required.',
+        });
+        return;
+      }
+
+      const rawType = String(body.type || 'booking_alert');
+      const alertType: 'booking_alert' | 'chat_alert' | 'escalation' =
+        rawType === 'chat_alert' || rawType === 'escalation' ? rawType : 'booking_alert';
+
+      const { recipients, brandName: firestoreBrandName } =
+        await resolveAuthoritativeBrandRecipients(rawBrandSlug);
+
+      const resolvedBrandName =
+        firestoreBrandName ||
+        String(body.brandName || rawBrandSlug)
+          .trim()
+          .slice(0, 120) ||
+        rawBrandSlug;
+
+      const rawDetails =
+        body.bookingDetails && typeof body.bookingDetails === 'object'
+          ? (body.bookingDetails as Record<string, unknown>)
+          : undefined;
+
+      const payload: AlertEmailPayload = {
+        brandSlug: rawBrandSlug,
+        brandName: resolvedBrandName,
+        type: alertType,
+        isTest: Boolean(body.isTest),
+        bookingCode: body.bookingCode ? String(body.bookingCode).trim().slice(0, 32) : undefined,
+        threadId: body.threadId ? String(body.threadId).trim().slice(0, 80) : undefined,
+        guestName: String(body.guestName || 'Website Guest').trim().slice(0, 100) || 'Website Guest',
+        guestContact: body.guestContact ? String(body.guestContact).trim().slice(0, 80) : undefined,
+        guestEmail: body.guestEmail ? String(body.guestEmail).trim().slice(0, 120) : undefined,
+        messagePreview: body.messagePreview
+          ? String(body.messagePreview).trim().slice(0, 400)
+          : undefined,
+        guestMessage: body.guestMessage
+          ? String(body.guestMessage).trim().slice(0, 1000)
+          : undefined,
+        botReply: body.botReply ? String(body.botReply).trim().slice(0, 1000) : undefined,
+        bookingDetails: rawDetails
+          ? {
+              mode: rawDetails.mode ? String(rawDetails.mode).trim().slice(0, 32) : undefined,
+              recordType: rawDetails.recordType
+                ? String(rawDetails.recordType).trim().slice(0, 32)
+                : undefined,
+              status: rawDetails.status ? String(rawDetails.status).trim().slice(0, 32) : undefined,
+              item: rawDetails.item ? String(rawDetails.item).trim().slice(0, 400) : undefined,
+              datetime: rawDetails.datetime
+                ? String(rawDetails.datetime).trim().slice(0, 100)
+                : undefined,
+              total: rawDetails.total ? String(rawDetails.total).trim().slice(0, 80) : undefined,
+              source: rawDetails.source ? String(rawDetails.source).trim().slice(0, 80) : undefined,
+              sourceCode: rawDetails.sourceCode
+                ? String(rawDetails.sourceCode).trim().slice(0, 80)
+                : undefined,
+              reconfirmChannel: rawDetails.reconfirmChannel
+                ? String(rawDetails.reconfirmChannel).trim().slice(0, 40)
+                : undefined,
+              guestCount:
+                typeof rawDetails.guestCount === 'number' && Number.isFinite(rawDetails.guestCount)
+                  ? Math.max(1, Math.min(999, Math.round(rawDetails.guestCount)))
+                  : undefined,
+              address: rawDetails.address
+                ? String(rawDetails.address).trim().slice(0, 300)
+                : undefined,
+              fulfillmentMethod: rawDetails.fulfillmentMethod
+                ? String(rawDetails.fulfillmentMethod).trim().slice(0, 80)
+                : undefined,
+              specialRequests: rawDetails.specialRequests
+                ? String(rawDetails.specialRequests).trim().slice(0, 500)
+                : undefined,
+              isManual: Boolean(rawDetails.isManual),
+            }
+          : undefined,
+      };
+
+      const { subject, text, html } = buildAlertEmailMessage(payload);
+      const outcome = await dispatchOutboundAlertEmail({
+        recipients,
+        subject,
+        text,
+        html,
+        payload,
+      });
+
+      res.status(200).json({
+        ok: true,
+        delivered: outcome.delivered,
+        provider: outcome.provider,
+        recipientCount: recipients.length,
+        reason: outcome.reason,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Email notification delivery failed.';
+      console.error('Alert email dispatch error:', err);
+      res.status(500).json({
+        ok: false,
+        delivered: false,
+        provider: null,
+        recipientCount: 0,
+        reason: msg,
+      });
+    }
   });
 
   // Grounded Gemini 4 Hydrogen Live Chat Concierge endpoint
@@ -437,7 +1060,7 @@ async function startServer() {
         source: data.source ? String(data.source) : undefined,
         sourceCode: data.sourceCode ? String(data.sourceCode) : undefined,
         thankYouNote: data.thankYouNote ? String(data.thankYouNote) : undefined,
-        status: String(data.status || 'Pending'),
+        status: String(data.status || 'Pending') === 'New' ? 'Pending' : String(data.status || 'Pending'),
         visits: Number(data.visits || 1),
         reconfirmChannel: data.reconfirmChannel,
         confirmedTimeWindow: data.confirmedTimeWindow ? String(data.confirmedTimeWindow) : undefined,

@@ -7,7 +7,6 @@ export type BookingType = 'Service' | 'Pre-Order';
 export type BookingIntentMode = 'booking' | 'preorder' | 'inquiry';
 
 export type BookingStatus =
-  | 'New'
   | 'Pending'
   | 'Reconfirmed'
   | 'Confirmed'
@@ -16,6 +15,7 @@ export type BookingStatus =
   | 'Shipped'
   | 'Completed / Delivered'
   | 'Completed'
+  | 'Partial Show'
   | 'Rescheduled'
   | 'Cancelled'
   | 'No-Show'
@@ -48,7 +48,7 @@ export type AdaptiveCategoryKey =
   | 'retail_preorder'
   | 'clinic_consulting';
 
-export type ReconfirmChannel = 'whatsapp_text' | 'whatsapp_call' | 'phone_call';
+export type ReconfirmChannel = 'whatsapp_text' | 'whatsapp_call' | 'email' | 'phone_call';
 
 export type ReviewMode = 'builtin' | 'google';
 
@@ -141,7 +141,7 @@ export interface BookingRecord {
   countryCode?: string;
   guestEmail?: string;
   countryGroup?: string;
-  channel?: 'WhatsApp' | 'Zalo' | 'Phone';
+  channel?: 'WhatsApp' | 'Email' | 'Zalo' | 'Phone';
   reconfirmChannel?: ReconfirmChannel;
   source?: BookingSource;
   sourceCode?: string;
