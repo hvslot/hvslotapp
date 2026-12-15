@@ -291,9 +291,8 @@ export function LiveChatInboxPanel({
     try {
       const outcome = await callBrandChatAiEndpoint({
         brandDoc: activeTargetDoc,
-        threadId: activeThread?.id,
+        mode: 'test_agent',
         message: q,
-        guestName: activeThread?.guestName || 'Test Visitor',
         lang: activeThread?.lang || 'en',
         history: messages,
       });
@@ -318,10 +317,8 @@ export function LiveChatInboxPanel({
     try {
       const outcome = await callBrandChatAiEndpoint({
         brandDoc: activeTargetDoc,
-        threadId: activeThread.id,
+        mode: 'suggest_reply',
         message: promptMsg,
-        guestName: activeThread.guestName,
-        guestContact: activeThread.guestContact,
         lang: activeThread.lang || 'en',
         history: messages,
       });
@@ -416,15 +413,86 @@ export function LiveChatInboxPanel({
             )}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadThreads()}
-          className="px-3.5 min-h-[38px] rounded-xl bg-cream border border-champagne/55 text-xs font-bold text-espresso inline-flex items-center gap-1.5 hover:border-champagne"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 text-champagne ${loading ? 'animate-spin' : ''}`} />
-          <span>Refresh Inbox</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setTestAiOpen((prev) => !prev)}
+            className={`px-3.5 min-h-[38px] rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition ${
+              testAiOpen
+                ? 'bg-espresso text-sunburst border-espresso'
+                : 'bg-white border-champagne/55 text-espresso hover:border-champagne'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5 text-champagne" />
+            <span>✨ Test AI Agent</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadThreads()}
+            className="px-3.5 min-h-[38px] rounded-xl bg-cream border border-champagne/55 text-xs font-bold text-espresso inline-flex items-center gap-1.5 hover:border-champagne"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-champagne ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh Inbox</span>
+          </button>
+        </div>
       </div>
+
+      {testAiOpen && !activeThread && (
+        <div className="bg-white rounded-2xl border border-champagne/60 p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 text-xs font-bold text-espresso">
+            <span className="inline-flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-champagne" />
+              <span>Test Grounded Gemini Agent ({activeTargetDoc.businessName})</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setTestAiOpen(false)}
+              className="text-slate hover:text-espresso"
+            >
+              Close
+            </button>
+          </div>
+          <form onSubmit={(e) => void handleRunAiTest(e)} className="flex gap-2">
+            <input
+              type="text"
+              value={testAiInput}
+              onChange={(e) => setTestAiInput(e.target.value)}
+              placeholder="Test visitor prompt (e.g. What are your hours and prices?)"
+              className="flex-1 h-9 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+            />
+            <button
+              type="submit"
+              disabled={testAiBusy || !testAiInput.trim()}
+              className="px-3.5 h-9 rounded-xl bg-sunburst text-espresso text-xs font-bold shrink-0 disabled:opacity-50"
+            >
+              {testAiBusy ? 'Testing...' : 'Run Test'}
+            </button>
+          </form>
+          {testAiResult && (
+            <div className="rounded-xl bg-cream border border-champagne/45 p-3 text-xs space-y-1.5">
+              <div className="flex items-center justify-between text-[10px] font-bold uppercase text-champagne">
+                <span>Grounded AI Preview (not sent to guest)</span>
+                <span>
+                  {testAiResult.shouldEscalate ? 'Escalates to Human' : 'Handled by AI'}
+                </span>
+              </div>
+              <p className="text-espresso leading-relaxed">{testAiResult.reply}</p>
+              {testAiResult.suggestedChips.length > 0 && (
+                <div className="flex flex-wrap gap-1 pt-1">
+                  {testAiResult.suggestedChips.map((c) => (
+                    <span
+                      key={c}
+                      className="px-2 py-0.5 rounded bg-white border border-champagne/35 text-[10px] font-semibold text-espresso"
+                    >
+                      {c}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {inboxError && (
         <div className="rounded-2xl bg-sunburst/25 border border-champagne px-4 py-3 text-xs text-espresso flex items-center justify-between gap-3">

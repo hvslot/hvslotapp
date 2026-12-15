@@ -166,6 +166,8 @@ async function startServer() {
       const body = (req.body || {}) as {
         brandSlug?: string;
         brandName?: string;
+        mode?: 'chat' | 'test_agent' | 'suggest_reply';
+        skipGuestWrite?: boolean;
         businessInfo?: Record<string, unknown>;
         services?: Record<string, unknown>[];
         products?: Record<string, unknown>[];
@@ -175,6 +177,8 @@ async function startServer() {
         lang?: string;
       };
 
+      const chatMode =
+        body.mode === 'test_agent' || body.mode === 'suggest_reply' ? body.mode : 'chat';
       const message = String(body.message || '').trim().slice(0, 1200);
       if (!message) {
         res.status(400).json({ error: 'Message text is required.' });
@@ -237,8 +241,15 @@ async function startServer() {
             .join('\n')
         : '';
 
+      const modeRoleInstruction =
+        chatMode === 'suggest_reply'
+          ? `Draft a ready-to-send reply from the human "${brandName}" team to the guest's latest message so staff can review and send it directly.`
+          : chatMode === 'test_agent'
+            ? `You are answering an admin sandbox test query as the live concierge assistant for "${brandName}" on HVSlot.`
+            : `You are the polite, concise live concierge assistant for "${brandName}" on HVSlot.`;
+
       const systemInstruction = [
-        `You are the polite, concise live concierge assistant for "${brandName}" on HVSlot.`,
+        modeRoleInstruction,
         `Reply strictly in ${langLabel}. Keep replies practical, warm, and concise (2-4 short sentences max).`,
         `Never invent prices, discounts, services, products, or hours that are not present in the Brand Grounding JSON below.`,
         `Key HVSlot rules: zero online prepayment or deposit required for standard bookings/COD pre-orders; guests pay upon arrival or Cash on Delivery (Vietnam COD); for international shipping or custom corporate sourcing, invite the guest to submit a Global Inquiry or connect with human staff.`,
@@ -322,6 +333,7 @@ async function startServer() {
         reply: replyText.slice(0, 1200),
         suggestedChips: chips,
         shouldEscalate: Boolean(parsed.shouldEscalate),
+        clientPersistBot: true,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Live concierge request failed.';

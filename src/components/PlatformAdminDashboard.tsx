@@ -255,9 +255,12 @@ export function PlatformAdminDashboard({
     void registerHvslotServiceWorker();
   }, []);
 
+  const adminUnreadBookingsCount = bookings.filter((b) => b.unreadForStaff).length;
+  const totalAdminBadgeCount = adminUnreadChatCount + adminUnreadBookingsCount;
+
   useEffect(() => {
-    syncHomeScreenBadge(adminUnreadChatCount);
-  }, [adminUnreadChatCount]);
+    syncHomeScreenBadge(totalAdminBadgeCount);
+  }, [totalAdminBadgeCount]);
 
   useEffect(() => {
     const unsubThreads = subscribeToAdminChatThreads((threads) => {
@@ -278,12 +281,17 @@ export function PlatformAdminDashboard({
         setLatestAdminToast(fresh);
         const targetBrandName =
           brandDocuments?.[fresh.brandSlug]?.businessName || fresh.brandSlug;
+        const isBooking = fresh.type === 'booking_alert';
         void triggerSystemAlert({
           id: fresh.id,
-          title: `New Live Chat — ${targetBrandName}`,
+          title: isBooking
+            ? `New Booking — ${targetBrandName}`
+            : `New Live Chat — ${targetBrandName}`,
           body: `${fresh.guestName}: ${fresh.messagePreview}`,
-          url: `/${fresh.brandSlug}?tab=chat&thread=${encodeURIComponent(fresh.threadId)}`,
-          tag: `chat-${fresh.threadId}`,
+          url: isBooking
+            ? `/${fresh.brandSlug}?tab=service_bookings`
+            : `/${fresh.brandSlug}?tab=chat&thread=${encodeURIComponent(fresh.threadId)}`,
+          tag: isBooking ? `booking-${fresh.threadId}` : `chat-${fresh.threadId}`,
           soundEnabled,
         });
       }

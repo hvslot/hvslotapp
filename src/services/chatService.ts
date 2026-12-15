@@ -798,6 +798,8 @@ export async function sendGuestChatThreadMessage(params: {
 export async function callBrandChatAiEndpoint(params: {
   brandDoc: BrandDocument;
   threadId?: string;
+  mode?: 'chat' | 'test_agent' | 'suggest_reply';
+  skipGuestWrite?: boolean;
   message: string;
   guestName?: string;
   guestContact?: string;
@@ -807,17 +809,36 @@ export async function callBrandChatAiEndpoint(params: {
   reply: string;
   suggestedChips: string[];
   shouldEscalate: boolean;
+  clientPersistBot: boolean;
+  notificationCreated: boolean;
 }> {
-  const { brandDoc, threadId, message, guestName, guestContact, lang, history } = params;
+  const {
+    brandDoc,
+    threadId,
+    mode = 'chat',
+    skipGuestWrite = true,
+    message,
+    guestName,
+    guestContact,
+    lang,
+    history,
+  } = params;
   const brandSlug = normalizeBrandSlug(brandDoc.brandSlug);
   const trimmed = message.trim().slice(0, 1200);
   if (!trimmed) {
-    return { reply: '', suggestedChips: [], shouldEscalate: false };
+    return {
+      reply: '',
+      suggestedChips: [],
+      shouldEscalate: false,
+      clientPersistBot: false,
+      notificationCreated: false,
+    };
   }
 
+  const isPreviewMode = mode === 'test_agent' || mode === 'suggest_reply';
   let idToken = '';
   try {
-    if (!auth.currentUser) {
+    if (!auth.currentUser && !isPreviewMode) {
       await ensureGuestAnonymousAuth();
     }
     if (auth.currentUser) {
@@ -827,16 +848,25 @@ export async function callBrandChatAiEndpoint(params: {
     idToken = '';
   }
 
-  try {
-    const res = await fetch('/api/chat', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-      },
-      body: JSON.stringify({
+  const requestPayload = isPreviewMode
+    ? {
+        brandSlug,
+        mode,
+        brandName: brandDoc.businessName,
+        businessInfo: brandDoc.businessInfo,
+        services: brandDoc.services,
+        products: brandDoc.products,
+        message: trimmed,
+        lang,
+        history: history.slice(-8).map((m) => ({
+          sender: m.sender,
+          text: m.text,
+        })),
+      }
+    : {
         brandSlug,
         ...(threadId ? { threadId } : {}),
+        skipGuestWrite,
         brandName: brandDoc.businessName,
         businessInfo: brandDoc.businessInfo,
         services: brandDoc.services,
@@ -849,13 +879,25 @@ export async function callBrandChatAiEndpoint(params: {
           sender: m.sender,
           text: m.text,
         })),
-      }),
+      };
+
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+      },
+      body: JSON.stringify(requestPayload),
     });
     if (res.ok) {
       const data = (await res.json()) as {
         reply?: string;
         suggestedChips?: string[];
         shouldEscalate?: boolean;
+        clientPersistBot?: boolean;
+        notificationCreated?: boolean;
+        alertSent?: boolean;
       };
       const reply = String(data.reply || '').trim();
       if (reply) {
@@ -865,6 +907,8 @@ export async function callBrandChatAiEndpoint(params: {
             ? data.suggestedChips.filter(Boolean).slice(0, 3)
             : [],
           shouldEscalate: Boolean(data.shouldEscalate),
+          clientPersistBot: Boolean(data.clientPersistBot),
+          notificationCreated: Boolean(data.notificationCreated || data.alertSent),
         };
       }
     }
@@ -878,6 +922,8 @@ export async function callBrandChatAiEndpoint(params: {
       reply: faqReply,
       suggestedChips: [],
       shouldEscalate: false,
+      clientPersistBot: true,
+      notificationCreated: false,
     };
   }
   const contactFallback =
@@ -886,6 +932,8 @@ export async function callBrandChatAiEndpoint(params: {
     reply: LOCALIZED_FALLBACK_ESCALATE[lang](brandDoc.businessName, contactFallback),
     suggestedChips: [],
     shouldEscalate: true,
+    clientPersistBot: true,
+    notificationCreated: false,
   };
 }
 
@@ -961,6 +1009,8 @@ export async function sendGeminiChatTurn(params: {
   const aiOutcome = await callBrandChatAiEndpoint({
     brandDoc,
     threadId,
+    mode: 'chat',
+    skipGuestWrite: true,
     message: trimmed,
     guestName: params.guestName,
     guestContact: params.guestContact,
@@ -980,55 +1030,59 @@ export async function sendGeminiChatTurn(params: {
     createdAt: new Date(Date.now() + 200).toISOString(),
   };
 
-  try {
-    await setDoc(
-      doc(db, 'brands', brandSlug, 'chatThreads', threadId, 'messages', botMsg.id),
-      {
-        id: botMsg.id,
-        sender: 'bot',
-        senderRole: 'bot',
-        senderName: 'AI Assistant',
-        text: botMsg.text,
-        createdAt: serverTimestamp(),
-      }
-    );
-    await setDoc(
-      doc(db, 'brands', brandSlug, 'chatThreads', threadId),
-      {
-        threadId,
-        unreadForStaff: true,
-        unreadByAdmin: true,
-        needsHumanReply: shouldEscalate,
-        lang,
-        lastMessage: botMsg.text.slice(0, 500),
-        lastMessagePreview: botMsg.text.slice(0, 500),
-        lastSenderRole: 'bot',
-        lastMessageAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
-  } catch (err) {
-    // Guest message was already persisted in Firestore; log bot reply error gracefully
-    console.warn('Optional bot reply Firestore write skipped:', err);
+  if (aiOutcome.clientPersistBot) {
+    try {
+      await setDoc(
+        doc(db, 'brands', brandSlug, 'chatThreads', threadId, 'messages', botMsg.id),
+        {
+          id: botMsg.id,
+          sender: 'bot',
+          senderRole: 'bot',
+          senderName: 'AI Assistant',
+          text: botMsg.text,
+          createdAt: serverTimestamp(),
+        }
+      );
+      await setDoc(
+        doc(db, 'brands', brandSlug, 'chatThreads', threadId),
+        {
+          threadId,
+          unreadForStaff: true,
+          unreadByAdmin: true,
+          needsHumanReply: shouldEscalate,
+          lang,
+          lastMessage: botMsg.text.slice(0, 500),
+          lastMessagePreview: botMsg.text.slice(0, 500),
+          lastSenderRole: 'bot',
+          lastMessageAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      // Guest message was already persisted in Firestore; log bot reply error gracefully
+      console.warn('Optional bot reply Firestore write skipped:', err);
+    }
   }
 
-  void createBrandNotification({
-    brandSlug,
-    brandName: brandDoc.businessName,
-    ownerUid: brandDoc.ownerUid,
-    adminEmails: collectBrandAlertEmails(brandDoc),
-    threadId,
-    guestName: params.guestName || 'Website Guest',
-    guestContact: params.guestContact,
-    guestMessage: trimmed,
-    botReply: botMsg.text,
-    messagePreview: shouldEscalate ? `Human reply requested: ${trimmed}` : trimmed,
-    type: shouldEscalate ? 'escalation' : 'chat_alert',
-  });
+  if (!aiOutcome.notificationCreated) {
+    void createBrandNotification({
+      brandSlug,
+      brandName: brandDoc.businessName,
+      ownerUid: brandDoc.ownerUid,
+      adminEmails: collectBrandAlertEmails(brandDoc),
+      threadId,
+      guestName: params.guestName || 'Website Guest',
+      guestContact: params.guestContact,
+      guestMessage: trimmed,
+      botReply: botMsg.text,
+      messagePreview: shouldEscalate ? `Human reply requested: ${trimmed}` : trimmed,
+      type: shouldEscalate ? 'escalation' : 'chat_alert',
+    });
+  }
 
   return {
-    createdMessages: [...guestMsgs, botMsg],
+    createdMessages: aiOutcome.clientPersistBot ? [...guestMsgs, botMsg] : guestMsgs,
     suggestedChips,
     escalated: shouldEscalate,
     agentPaused: false,
