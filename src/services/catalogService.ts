@@ -18,8 +18,24 @@ export interface BrandModeCapabilities {
  * Physical Pre-Order, or both based strictly on its enabledModes configuration.
  */
 export function getBrandModeCapabilities(
-  brandDoc?: Pick<BrandDocument, 'enabledModes' | 'category' | 'services' | 'products'> | null
+  brandDoc?: Pick<BrandDocument, 'enabledModes' | 'category' | 'services' | 'products' | 'templateId'> | null
 ): BrandModeCapabilities {
+  const isSpa =
+    brandDoc?.templateId === 'rosiewellnessspa' ||
+    brandDoc?.templateId === 'spa-default' ||
+    brandDoc?.templateId === 'spa-wellness' ||
+    brandDoc?.category === 'Spa & Wellness';
+
+  if (isSpa) {
+    return {
+      supportsBooking: true,
+      supportsPreorder: false,
+      supportsInquiry: true,
+      supportsBoth: false,
+      defaultRecordMode: 'booking',
+    };
+  }
+
   const modes = Array.isArray(brandDoc?.enabledModes) ? brandDoc.enabledModes : [];
   const hasBookingMode = modes.includes('booking');
   const hasPreorderMode = modes.includes('preorder');
@@ -117,170 +133,196 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
   services: [
     // 1. Signature Spa Packages
     {
-      id: 'rosie-four-hands',
+      id: 'rosie-premium-pkg',
       refCode: 'RWS-S01',
       category: 'Signature Spa Packages',
-      name: 'Four Hands Sanctuary',
-      description:
-        'Synchronized two-therapist full-body rhythm to release deep travel fatigue.',
-      durationMins: 60,
-      priceVnd: 1150000,
+      name: 'Rosie Premium Package (180 min)',
+      description: 'Ultimate 3-hour head-to-toe sensory escape including herbal foot bath, full body scrub, aroma hot stone massage, and herbal head spa.',
+      durationMins: 180,
+      priceVnd: 1250000,
       badge: 'Signature',
       imageUrl: ROSIE_HERO_IMAGE,
-      variants: [
-        { label: '60 min', durationMins: 60, priceVnd: 1150000 },
-        { label: '90 min', durationMins: 90, priceVnd: 1490000 },
-      ],
+      variants: [{ label: '180 min', durationMins: 180, priceVnd: 1250000 }],
       isActive: true,
     },
     {
-      id: 'rosie-vietnamese-coconut',
+      id: 'rosie-pampering-pkg',
       refCode: 'RWS-S02',
       category: 'Signature Spa Packages',
-      name: 'Vietnamese Herbal & Coconut Oil Massage',
-      description:
-        'Steamed Vietnamese herbal compress paired with warm cold-pressed coconut oil.',
-      durationMins: 60,
-      priceVnd: 620000,
+      name: 'Pampering Package (150 min)',
+      description: 'Option 1: Head Spa & Facial 75 min + Body 75 min. Option 2: Natural Body Scrub 50 min + Body 100 min.',
+      durationMins: 150,
+      priceVnd: 990000,
       badge: 'Most Popular',
       imageUrl: ROSIE_HEAD_SPA_IMAGE,
       variants: [
-        { label: '60 min', durationMins: 60, priceVnd: 620000 },
-        { label: '90 min', durationMins: 90, priceVnd: 790000 },
+        { label: '150 min (Option 1)', durationMins: 150, priceVnd: 990000 },
+        { label: '150 min (Option 2)', durationMins: 150, priceVnd: 990000 },
       ],
       isActive: true,
     },
     {
-      id: 'rosie-hot-stone',
+      id: 'rosie-four-hands',
       refCode: 'RWS-S03',
       category: 'Signature Spa Packages',
-      name: 'Hot Stone Harmony',
-      description:
-        'Heated volcanic basalt stones gliding along spine and calves to melt tension.',
+      name: 'Four Hands Therapy',
+      description: 'Synchronized two-therapist full-body rhythm to release deep travel fatigue.',
       durationMins: 60,
-      priceVnd: 660000,
+      priceVnd: 890000,
       variants: [
-        { label: '60 min', durationMins: 60, priceVnd: 660000 },
-        { label: '90 min', durationMins: 90, priceVnd: 840000 },
-      ],
-      isActive: true,
-    },
-    {
-      id: 'rosie-deep-tissue',
-      refCode: 'RWS-S04',
-      category: 'Signature Spa Packages',
-      name: 'Deep Tissue Relief',
-      description:
-        'Focused slow-pressure myofascial release for athletic soreness and stiffness.',
-      durationMins: 60,
-      priceVnd: 680000,
-      variants: [
-        { label: '60 min', durationMins: 60, priceVnd: 680000 },
-        { label: '90 min', durationMins: 90, priceVnd: 860000 },
+        { label: '60 min', durationMins: 60, priceVnd: 890000 },
+        { label: '90 min', durationMins: 90, priceVnd: 1250000 },
+        { label: '120 min', durationMins: 120, priceVnd: 1590000 },
       ],
       isActive: true,
     },
     // 2. Body & Focus Therapy
     {
-      id: 'rosie-thai-stretch',
+      id: 'rosie-hot-stone',
+      refCode: 'RWS-S04',
+      category: 'Body & Focus Therapy',
+      name: 'Hot Stone Massage',
+      description: 'Heated volcanic basalt stones gliding along spine and calves to melt tension.',
+      durationMins: 60,
+      priceVnd: 490000,
+      variants: [
+        { label: '60 min', durationMins: 60, priceVnd: 490000 },
+        { label: '90 min', durationMins: 90, priceVnd: 670000 },
+        { label: '120 min', durationMins: 120, priceVnd: 850000 },
+      ],
+      isActive: true,
+    },
+    {
+      id: 'rosie-aroma-massage',
       refCode: 'RWS-S05',
       category: 'Body & Focus Therapy',
-      name: 'Thai Traditional Stretching',
-      description:
-        'Oil-free assisted yoga stretches and acupressure on a cushioned floor mat.',
+      name: 'Aroma Massage',
+      description: 'Relaxing botanical oil massage for soothing nerve relaxation and skin hydration.',
       durationMins: 60,
-      priceVnd: 640000,
+      priceVnd: 470000,
       variants: [
-        { label: '60 min', durationMins: 60, priceVnd: 640000 },
-        { label: '90 min', durationMins: 90, priceVnd: 810000 },
+        { label: '60 min', durationMins: 60, priceVnd: 470000 },
+        { label: '90 min', durationMins: 90, priceVnd: 650000 },
+        { label: '120 min', durationMins: 120, priceVnd: 790000 },
       ],
       isActive: true,
     },
     {
-      id: 'rosie-warm-candle',
+      id: 'rosie-thai-massage',
       refCode: 'RWS-S06',
       category: 'Body & Focus Therapy',
-      name: 'Warm Candle Aroma Therapy',
-      description:
-        'Nourishing soy-butter massage candle poured warm for deeply hydrated skin.',
+      name: 'Thai Massage Oil-Free',
+      description: 'Traditional oil-free assisted stretching and acupressure release.',
       durationMins: 60,
-      priceVnd: 650000,
+      priceVnd: 520000,
       variants: [
-        { label: '60 min', durationMins: 60, priceVnd: 650000 },
-        { label: '90 min', durationMins: 90, priceVnd: 830000 },
+        { label: '60 min', durationMins: 60, priceVnd: 520000 },
+        { label: '90 min', durationMins: 90, priceVnd: 690000 },
       ],
       isActive: true,
     },
     {
-      id: 'rosie-neck-back-express',
+      id: 'rosie-foot-hotstone',
       refCode: 'RWS-S07',
       category: 'Body & Focus Therapy',
-      name: 'Neck, Shoulder & Back Express',
-      description:
-        'Targeted upper-body rescue for laptop posture or long-haul flight stiffness.',
-      durationMins: 30,
-      priceVnd: 390000,
+      name: 'Foot Massage with Hot Stone',
+      description: 'Herbal soak followed by reflexology and warm basalt stone foot release.',
+      durationMins: 60,
+      priceVnd: 470000,
       variants: [
-        { label: '30 min', durationMins: 30, priceVnd: 390000 },
-        { label: '45 min', durationMins: 45, priceVnd: 490000 },
+        { label: '60 min', durationMins: 60, priceVnd: 470000 },
+        { label: '90 min', durationMins: 90, priceVnd: 620000 },
       ],
       isActive: true,
     },
     {
-      id: 'rosie-foot-reflexology',
+      id: 'rosie-back-shoulder',
       refCode: 'RWS-S08',
       category: 'Body & Focus Therapy',
-      name: 'My Khe Beach Foot Reflexology',
-      description:
-        'Herbal lime sea-salt foot soak followed by reflexology & lower-leg release.',
-      durationMins: 45,
-      priceVnd: 460000,
+      name: 'Back & Shoulder Massage',
+      description: 'Targeted upper-body relief for posture stiffness and travel tension.',
+      durationMins: 60,
+      priceVnd: 470000,
       variants: [
-        { label: '45 min', durationMins: 45, priceVnd: 460000 },
-        { label: '60 min', durationMins: 60, priceVnd: 560000 },
+        { label: '60 min', durationMins: 60, priceVnd: 470000 },
+        { label: '90 min', durationMins: 90, priceVnd: 620000 },
+      ],
+      isActive: true,
+    },
+    {
+      id: 'rosie-cupping',
+      refCode: 'RWS-S09',
+      category: 'Body & Focus Therapy',
+      name: 'Cupping Therapy',
+      description: 'Traditional glass cupping to improve local circulation and deep myofascial release.',
+      durationMins: 60,
+      priceVnd: 550000,
+      variants: [
+        { label: '60 min', durationMins: 60, priceVnd: 550000 },
+        { label: '90 min', durationMins: 90, priceVnd: 690000 },
+        { label: '120 min', durationMins: 120, priceVnd: 850000 },
       ],
       isActive: true,
     },
     // 3. Scalp & Beauty Care
     {
-      id: 'rosie-herbal-head-spa',
-      refCode: 'RWS-S09',
+      id: 'rosie-shampoo-pkg',
+      refCode: 'RWS-S10',
       category: 'Scalp & Beauty Care',
-      name: 'Nourishing Herbal Head Spa & Shampoo',
-      description:
-        'Warm lemongrass-pomelo peel rinse, acupressure scalp massage, and neck steam.',
+      name: 'Shampoo Package',
+      description: 'Nourishing herbal hair wash and scalp cleansing with natural botanical extracts.',
       durationMins: 45,
-      priceVnd: 450000,
-      badge: 'Guest Favorite',
-      imageUrl: ROSIE_HEAD_SPA_IMAGE,
-      variants: [
-        { label: '45 min', durationMins: 45, priceVnd: 450000 },
-        { label: '60 min', durationMins: 60, priceVnd: 590000 },
-      ],
+      priceVnd: 300000,
+      variants: [{ label: '45 min', durationMins: 45, priceVnd: 300000 }],
       isActive: true,
     },
     {
-      id: 'rosie-botanical-facial',
-      refCode: 'RWS-S10',
+      id: 'rosie-head-face-spa',
+      refCode: 'RWS-S11',
       category: 'Scalp & Beauty Care',
-      name: 'Botanical Radiance Facial',
-      description:
-        'Gentle sun-recovery cleanse, jade lymphatic drainage, and botanical mask.',
+      name: 'Head-Face Spa',
+      description: 'Combined herbal hair wash, facial cleanse, and acupressure head massage.',
+      durationMins: 75,
+      priceVnd: 490000,
+      badge: 'Guest Favorite',
+      imageUrl: ROSIE_HEAD_SPA_IMAGE,
+      variants: [{ label: '75 min', durationMins: 75, priceVnd: 490000 }],
+      isActive: true,
+    },
+    {
+      id: 'rosie-facial-care',
+      refCode: 'RWS-S12',
+      category: 'Scalp & Beauty Care',
+      name: 'Facial Care',
+      description: 'Deep cleansing, gentle exfoliation, and hydrating botanical mask.',
       durationMins: 60,
-      priceVnd: 690000,
-      variants: [{ label: '60 min', durationMins: 60, priceVnd: 690000 }],
+      priceVnd: 450000,
+      variants: [{ label: '60 min', durationMins: 60, priceVnd: 450000 }],
       isActive: true,
     },
     {
       id: 'rosie-body-scrub',
-      refCode: 'RWS-S11',
+      refCode: 'RWS-S13',
       category: 'Scalp & Beauty Care',
-      name: 'Natural Sea Salt / Coffee / Coconut Body Scrub',
-      description:
-        'Exfoliating natural polish to refresh sun-kissed skin before or after the beach.',
-      durationMins: 45,
-      priceVnd: 540000,
-      variants: [{ label: '45 min', durationMins: 45, priceVnd: 540000 }],
+      name: 'Body Scrub',
+      description: 'Exfoliating natural sea salt or coconut polish for radiant skin.',
+      durationMins: 60,
+      priceVnd: 490000,
+      variants: [{ label: '60 min', durationMins: 60, priceVnd: 490000 }],
+      isActive: true,
+    },
+    {
+      id: 'rosie-ear-cleaning',
+      refCode: 'RWS-S14',
+      category: 'Scalp & Beauty Care',
+      name: 'Ear Cleaning',
+      description: 'Gentle professional ear hygiene and relaxation care.',
+      durationMins: 30,
+      priceVnd: 150000,
+      variants: [
+        { label: '30 min', durationMins: 30, priceVnd: 150000 },
+        { label: 'Combo w/ Shaving & Shampoo', durationMins: 45, priceVnd: 300000 },
+      ],
       isActive: true,
     },
   ],

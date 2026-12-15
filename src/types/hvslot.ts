@@ -52,7 +52,12 @@ export type ReconfirmChannel = 'whatsapp_text' | 'whatsapp_call' | 'email' | 'ph
 
 export type ReviewMode = 'builtin' | 'google';
 
-export type BrandTemplateId = 'default' | 'rosiewellnessspa' | 'henryvoselects';
+export type BrandTemplateId =
+  | 'default'
+  | 'rosiewellnessspa'
+  | 'spa-default'
+  | 'spa-wellness'
+  | 'henryvoselects';
 
 export type BrandPublishStatus = 'active' | 'pending_setup';
 

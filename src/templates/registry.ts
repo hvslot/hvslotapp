@@ -2,6 +2,7 @@ import type { ComponentType } from 'react';
 import { DefaultBookingTemplate } from './default/BookingTemplate';
 import { HenryVoSelectsTemplate } from './henryvoselects/BookingTemplate';
 import { RosieWellnessSpaTemplate } from './rosiewellnessspa/BookingTemplate';
+import { SpaDefaultBookingTemplate } from './spa-default/BookingTemplate';
 import type {
   AuthResult,
   BookingIntentMode,
@@ -45,6 +46,8 @@ export interface BrandTemplateProps {
 const TEMPLATE_MAP: Record<BrandTemplateId, ComponentType<BrandTemplateProps>> = {
   default: DefaultBookingTemplate,
   rosiewellnessspa: RosieWellnessSpaTemplate,
+  'spa-default': SpaDefaultBookingTemplate,
+  'spa-wellness': SpaDefaultBookingTemplate,
   henryvoselects: HenryVoSelectsTemplate,
 };
 
