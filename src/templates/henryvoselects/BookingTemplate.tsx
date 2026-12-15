@@ -70,7 +70,11 @@ export function HenryVoSelectsTemplate({
 }: BrandTemplateProps) {
   const { lang: contextLang, t } = useLanguage();
   const activeLang = propLang || contextLang;
-  const localizedInfo = getLocalizedBusinessInfoText(brandDoc.businessInfo, activeLang);
+  const localizedInfo = getLocalizedBusinessInfoText(
+    brandDoc.businessInfo,
+    activeLang,
+    brandDoc.i18n
+  );
 
   const activeProducts = useMemo(
     () =>
@@ -279,8 +283,7 @@ export function HenryVoSelectsTemplate({
           <div className="md:col-span-7 p-6 sm:p-8 flex flex-col justify-between space-y-5">
             <div className="space-y-3">
               <div className="text-xs font-bold uppercase tracking-wider text-champagne">
-                {brandDoc.businessInfo.highlightBadge ||
-                  'Personally Verified by Henry Vo · Partner Direct'}
+                {localizedInfo.highlightBadge || t.storefront.verifiedCuratorBadge}
               </div>
               <h1 className="text-2xl sm:text-4xl font-bold text-espresso tracking-tight leading-[1.15]">
                 {brandDoc.businessName}
@@ -336,7 +339,7 @@ export function HenryVoSelectsTemplate({
 
         {/* 4-Pillar Trust Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 px-6 py-4 bg-cream border-t border-champagne/25">
-          {brandDoc.businessInfo.trustPillars.map((pillar) => (
+          {localizedInfo.trustPillars.map((pillar) => (
             <div
               key={pillar}
               className="flex items-start gap-2 text-xs font-semibold text-espresso leading-snug"
@@ -436,7 +439,7 @@ export function HenryVoSelectsTemplate({
                         <div className="space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-champagne">
-                              <span>{prod.category}</span>
+                              <span>{loc.category || prod.category}</span>
                               {prod.featured && (
                                 <span className="px-1.5 py-0.5 rounded bg-sunburst/45 text-espresso text-[10px]">
                                   {t.common.featured}
@@ -477,7 +480,9 @@ export function HenryVoSelectsTemplate({
                                 onClick={() => void handleCopyRefCode(refCode)}
                                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-cream border border-champagne/50 hover:border-champagne text-xs font-mono font-bold text-espresso transition"
                               >
-                                <span>Ref: {refCode}</span>
+                                <span>
+                                  {t.storefront.refShort} {refCode}
+                                </span>
                                 {isCopied ? (
                                   <Check className="w-3 h-3 text-champagne" />
                                 ) : (
@@ -494,7 +499,7 @@ export function HenryVoSelectsTemplate({
                             </div>
                           )}
                           <div className="text-xs font-semibold text-slate">
-                            Partner Origin: {prod.partnerOrigin}
+                            {t.storefront.partnerOriginLabel} {prod.partnerOrigin}
                           </div>
                           <p
                             className={`text-xs sm:text-sm text-slate leading-relaxed ${
@@ -535,12 +540,12 @@ export function HenryVoSelectsTemplate({
                           )}
 
                           <div className="flex flex-wrap gap-2 pt-1 text-xs text-espresso tabular-nums">
-                            {prod.spec2Opts.map((opt) => (
+                            {prod.spec2Opts.map((opt, optIdx) => (
                               <span
                                 key={opt.label}
                                 className="px-2 py-0.5 rounded bg-cream border border-champagne/30 font-semibold"
                               >
-                                {opt.label}:{' '}
+                                {loc.spec2Opts?.[optIdx] || opt.label}:{' '}
                                 {formatCatalogPrice(
                                   prod.basePriceVnd + opt.deltaPriceVnd,
                                   prod.currency || 'VND',
@@ -616,7 +621,10 @@ export function HenryVoSelectsTemplate({
             <span>{t.footer.links.bookingPolicy}</span>
           </div>
           <ol className="space-y-2.5 text-xs sm:text-sm text-slate">
-            {(brandDoc.businessInfo.howToSteps || t.footer.modals.bookingPolicyBody).map((step, i) => (
+            {(localizedInfo.howToSteps.length > 0
+              ? localizedInfo.howToSteps
+              : t.footer.modals.bookingPolicyBody
+            ).map((step, i) => (
               <li key={step} className="flex items-start gap-2.5">
                 <span className="w-5 h-5 rounded-md bg-sunburst text-espresso font-bold text-xs flex items-center justify-center shrink-0 tabular-nums mt-0.5">
                   {i + 1}

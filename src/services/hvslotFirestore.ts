@@ -232,6 +232,10 @@ function hydrateBrandProfileFromFirestoreData(
       notificationSettings:
         (d.notificationSettings as BrandDocument['notificationSettings']) ||
         defaultDoc.notificationSettings,
+      schedulingConfig:
+        (d.schedulingConfig as BrandDocument['schedulingConfig']) ||
+        defaultDoc.schedulingConfig,
+      i18n: (d.i18n as BrandDocument['i18n']) || defaultDoc.i18n,
     };
   }
 

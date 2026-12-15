@@ -2,7 +2,8 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import type { LangCode } from '../types/hvslot';
 import { STOREFRONT_TRANSLATIONS, type StorefrontCopy } from './translations';
 
-const LANG_STORAGE_KEY = 'hvslot_lang_pref_v1';
+const LANG_STORAGE_KEY = 'hvslot_lang';
+const LEGACY_LANG_STORAGE_KEY = 'hvslot_lang_pref_v1';
 
 interface LanguageContextValue {
   lang: LangCode;
@@ -29,7 +30,8 @@ export function readInitialLanguage(fallback: LangCode = 'en'): LangCode {
     // Ignore URL parsing issues
   }
   try {
-    const saved = localStorage.getItem(LANG_STORAGE_KEY);
+    const saved =
+      localStorage.getItem(LANG_STORAGE_KEY) || localStorage.getItem(LEGACY_LANG_STORAGE_KEY);
     if (isValidLang(saved)) return saved;
   } catch {
     // Ignore storage restriction
@@ -60,6 +62,7 @@ export function LanguageProvider({
     }
     try {
       localStorage.setItem(LANG_STORAGE_KEY, activeLang);
+      localStorage.setItem(LEGACY_LANG_STORAGE_KEY, activeLang);
     } catch {
       // Ignore storage restriction
     }
@@ -68,16 +71,23 @@ export function LanguageProvider({
   const setLang = (next: LangCode) => {
     if (!isValidLang(next)) return;
     setInternalLang(next);
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = next;
+    }
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, next);
+      localStorage.setItem(LEGACY_LANG_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage restriction
+    }
     if (onLangChange) {
       onLangChange(next);
     }
     if (typeof window !== 'undefined') {
       try {
         const url = new URL(window.location.href);
-        if (url.searchParams.has('lang') || next !== 'en') {
-          url.searchParams.set('lang', next);
-          window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
-        }
+        url.searchParams.set('lang', next);
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
       } catch {
         // Ignore history restriction
       }

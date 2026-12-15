@@ -222,6 +222,12 @@ export async function saveBrandDocumentPatchToFirebase(
       payload.googleMapsReviewUrl = patch.googleMapsReviewUrl;
       payload.gmapsUrl = patch.googleMapsReviewUrl;
     }
+    if (patch.schedulingConfig !== undefined) {
+      payload.schedulingConfig = stripUndefinedDeep(patch.schedulingConfig);
+    }
+    if (patch.i18n !== undefined) {
+      payload.i18n = stripUndefinedDeep(patch.i18n);
+    }
 
     await updateDoc(ref, payload);
   } catch (error) {

@@ -66,6 +66,10 @@ export async function fetchBrandUpdatesFromFirebase(
         pinned: Boolean(d.pinned),
         published: Boolean(d.published),
         expiresAt: typeof d.expiresAt === 'string' ? d.expiresAt : '',
+        i18n:
+          d.i18n && typeof d.i18n === 'object'
+            ? (d.i18n as BrandUpdatePost['i18n'])
+            : undefined,
         createdAt: toIso(d.createdAt),
         updatedAt: toIso(d.updatedAt),
       };
@@ -108,6 +112,7 @@ export async function upsertBrandUpdateToFirebase(
         pinned: Boolean(post.pinned),
         published: Boolean(post.published),
         expiresAt: (post.expiresAt || '').trim().slice(0, 64),
+        ...(post.i18n ? { i18n: post.i18n } : {}),
         updatedAt: serverTimestamp(),
       });
       return;
@@ -131,6 +136,7 @@ export async function upsertBrandUpdateToFirebase(
     if (linkedItemId) payload.linkedItemId = linkedItemId;
     if (externalUrl) payload.externalUrl = externalUrl;
     if (imageUrl) payload.imageUrl = imageUrl;
+    if (post.i18n) payload.i18n = post.i18n;
     await setDoc(ref, payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);

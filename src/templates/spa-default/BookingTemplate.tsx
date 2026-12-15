@@ -67,7 +67,11 @@ export function SpaDefaultBookingTemplate({
 }: BrandTemplateProps) {
   const { lang: contextLang, t } = useLanguage();
   const activeLang = propLang || contextLang;
-  const localizedInfo = getLocalizedBusinessInfoText(brandDoc.businessInfo, activeLang);
+  const localizedInfo = getLocalizedBusinessInfoText(
+    brandDoc.businessInfo,
+    activeLang,
+    brandDoc.i18n
+  );
 
   const { supportsBooking, defaultRecordMode } = getBrandModeCapabilities(brandDoc);
 
@@ -124,9 +128,6 @@ export function SpaDefaultBookingTemplate({
     initialLookupCode ? 'lookup' : 'chat'
   );
   const [chatBookingCode, setChatBookingCode] = useState(initialLookupCode || '');
-  const [activePolicyModal, setActivePolicyModal] = useState<
-    'about' | 'terms' | 'privacy' | 'cancellation' | 'hygiene' | 'contact' | null
-  >(null);
 
   const addServiceToCart = (srv: BrandServiceItem, refCode: string) => {
     if (srv.stockStatus === 'sold_out') return;
@@ -299,9 +300,9 @@ export function SpaDefaultBookingTemplate({
           </div>
 
           {/* 4-Pillar Trust Strip */}
-          {brandDoc.businessInfo.trustPillars.length > 0 && (
+          {localizedInfo.trustPillars.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-3 border-t border-champagne/20">
-              {brandDoc.businessInfo.trustPillars.map((pillar) => (
+              {localizedInfo.trustPillars.map((pillar) => (
                 <div
                   key={pillar}
                   className="flex items-center gap-2 text-xs font-semibold text-espresso"
@@ -334,11 +335,13 @@ export function SpaDefaultBookingTemplate({
 
         {/* Services Menu */}
         {filteredServices.length > 0 && (
-          <section aria-label="Treatment Menu" className="space-y-4">
+          <section aria-label={t.storefront.spaTreatmentMenuHeading} className="space-y-4">
             <div className="flex items-baseline justify-between border-b border-champagne/25 pb-2">
-              <h2 className="text-xl font-bold text-espresso tracking-tight">Treatment &amp; Spa Menu</h2>
+              <h2 className="text-xl font-bold text-espresso tracking-tight">
+                {t.storefront.spaTreatmentMenuHeading}
+              </h2>
               <span className="text-xs text-slate tabular-nums">
-                {filteredServices.length} treatments · Zero deposit
+                {filteredServices.length} {t.storefront.treatmentsZeroDepositSuffix}
               </span>
             </div>
             <div className="grid grid-cols-1 gap-3">
@@ -378,18 +381,21 @@ export function SpaDefaultBookingTemplate({
                         <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-champagne">
                           <span className="font-mono">{refCode}</span>
                           <span>·</span>
-                          <span>{srv.category}</span>
+                          <span>{loc.category || srv.category}</span>
                           <span>·</span>
                           <span>
-                            {srv.durationMins} min
+                            {srv.durationMins} {t.common.minShort}
                           </span>
-                          {srv.badge && (
+                          {loc.badge && (
                             <span className="px-1.5 py-0.5 rounded bg-sunburst/45 text-espresso text-[10px]">
-                              {srv.badge}
+                              {loc.badge}
                             </span>
                           )}
                         </div>
                         <h3 className="text-base font-bold text-espresso">{loc.name}</h3>
+                        {loc.subtitle && (
+                          <div className="text-xs font-semibold text-champagne">{loc.subtitle}</div>
+                        )}
                         <p
                           className={`text-xs sm:text-sm text-slate leading-relaxed ${
                             isExpanded ? '' : 'line-clamp-2'
@@ -397,6 +403,27 @@ export function SpaDefaultBookingTemplate({
                         >
                           {loc.description}
                         </p>
+                        {isExpanded && loc.highlights.length > 0 && (
+                          <ul className="list-disc pl-4 space-y-0.5 text-xs text-espresso/90 pt-1">
+                            {loc.highlights.map((hl) => (
+                              <li key={hl}>{hl}</li>
+                            ))}
+                          </ul>
+                        )}
+                        {hasMoreDetails && (
+                          <button
+                            type="button"
+                            onClick={() => toggleExpanded(`srv-${srv.id}`)}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-champagne hover:underline pt-0.5"
+                          >
+                            <span>{isExpanded ? t.common.hideDetails : t.common.viewDetails}</span>
+                            {isExpanded ? (
+                              <ChevronUp className="w-3 h-3" />
+                            ) : (
+                              <ChevronDown className="w-3 h-3" />
+                            )}
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -412,18 +439,18 @@ export function SpaDefaultBookingTemplate({
                         <button
                           type="button"
                           onClick={() => void handleCopyItemLink(refCode)}
-                          title="Copy Link"
+                          title={t.common.copyLink}
                           className="min-h-[36px] px-2.5 rounded-lg bg-cream border border-champagne/45 hover:border-champagne text-[11px] font-bold text-espresso inline-flex items-center gap-1 transition"
                         >
                           {isCopied ? (
                             <>
                               <Check className="w-3 h-3 text-champagne" />
-                              <span>Copied</span>
+                              <span>{t.common.copied}</span>
                             </>
                           ) : (
                             <>
                               <Link2 className="w-3 h-3 text-champagne" />
-                              <span>Link</span>
+                              <span>{t.storefront.linkShort}</span>
                             </>
                           )}
                         </button>
@@ -438,13 +465,15 @@ export function SpaDefaultBookingTemplate({
                           }`}
                         >
                           {soldOut ? (
-                            <span>Sold Out</span>
+                            <span>{t.common.soldOut}</span>
                           ) : qtyInCart > 0 ? (
-                            <span>Added ({qtyInCart})</span>
+                            <span>
+                              {t.common.added} ({qtyInCart})
+                            </span>
                           ) : (
                             <>
                               <Plus className="w-3.5 h-3.5" />
-                              <span>Add</span>
+                              <span>{t.common.add}</span>
                             </>
                           )}
                         </button>

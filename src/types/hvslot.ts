@@ -254,9 +254,16 @@ export type CatalogCurrency = 'VND' | 'USD';
 
 export interface LocalizedCatalogText {
   name?: string;
+  category?: string;
   subtitle?: string;
   description?: string;
   highlights?: string[];
+  badge?: string;
+  variantLabels?: string[];
+  spec1Label?: string;
+  spec1Opts?: string[];
+  spec2Label?: string;
+  spec2Opts?: string[];
 }
 
 export interface BrandServiceItem {
@@ -352,15 +359,31 @@ export interface BrandFaqItem {
   a: string;
 }
 
+export interface LocalizedBrandProfileText {
+  tagline?: string;
+  description?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  thankYouNote?: string;
+  hours?: string;
+  highlightBadge?: string;
+  shippingPolicyNote?: string;
+  trustPillars?: string[];
+  howToSteps?: string[];
+  faqs?: BrandFaqItem[];
+}
+
 export interface BrandBusinessInfo {
   tagline: string;
   tagline_vi?: string;
+  description?: string;
   location: string;
   city?: string;
   districtOrArea?: string;
   hours: string;
   hours_vi?: string;
   highlightBadge?: string;
+  thankYouNote?: string;
   whatsapp: string;
   zalo?: string;
   phone: string;
@@ -376,7 +399,7 @@ export interface BrandBusinessInfo {
   howToSteps?: string[];
   shippingPolicyNote?: string;
   shippingPolicyNote_vi?: string;
-  i18n?: Partial<Record<LangCode, { tagline?: string; hours?: string; shippingPolicyNote?: string }>>;
+  i18n?: Partial<Record<LangCode, LocalizedBrandProfileText>>;
 }
 
 export type BrandTeamRole = 'primary_owner' | 'brand_admin' | 'staff';
@@ -433,7 +456,15 @@ export interface BrandDocument {
     notifyEmails?: string[];
   };
   schedulingConfig?: BrandSchedulingConfig;
+  i18n?: Partial<Record<LangCode, LocalizedBrandProfileText>>;
   updatedAt?: string;
+}
+
+export interface LocalizedUpdateText {
+  title?: string;
+  summary?: string;
+  body?: string;
+  ctaLabel?: string;
 }
 
 export interface BrandUpdatePost {
@@ -451,6 +482,7 @@ export interface BrandUpdatePost {
   pinned: boolean;
   published: boolean;
   expiresAt?: string;
+  i18n?: Partial<Record<LangCode, LocalizedUpdateText>>;
   createdAt: string;
   updatedAt: string;
 }

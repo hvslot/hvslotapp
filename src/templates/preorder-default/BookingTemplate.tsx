@@ -72,7 +72,11 @@ export function PreOrderDefaultBookingTemplate({
 }: BrandTemplateProps) {
   const { lang: contextLang, t } = useLanguage();
   const activeLang = propLang || contextLang;
-  const localizedInfo = getLocalizedBusinessInfoText(brandDoc.businessInfo, activeLang);
+  const localizedInfo = getLocalizedBusinessInfoText(
+    brandDoc.businessInfo,
+    activeLang,
+    brandDoc.i18n
+  );
 
   const { supportsPreorder, defaultRecordMode } = getBrandModeCapabilities(brandDoc);
 
@@ -131,9 +135,6 @@ export function PreOrderDefaultBookingTemplate({
     initialLookupCode ? 'lookup' : 'chat'
   );
   const [chatBookingCode, setChatBookingCode] = useState(initialLookupCode || '');
-  const [activePolicyModal, setActivePolicyModal] = useState<
-    'about' | 'terms' | 'privacy' | 'shipping' | 'return' | 'contact' | null
-  >(null);
 
   const addProductToCart = (prod: BrandProductItem, refCode: string) => {
     if (prod.stockStatus === 'sold_out') return;
@@ -327,9 +328,9 @@ export function PreOrderDefaultBookingTemplate({
           </div>
 
           {/* 4-Pillar Trust Strip */}
-          {brandDoc.businessInfo.trustPillars.length > 0 && (
+          {localizedInfo.trustPillars.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-3 border-t border-champagne/20">
-              {brandDoc.businessInfo.trustPillars.map((pillar) => (
+              {localizedInfo.trustPillars.map((pillar) => (
                 <div
                   key={pillar}
                   className="flex items-center gap-2 text-xs font-semibold text-espresso"
@@ -348,45 +349,28 @@ export function PreOrderDefaultBookingTemplate({
         <div className="flex items-center gap-2">
           <PackageCheck className="w-5 h-5 text-champagne" />
           <h2 className="text-sm font-bold text-espresso uppercase tracking-wider">
-            How to Pre-Order in 3 Simple Steps
+            {t.storefront.howToPreorderTitle}
           </h2>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          <div className="bg-white rounded-xl border border-champagne/40 p-3.5 space-y-1.5 shadow-xs">
-            <div className="font-bold text-espresso inline-flex items-center gap-1.5">
-              <span className="w-5 h-5 rounded-full bg-sunburst text-espresso flex items-center justify-center font-bold text-[11px]">
-                1
-              </span>
-              <span>Note Product Ref</span>
+          {[
+            { num: 1, title: t.storefront.preorderStep1Title, desc: t.storefront.preorderStep1Desc },
+            { num: 2, title: t.storefront.preorderStep2Title, desc: t.storefront.preorderStep2Desc },
+            { num: 3, title: t.storefront.preorderStep3Title, desc: t.storefront.preorderStep3Desc },
+          ].map((step) => (
+            <div
+              key={step.num}
+              className="bg-white rounded-xl border border-champagne/40 p-3.5 space-y-1.5 shadow-xs"
+            >
+              <div className="font-bold text-espresso inline-flex items-center gap-1.5">
+                <span className="w-5 h-5 rounded-full bg-sunburst text-espresso flex items-center justify-center font-bold text-[11px] shrink-0">
+                  {step.num}
+                </span>
+                <span>{step.title.replace(/^\d+\.\s*/, '')}</span>
+              </div>
+              <p className="text-slate leading-relaxed">{step.desc}</p>
             </div>
-            <p className="text-slate leading-relaxed">
-              Browse products below and copy the <strong className="text-espresso">Ref Code</strong> (e.g. HVS-P01).
-            </p>
-          </div>
-
-          <div className="bg-white rounded-xl border border-champagne/40 p-3.5 space-y-1.5 shadow-xs">
-            <div className="font-bold text-espresso inline-flex items-center gap-1.5">
-              <span className="w-5 h-5 rounded-full bg-sunburst text-espresso flex items-center justify-center font-bold text-[11px]">
-                2
-              </span>
-              <span>Fill Pre-Order Form</span>
-            </div>
-            <p className="text-slate leading-relaxed">
-              Select quantity, shipping/pickup date, and preferred contact channel on the right.
-            </p>
-          </div>
-
-          <div className="bg-white rounded-xl border border-champagne/40 p-3.5 space-y-1.5 shadow-xs">
-            <div className="font-bold text-espresso inline-flex items-center gap-1.5">
-              <span className="w-5 h-5 rounded-full bg-sunburst text-espresso flex items-center justify-center font-bold text-[11px]">
-                3
-              </span>
-              <span>Zero Upfront Pay</span>
-            </div>
-            <p className="text-slate leading-relaxed">
-              Submit instantly with zero deposit. Payment or COD is arranged after confirmation.
-            </p>
-          </div>
+          ))}
         </div>
       </section>
 
@@ -408,11 +392,13 @@ export function PreOrderDefaultBookingTemplate({
         )}
 
         {filteredProducts.length > 0 && (
-          <section aria-label="Curated Products" className="space-y-4">
+          <section aria-label={t.storefront.preorderCatalogHeading} className="space-y-4">
             <div className="flex items-baseline justify-between border-b border-champagne/25 pb-2">
-              <h2 className="text-xl font-bold text-espresso tracking-tight">Curated Product Catalog</h2>
+              <h2 className="text-xl font-bold text-espresso tracking-tight">
+                {t.storefront.preorderCatalogHeading}
+              </h2>
               <span className="text-xs text-slate tabular-nums">
-                {filteredProducts.length} items · Pay after confirmation
+                {filteredProducts.length} {t.storefront.preorderItemsSuffix}
               </span>
             </div>
             <div className="grid grid-cols-1 gap-3">
@@ -426,6 +412,8 @@ export function PreOrderDefaultBookingTemplate({
                 const isCopiedLink = copiedLinkRef === refCode;
                 const soldOut = prod.stockStatus === 'sold_out';
                 const isExpanded = Boolean(expandedIds[`prod-${prod.id}`]);
+                const hasMoreDetails = loc.description.length > 120 || loc.highlights.length > 0;
+                const spec1Display = loc.spec1Opts || prod.spec1Opts || [];
 
                 return (
                   <article
@@ -453,14 +441,18 @@ export function PreOrderDefaultBookingTemplate({
                           <button
                             type="button"
                             onClick={() => handleCopyRefCode(refCode)}
-                            title="Click to copy Ref Code"
+                            title={t.common.copyRef}
                             className="font-mono bg-cream px-2 py-0.5 rounded border border-champagne/40 text-espresso hover:bg-sunburst/40 inline-flex items-center gap-1 transition"
                           >
-                            <span>Ref: {refCode}</span>
+                            <span>
+                              {t.storefront.refShort} {refCode}
+                            </span>
                             {isCopiedRef && <Check className="w-3 h-3 text-champagne" />}
                           </button>
                           <span>·</span>
-                          <span className="uppercase tracking-wider">{prod.category}</span>
+                          <span className="uppercase tracking-wider">
+                            {loc.category || prod.category}
+                          </span>
                           {prod.partnerOrigin && (
                             <>
                               <span>·</span>
@@ -470,6 +462,9 @@ export function PreOrderDefaultBookingTemplate({
                         </div>
 
                         <h3 className="text-base font-bold text-espresso">{loc.name}</h3>
+                        {loc.subtitle && (
+                          <div className="text-xs font-semibold text-champagne">{loc.subtitle}</div>
+                        )}
 
                         <p
                           className={`text-xs sm:text-sm text-slate leading-relaxed ${
@@ -479,9 +474,32 @@ export function PreOrderDefaultBookingTemplate({
                           {loc.description}
                         </p>
 
-                        {prod.spec1Opts && prod.spec1Opts.length > 0 && (
+                        {isExpanded && loc.highlights.length > 0 && (
+                          <ul className="list-disc pl-4 space-y-0.5 text-xs text-espresso/90 pt-1">
+                            {loc.highlights.map((hl) => (
+                              <li key={hl}>{hl}</li>
+                            ))}
+                          </ul>
+                        )}
+
+                        {hasMoreDetails && (
+                          <button
+                            type="button"
+                            onClick={() => toggleExpanded(`prod-${prod.id}`)}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-champagne hover:underline"
+                          >
+                            <span>{isExpanded ? t.common.hideDetails : t.common.viewDetails}</span>
+                            {isExpanded ? (
+                              <ChevronUp className="w-3 h-3" />
+                            ) : (
+                              <ChevronDown className="w-3 h-3" />
+                            )}
+                          </button>
+                        )}
+
+                        {spec1Display.length > 0 && (
                           <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                            {prod.spec1Opts.map((opt) => (
+                            {spec1Display.map((opt) => (
                               <span
                                 key={opt}
                                 className="text-[11px] font-semibold bg-cream border border-champagne/40 px-2.5 py-0.5 rounded-lg text-espresso"
@@ -506,18 +524,18 @@ export function PreOrderDefaultBookingTemplate({
                         <button
                           type="button"
                           onClick={() => void handleCopyItemLink(refCode)}
-                          title="Copy Link"
+                          title={t.common.copyLink}
                           className="min-h-[36px] px-2.5 rounded-lg bg-cream border border-champagne/45 hover:border-champagne text-[11px] font-bold text-espresso inline-flex items-center gap-1 transition"
                         >
                           {isCopiedLink ? (
                             <>
                               <Check className="w-3 h-3 text-champagne" />
-                              <span>Copied</span>
+                              <span>{t.common.copied}</span>
                             </>
                           ) : (
                             <>
                               <Link2 className="w-3 h-3 text-champagne" />
-                              <span>Link</span>
+                              <span>{t.storefront.linkShort}</span>
                             </>
                           )}
                         </button>
@@ -532,13 +550,15 @@ export function PreOrderDefaultBookingTemplate({
                           }`}
                         >
                           {soldOut ? (
-                            <span>Sold Out</span>
+                            <span>{t.common.soldOut}</span>
                           ) : qtyInCart > 0 ? (
-                            <span>Added ({qtyInCart})</span>
+                            <span>
+                              {t.common.added} ({qtyInCart})
+                            </span>
                           ) : (
                             <>
                               <Plus className="w-3.5 h-3.5" />
-                              <span>Add to Pre-Order</span>
+                              <span>{t.storefront.addToPreorder}</span>
                             </>
                           )}
                         </button>
@@ -613,176 +633,6 @@ export function PreOrderDefaultBookingTemplate({
           </div>
         }
       />
-
-      {/* Pre-Order Footer Menu & Interactive Policy Modals */}
-      <footer id="contact" className="bg-[#3D2C20] text-[#F4ECE1] border-t border-champagne/30 py-12 px-4 sm:px-6 lg:px-8 mt-16">
-        <div className="max-w-7xl mx-auto space-y-8 text-center sm:text-left">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-8 items-center justify-between">
-            <div className="md:col-span-6 space-y-2">
-              <h3 className="text-lg font-bold text-white">{brandDoc.businessName}</h3>
-              <p className="text-xs text-[#E2C98F]/90 leading-relaxed">
-                {brandDoc.businessInfo.location} · {brandDoc.businessInfo.hours}
-              </p>
-              <div className="text-xs text-slate-300">
-                WhatsApp / Zalo / Phone: <span className="font-bold text-white">{whatsappNumber}</span>
-              </div>
-            </div>
-
-            <div className="md:col-span-6 flex flex-wrap items-center justify-center sm:justify-end gap-3 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => setActivePolicyModal('about')}
-                className="hover:text-sunburst transition"
-              >
-                About Brand
-              </button>
-              <span>·</span>
-              <button
-                type="button"
-                onClick={() => setActivePolicyModal('terms')}
-                className="hover:text-sunburst transition"
-              >
-                Pre-Order Terms
-              </button>
-              <span>·</span>
-              <button
-                type="button"
-                onClick={() => setActivePolicyModal('privacy')}
-                className="hover:text-sunburst transition"
-              >
-                Privacy Policy
-              </button>
-              <span>·</span>
-              <button
-                type="button"
-                onClick={() => setActivePolicyModal('shipping')}
-                className="hover:text-sunburst transition"
-              >
-                Shipping &amp; Delivery Policy
-              </button>
-              <span>·</span>
-              <button
-                type="button"
-                onClick={() => setActivePolicyModal('return')}
-                className="hover:text-sunburst transition"
-              >
-                Return &amp; Cancellation Policy
-              </button>
-              <span>·</span>
-              <button
-                type="button"
-                onClick={() => setActivePolicyModal('contact')}
-                className="hover:text-sunburst transition"
-              >
-                Contact
-              </button>
-            </div>
-          </div>
-
-          <div className="pt-8 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400">
-            <div>
-              © {new Date().getFullYear()} {brandDoc.businessName}. Authorized Sales Agent. Powered by HVSlot.
-            </div>
-            <div className="flex items-center gap-4">
-              <a href="#home" className="hover:text-white transition">Back to Top ↑</a>
-            </div>
-          </div>
-        </div>
-      </footer>
-
-      {/* Policy Modals */}
-      {activePolicyModal && (
-        <div
-          className="fixed inset-0 z-50 bg-espresso/60 backdrop-blur-xs flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-lg bg-white rounded-3xl border border-champagne/70 p-6 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto">
-            <div className="flex items-center justify-between gap-3 border-b border-champagne/30 pb-3">
-              <h3 className="text-base font-bold text-espresso">
-                {activePolicyModal === 'about' && `About ${brandDoc.businessName}`}
-                {activePolicyModal === 'terms' && 'Pre-Order & Zero Upfront Payment Terms'}
-                {activePolicyModal === 'privacy' && 'Buyer Privacy Policy'}
-                {activePolicyModal === 'shipping' && 'Shipping & Delivery Policy'}
-                {activePolicyModal === 'return' && 'Return & Cancellation Policy'}
-                {activePolicyModal === 'contact' && 'Sales Agent Contact & Inquiry'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setActivePolicyModal(null)}
-                className="w-8 h-8 rounded-xl bg-cream border border-champagne/40 text-espresso flex items-center justify-center font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="text-xs text-slate leading-relaxed space-y-3">
-              {activePolicyModal === 'about' && (
-                <>
-                  <p>
-                    <strong className="text-espresso">{brandDoc.businessName}</strong> is an authorized sales agent and curator working directly with partner workshops and growers.
-                  </p>
-                  <p>
-                    Every physical product listing is personally verified for authenticity, freshness, and quality before pre-order batch allocation.
-                  </p>
-                </>
-              )}
-
-              {activePolicyModal === 'terms' && (
-                <>
-                  <p>
-                    <strong className="text-espresso">Zero Upfront Payment:</strong> Submit your pre-order instantly with zero advance payment. Payment or COD is settled directly after stock confirmation and dispatch readiness.
-                  </p>
-                </>
-              )}
-
-              {activePolicyModal === 'privacy' && (
-                <>
-                  <p>
-                    Buyer contact data (Name, Phone/WhatsApp, Shipping Address) is used solely for order fulfillment and partner dispatch coordination.
-                  </p>
-                </>
-              )}
-
-              {activePolicyModal === 'shipping' && (
-                <>
-                  <p>
-                    <strong className="text-espresso">Domestic &amp; Cross-Border:</strong> Standard domestic shipping across Vietnam is coordinated via trusted courier partners. For cross-border international orders, contact Henry Vo directly for customs and freight quotes.
-                  </p>
-                </>
-              )}
-
-              {activePolicyModal === 'return' && (
-                <>
-                  <p>
-                    <strong className="text-espresso">Inspection &amp; Returns:</strong> Inspect goods upon delivery. Damaged or non-conforming items reported within 48 hours are eligible for replacement or full refund under partner workshop warranty.
-                  </p>
-                </>
-              )}
-
-              {activePolicyModal === 'contact' && (
-                <>
-                  <p>
-                    For bulk pre-orders, corporate gifting, or cross-border inquiries, reach out via WhatsApp/Zalo at{' '}
-                    <strong className="text-espresso">{whatsappNumber}</strong> or email{' '}
-                    <strong className="text-espresso">{brandDoc.businessInfo.email}</strong>.
-                  </p>
-                </>
-              )}
-            </div>
-
-            <div className="pt-3 border-t border-champagne/20 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setActivePolicyModal(null)}
-                className="px-5 py-2.5 rounded-xl bg-sunburst text-espresso font-bold text-xs"
-              >
-                Close Policy
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       <GuestChatDrawer
         open={chatDrawerOpen}

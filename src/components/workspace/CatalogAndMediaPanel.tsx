@@ -6,30 +6,51 @@ import {
   Copy,
   ExternalLink,
   FileText,
+  Globe,
   Image as ImageIcon,
+  Loader2,
   Plus,
   Save,
+  Sparkles,
   Star,
   Trash2,
 } from 'lucide-react';
 import type {
   BrandDocument,
+  BrandFaqItem,
   BrandMediaRecord,
   BrandProductItem,
   BrandServiceItem,
+  BrandUpdatePost,
   BusinessProfile,
   CatalogCurrency,
   CatalogStockStatus,
+  LocalizedBrandProfileText,
+  LocalizedCatalogText,
   MediaAttachment,
 } from '../../types/hvslot';
 import { getBrandModeCapabilities } from '../../services/catalogService';
+import {
+  translateFullBrandContent,
+  translateSingleProductItem,
+  translateSingleServiceItem,
+  type TargetTranslationLang,
+} from '../../services/translationService';
 import { FileUploadControl } from '../FileUploadControl';
 import { DEFAULT_SCHEDULING_CONFIG, type BrandSchedulingConfig } from '../../utils/schedulingRules';
+
+const TARGET_LANG_TABS: { code: TargetTranslationLang; label: string; name: string }[] = [
+  { code: 'vi', label: 'VI', name: 'Tiếng Việt' },
+  { code: 'ko', label: 'KO', name: '한국어' },
+  { code: 'ja', label: 'JA', name: '日本語' },
+];
 
 interface CatalogAndMediaPanelProps {
   business: BusinessProfile;
   brandDoc: BrandDocument;
   brandMedia: BrandMediaRecord[];
+  updates?: BrandUpdatePost[];
+  onUpsertUpdate?: (post: BrandUpdatePost) => Promise<void>;
   onSaveBrandDocumentPatch: (
     brandSlug: string,
     patch: Partial<BrandDocument>
@@ -61,13 +82,20 @@ export function CatalogAndMediaPanel({
   business,
   brandDoc,
   brandMedia,
+  updates = [],
+  onUpsertUpdate,
   onSaveBrandDocumentPatch,
   onUpdateBrandMedia,
   onMediaUploaded,
   readOnly = false,
 }: CatalogAndMediaPanelProps) {
   const [tagline, setTagline] = useState(brandDoc.businessInfo.tagline || '');
-  const [taglineVi, setTaglineVi] = useState(brandDoc.businessInfo.tagline_vi || '');
+  const [taglineVi, setTaglineVi] = useState(
+    brandDoc.businessInfo.i18n?.vi?.tagline ||
+      brandDoc.i18n?.vi?.tagline ||
+      brandDoc.businessInfo.tagline_vi ||
+      ''
+  );
   const [location, setLocation] = useState(brandDoc.businessInfo.location || '');
   const [hours, setHours] = useState(brandDoc.businessInfo.hours || '');
   const [highlightBadge, setHighlightBadge] = useState(
@@ -84,17 +112,41 @@ export function CatalogAndMediaPanel({
     return brandDoc.schedulingConfig || DEFAULT_SCHEDULING_CONFIG;
   });
 
+  const [profileI18n, setProfileI18n] = useState<
+    Partial<Record<TargetTranslationLang, LocalizedBrandProfileText>>
+  >(() => ({
+    ...(brandDoc.i18n || {}),
+    ...(brandDoc.businessInfo.i18n || {}),
+  }));
+  const [faqsI18n, setFaqsI18n] = useState<
+    Partial<Record<TargetTranslationLang, BrandFaqItem[]>>
+  >(() => ({ ...(brandDoc.businessInfo.faqs_i18n || {}) }));
+  const [showProfileI18n, setShowProfileI18n] = useState(false);
+  const [activeProfileLangTab, setActiveProfileLangTab] =
+    useState<TargetTranslationLang>('vi');
+  const [itemLangTabs, setItemLangTabs] = useState<
+    Record<string, TargetTranslationLang>
+  >({});
+
   const [services, setServices] = useState<BrandServiceItem[]>(brandDoc.services);
   const [products, setProducts] = useState<BrandProductItem[]>(brandDoc.products);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [mediaPickerTargetId, setMediaPickerTargetId] = useState<string | null>(null);
   const [savingCatalog, setSavingCatalog] = useState(false);
+  const [translatingAll, setTranslatingAll] = useState(false);
+  const [translatingItemId, setTranslatingItemId] = useState<string | null>(null);
   const [catalogFeedback, setCatalogFeedback] = useState('');
+  const [translateError, setTranslateError] = useState('');
   const [copiedMediaUrl, setCopiedMediaUrl] = useState<string | null>(null);
 
   useEffect(() => {
     setTagline(brandDoc.businessInfo.tagline || '');
-    setTaglineVi(brandDoc.businessInfo.tagline_vi || '');
+    setTaglineVi(
+      brandDoc.businessInfo.i18n?.vi?.tagline ||
+        brandDoc.i18n?.vi?.tagline ||
+        brandDoc.businessInfo.tagline_vi ||
+        ''
+    );
     setLocation(brandDoc.businessInfo.location || '');
     setHours(brandDoc.businessInfo.hours || '');
     setHighlightBadge(brandDoc.businessInfo.highlightBadge || '');
@@ -102,14 +154,95 @@ export function CatalogAndMediaPanel({
     setShippingPolicyNote(brandDoc.businessInfo.shippingPolicyNote || '');
     setTrustPillarsText((brandDoc.businessInfo.trustPillars || []).join('\n'));
     setSchedulingCfg(brandDoc.schedulingConfig || DEFAULT_SCHEDULING_CONFIG);
+    setProfileI18n({
+      ...(brandDoc.i18n || {}),
+      ...(brandDoc.businessInfo.i18n || {}),
+    });
+    setFaqsI18n({ ...(brandDoc.businessInfo.faqs_i18n || {}) });
     setServices(brandDoc.services);
     setProducts(brandDoc.products);
     setExpandedIds({});
     setMediaPickerTargetId(null);
+    setTranslateError('');
   }, [brandDoc.brandSlug]);
 
   const toggleExpand = (id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const getItemLangTab = (id: string): TargetTranslationLang =>
+    itemLangTabs[id] || 'vi';
+
+  const setItemLangTab = (id: string, lang: TargetTranslationLang) => {
+    setItemLangTabs((prev) => ({ ...prev, [id]: lang }));
+  };
+
+  const updateProfileI18nField = (
+    lang: TargetTranslationLang,
+    patch: Partial<LocalizedBrandProfileText>
+  ) => {
+    setProfileI18n((prev) => ({
+      ...prev,
+      [lang]: {
+        ...(prev[lang] || {}),
+        ...patch,
+      },
+    }));
+    if (lang === 'vi' && typeof patch.tagline === 'string') {
+      setTaglineVi(patch.tagline);
+    }
+  };
+
+  const updateServiceI18n = (
+    idx: number,
+    lang: TargetTranslationLang,
+    patch: Partial<LocalizedCatalogText>
+  ) => {
+    setServices((prev) =>
+      prev.map((item, i) => {
+        if (i !== idx) return item;
+        const nextLangEntry = { ...(item.i18n?.[lang] || {}), ...patch };
+        return {
+          ...item,
+          ...(lang === 'vi' && typeof patch.name === 'string'
+            ? { name_vi: patch.name }
+            : {}),
+          ...(lang === 'vi' && typeof patch.description === 'string'
+            ? { description_vi: patch.description }
+            : {}),
+          i18n: {
+            ...(item.i18n || {}),
+            [lang]: nextLangEntry,
+          },
+        };
+      })
+    );
+  };
+
+  const updateProductI18n = (
+    idx: number,
+    lang: TargetTranslationLang,
+    patch: Partial<LocalizedCatalogText>
+  ) => {
+    setProducts((prev) =>
+      prev.map((item, i) => {
+        if (i !== idx) return item;
+        const nextLangEntry = { ...(item.i18n?.[lang] || {}), ...patch };
+        return {
+          ...item,
+          ...(lang === 'vi' && typeof patch.name === 'string'
+            ? { name_vi: patch.name }
+            : {}),
+          ...(lang === 'vi' && typeof patch.description === 'string'
+            ? { description_vi: patch.description }
+            : {}),
+          i18n: {
+            ...(item.i18n || {}),
+            [lang]: nextLangEntry,
+          },
+        };
+      })
+    );
   };
 
   const imageMediaLibrary = brandMedia.filter(
@@ -118,10 +251,26 @@ export function CatalogAndMediaPanel({
       /\.(png|jpe?g|webp|gif|heic|heif)(\?|$)/i.test(m.fileUrl)
   );
 
+  const buildMergedProfileI18n = (): Partial<
+    Record<TargetTranslationLang, LocalizedBrandProfileText>
+  > => {
+    const merged: Partial<Record<TargetTranslationLang, LocalizedBrandProfileText>> = {
+      ...profileI18n,
+    };
+    if (taglineVi.trim()) {
+      merged.vi = {
+        ...(merged.vi || {}),
+        tagline: taglineVi.trim(),
+      };
+    }
+    return merged;
+  };
+
   const handleSaveAllCatalog = async () => {
     if (readOnly) return;
     setSavingCatalog(true);
     setCatalogFeedback('');
+    setTranslateError('');
     try {
       const nextPillars = trustPillarsText
         .split('\n')
@@ -155,17 +304,28 @@ export function CatalogAndMediaPanel({
         }
       });
 
+      const mergedProfileI18n = buildMergedProfileI18n();
+
       await onSaveBrandDocumentPatch(brandDoc.brandSlug, {
+        i18n: mergedProfileI18n,
         businessInfo: {
           ...brandDoc.businessInfo,
           tagline: tagline.trim(),
           ...(taglineVi.trim() ? { tagline_vi: taglineVi.trim() } : {}),
+          ...(mergedProfileI18n.vi?.hours
+            ? { hours_vi: mergedProfileI18n.vi.hours }
+            : {}),
+          ...(mergedProfileI18n.vi?.shippingPolicyNote
+            ? { shippingPolicyNote_vi: mergedProfileI18n.vi.shippingPolicyNote }
+            : {}),
           location: location.trim(),
           hours: hours.trim(),
           highlightBadge: highlightBadge.trim(),
           phone: phone.trim(),
           shippingPolicyNote: shippingPolicyNote.trim(),
           trustPillars: nextPillars,
+          i18n: mergedProfileI18n,
+          faqs_i18n: faqsI18n,
         },
         services: services.map((s, i) => ({
           ...s,
@@ -185,9 +345,146 @@ export function CatalogAndMediaPanel({
         },
         schedulingConfig: schedulingCfg,
       });
-      setCatalogFeedback('Catalog, inventory statuses & R2 photos synced to storefront.');
+      setCatalogFeedback(
+        'Catalog, translations (VI • KO • JA), inventory statuses & R2 photos synced to storefront.'
+      );
     } finally {
       setSavingCatalog(false);
+    }
+  };
+
+  const handleTranslateAllContent = async () => {
+    if (readOnly || translatingAll) return;
+    setTranslatingAll(true);
+    setTranslateError('');
+    setCatalogFeedback('');
+    try {
+      const nextPillars = trustPillarsText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .slice(0, 6);
+      const mergedProfileI18n = buildMergedProfileI18n();
+      const draftDoc: BrandDocument = {
+        ...brandDoc,
+        i18n: mergedProfileI18n,
+        businessInfo: {
+          ...brandDoc.businessInfo,
+          tagline: tagline.trim(),
+          location: location.trim(),
+          hours: hours.trim(),
+          highlightBadge: highlightBadge.trim(),
+          phone: phone.trim(),
+          shippingPolicyNote: shippingPolicyNote.trim(),
+          trustPillars: nextPillars,
+          i18n: mergedProfileI18n,
+          faqs_i18n: faqsI18n,
+        },
+        services,
+        products,
+      };
+
+      const { brandPatch, translatedUpdates } = await translateFullBrandContent({
+        brandDoc: draftDoc,
+        updates,
+        targetLanguages: ['vi', 'ko', 'ja'],
+      });
+
+      if (brandPatch.businessInfo?.i18n) {
+        setProfileI18n(brandPatch.businessInfo.i18n);
+        if (brandPatch.businessInfo.i18n.vi?.tagline) {
+          setTaglineVi(brandPatch.businessInfo.i18n.vi.tagline);
+        }
+      }
+      if (brandPatch.businessInfo?.faqs_i18n) {
+        setFaqsI18n(brandPatch.businessInfo.faqs_i18n);
+      }
+      if (brandPatch.services) {
+        setServices(brandPatch.services);
+      }
+      if (brandPatch.products) {
+        setProducts(brandPatch.products);
+      }
+
+      await onSaveBrandDocumentPatch(brandDoc.brandSlug, {
+        ...brandPatch,
+        schedulingConfig: schedulingCfg,
+      });
+
+      if (onUpsertUpdate && translatedUpdates.length > 0) {
+        for (const upd of translatedUpdates) {
+          await onUpsertUpdate(upd);
+        }
+      }
+
+      setShowProfileI18n(true);
+      setCatalogFeedback(
+        'AI Academic Translation (VI • KO • JA) saved to Firestore & live on your storefront ✓'
+      );
+    } catch (err) {
+      setTranslateError(
+        err instanceof Error
+          ? err.message
+          : 'AI Translation failed. Please verify your sign-in session and try again.'
+      );
+    } finally {
+      setTranslatingAll(false);
+    }
+  };
+
+  const handleTranslateService = async (idx: number) => {
+    if (readOnly || translatingItemId) return;
+    const svc = services[idx];
+    if (!svc) return;
+    setTranslatingItemId(svc.id);
+    setTranslateError('');
+    setCatalogFeedback('');
+    try {
+      const translated = await translateSingleServiceItem({
+        brandDoc,
+        service: svc,
+        targetLanguages: ['vi', 'ko', 'ja'],
+      });
+      const nextServices = services.map((item, i) => (i === idx ? translated : item));
+      setServices(nextServices);
+      await onSaveBrandDocumentPatch(brandDoc.brandSlug, {
+        services: nextServices,
+      });
+      setCatalogFeedback(`Translated "${svc.name}" into VI, KO & JA and saved ✓`);
+    } catch (err) {
+      setTranslateError(
+        err instanceof Error ? err.message : 'Item translation failed.'
+      );
+    } finally {
+      setTranslatingItemId(null);
+    }
+  };
+
+  const handleTranslateProduct = async (idx: number) => {
+    if (readOnly || translatingItemId) return;
+    const prd = products[idx];
+    if (!prd) return;
+    setTranslatingItemId(prd.id);
+    setTranslateError('');
+    setCatalogFeedback('');
+    try {
+      const translated = await translateSingleProductItem({
+        brandDoc,
+        product: prd,
+        targetLanguages: ['vi', 'ko', 'ja'],
+      });
+      const nextProducts = products.map((item, i) => (i === idx ? translated : item));
+      setProducts(nextProducts);
+      await onSaveBrandDocumentPatch(brandDoc.brandSlug, {
+        products: nextProducts,
+      });
+      setCatalogFeedback(`Translated "${prd.name}" into VI, KO & JA and saved ✓`);
+    } catch (err) {
+      setTranslateError(
+        err instanceof Error ? err.message : 'Item translation failed.'
+      );
+    } finally {
+      setTranslatingItemId(null);
     }
   };
 
@@ -288,7 +585,7 @@ export function CatalogAndMediaPanel({
         {/* Left: Rich Catalog & Storefront Copy Editor */}
         <fieldset disabled={readOnly} className="lg:col-span-7 space-y-5 min-w-0">
           <div className="bg-white rounded-2xl border border-champagne/65 p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-champagne/25">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-champagne/25">
               <div>
                 <h2 className="text-base font-bold text-espresso">
                   Storefront Copy &amp; Hours
@@ -299,21 +596,46 @@ export function CatalogAndMediaPanel({
                 </p>
               </div>
               {!readOnly && (
-                <button
-                  type="button"
-                  onClick={() => void handleSaveAllCatalog()}
-                  disabled={savingCatalog}
-                  className="px-3.5 min-h-[38px] rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center gap-1.5 shrink-0 disabled:opacity-60"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{savingCatalog ? 'Saving...' : 'Save Catalog'}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleTranslateAllContent()}
+                    disabled={translatingAll || savingCatalog}
+                    className="px-3.5 min-h-[38px] rounded-xl bg-espresso hover:brightness-110 text-sunburst font-bold text-xs inline-flex items-center gap-1.5 shrink-0 disabled:opacity-60 transition"
+                  >
+                    {translatingAll ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {translatingAll
+                        ? 'Translating VI • KO • JA...'
+                        : '✨ AI Academic Translate All Content (VI • KO • JA)'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveAllCatalog()}
+                    disabled={savingCatalog || translatingAll}
+                    className="px-3.5 min-h-[38px] rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center gap-1.5 shrink-0 disabled:opacity-60"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingCatalog ? 'Saving...' : 'Save Catalog'}</span>
+                  </button>
+                </div>
               )}
             </div>
 
             {catalogFeedback && (
               <div className="rounded-xl bg-cream border border-champagne px-3 py-2 text-xs font-semibold text-espresso">
                 {catalogFeedback}
+              </div>
+            )}
+
+            {translateError && (
+              <div className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 text-xs font-semibold text-amber-900">
+                {translateError}
               </div>
             )}
 
@@ -420,6 +742,149 @@ export function CatalogAndMediaPanel({
                   onChange={(e) => setShippingPolicyNote(e.target.value)}
                   className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
                 />
+              </div>
+
+              {/* Compact VI | KO | JA Manual Brand Profile Translation Tabs */}
+              <div className="rounded-xl border border-champagne/40 bg-cream/60 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowProfileI18n((v) => !v)}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-bold text-espresso hover:bg-cream transition"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Globe className="w-3.5 h-3.5 text-champagne" />
+                    <span>Brand Profile Translations (VI • KO • JA)</span>
+                    <span className="text-[10px] font-semibold text-slate">
+                      (
+                      {TARGET_LANG_TABS.filter(
+                        (tab) =>
+                          Boolean(profileI18n[tab.code]?.tagline) ||
+                          Boolean(profileI18n[tab.code]?.hours)
+                      )
+                        .map((t) => t.label)
+                        .join(' · ') || 'Not translated yet'}
+                      )
+                    </span>
+                  </span>
+                  {showProfileI18n ? (
+                    <ChevronUp className="w-4 h-4 text-champagne" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-champagne" />
+                  )}
+                </button>
+
+                {showProfileI18n && (
+                  <div className="px-3.5 pb-3.5 pt-2 border-t border-champagne/25 bg-white space-y-2.5 text-xs">
+                    <div className="flex items-center gap-1.5">
+                      {TARGET_LANG_TABS.map((tab) => (
+                        <button
+                          key={tab.code}
+                          type="button"
+                          onClick={() => setActiveProfileLangTab(tab.code)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                            activeProfileLangTab === tab.code
+                              ? 'bg-espresso text-sunburst'
+                              : 'bg-cream text-slate hover:text-espresso border border-champagne/30'
+                          }`}
+                        >
+                          {tab.label} · {tab.name}
+                        </button>
+                      ))}
+                    </div>
+
+                    {(() => {
+                      const entry = profileI18n[activeProfileLangTab] || {};
+                      return (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div>
+                              <label className="text-[11px] font-bold text-slate block mb-1">
+                                Tagline ({activeProfileLangTab.toUpperCase()})
+                              </label>
+                              <input
+                                type="text"
+                                value={entry.tagline || ''}
+                                onChange={(e) =>
+                                  updateProfileI18nField(activeProfileLangTab, {
+                                    tagline: e.target.value,
+                                  })
+                                }
+                                className="w-full h-9 px-2.5 rounded-lg bg-cream border border-champagne/40 text-xs text-espresso"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[11px] font-bold text-slate block mb-1">
+                                Opening Hours ({activeProfileLangTab.toUpperCase()})
+                              </label>
+                              <input
+                                type="text"
+                                value={entry.hours || ''}
+                                onChange={(e) =>
+                                  updateProfileI18nField(activeProfileLangTab, {
+                                    hours: e.target.value,
+                                  })
+                                }
+                                className="w-full h-9 px-2.5 rounded-lg bg-cream border border-champagne/40 text-xs text-espresso"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div>
+                              <label className="text-[11px] font-bold text-slate block mb-1">
+                                Highlight Notice ({activeProfileLangTab.toUpperCase()})
+                              </label>
+                              <input
+                                type="text"
+                                value={entry.highlightBadge || ''}
+                                onChange={(e) =>
+                                  updateProfileI18nField(activeProfileLangTab, {
+                                    highlightBadge: e.target.value,
+                                  })
+                                }
+                                className="w-full h-9 px-2.5 rounded-lg bg-cream border border-champagne/40 text-xs text-espresso"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[11px] font-bold text-slate block mb-1">
+                                Policy Note ({activeProfileLangTab.toUpperCase()})
+                              </label>
+                              <input
+                                type="text"
+                                value={entry.shippingPolicyNote || ''}
+                                onChange={(e) =>
+                                  updateProfileI18nField(activeProfileLangTab, {
+                                    shippingPolicyNote: e.target.value,
+                                  })
+                                }
+                                className="w-full h-9 px-2.5 rounded-lg bg-cream border border-champagne/40 text-xs text-espresso"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="text-[11px] font-bold text-slate block mb-1">
+                              Trust Pillars ({activeProfileLangTab.toUpperCase()} — one per line)
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={(entry.trustPillars || []).join('\n')}
+                              onChange={(e) =>
+                                updateProfileI18nField(activeProfileLangTab, {
+                                  trustPillars: e.target.value
+                                    .split('\n')
+                                    .map((l) => l.trim())
+                                    .filter(Boolean),
+                                })
+                              }
+                              className="w-full p-2 rounded-lg bg-cream border border-champagne/40 text-xs text-espresso"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1128,34 +1593,108 @@ export function CatalogAndMediaPanel({
                               />
                             </div>
 
-                            {/* Optional Vietnamese Localization */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-champagne/25">
-                              <input
-                                type="text"
-                                value={svc.name_vi || ''}
-                                onChange={(e) =>
-                                  setServices((prev) =>
-                                    prev.map((item, i) =>
-                                      i === idx ? { ...item, name_vi: e.target.value } : item
-                                    )
-                                  )
-                                }
-                                placeholder="Vietnamese Title (optional)"
-                                className="h-8 px-2.5 rounded-lg bg-cream border border-champagne/35 text-xs"
-                              />
-                              <input
-                                type="text"
-                                value={svc.description_vi || ''}
-                                onChange={(e) =>
-                                  setServices((prev) =>
-                                    prev.map((item, i) =>
-                                      i === idx ? { ...item, description_vi: e.target.value } : item
-                                    )
-                                  )
-                                }
-                                placeholder="Vietnamese Description (optional)"
-                                className="h-8 px-2.5 rounded-lg bg-cream border border-champagne/35 text-xs"
-                              />
+                            {/* Multilingual Translations (VI | KO | JA) + Per-Item AI Translate */}
+                            <div className="space-y-2 pt-2 border-t border-champagne/25">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-1">
+                                  <Globe className="w-3.5 h-3.5 text-champagne mr-0.5" />
+                                  {TARGET_LANG_TABS.map((tab) => {
+                                    const activeTab = getItemLangTab(svc.id);
+                                    const hasTr = Boolean(svc.i18n?.[tab.code]?.name);
+                                    return (
+                                      <button
+                                        key={tab.code}
+                                        type="button"
+                                        onClick={() => setItemLangTab(svc.id, tab.code)}
+                                        className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
+                                          activeTab === tab.code
+                                            ? 'bg-espresso text-sunburst'
+                                            : 'bg-cream text-slate hover:text-espresso border border-champagne/30'
+                                        }`}
+                                      >
+                                        {tab.label}
+                                        {hasTr ? ' ✓' : ''}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                {!readOnly && (
+                                  <button
+                                    type="button"
+                                    disabled={translatingItemId === svc.id || translatingAll}
+                                    onClick={() => void handleTranslateService(idx)}
+                                    className="px-2.5 py-1 rounded-lg bg-espresso text-sunburst text-[11px] font-bold inline-flex items-center gap-1 hover:brightness-110 disabled:opacity-60 transition"
+                                  >
+                                    {translatingItemId === svc.id ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Sparkles className="w-3 h-3" />
+                                    )}
+                                    <span>
+                                      {translatingItemId === svc.id
+                                        ? 'Translating...'
+                                        : '✨ Translate Item'}
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
+
+                              {(() => {
+                                const langKey = getItemLangTab(svc.id);
+                                const locEntry = svc.i18n?.[langKey] || {};
+                                return (
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <input
+                                      type="text"
+                                      value={
+                                        locEntry.name ||
+                                        (langKey === 'vi' ? svc.name_vi || '' : '')
+                                      }
+                                      onChange={(e) =>
+                                        updateServiceI18n(idx, langKey, { name: e.target.value })
+                                      }
+                                      placeholder={`Title (${langKey.toUpperCase()})`}
+                                      className="h-8 px-2.5 rounded-lg bg-cream border border-champagne/35 text-xs"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={locEntry.category || ''}
+                                      onChange={(e) =>
+                                        updateServiceI18n(idx, langKey, {
+                                          category: e.target.value,
+                                        })
+                                      }
+                                      placeholder={`Category (${langKey.toUpperCase()})`}
+                                      className="h-8 px-2.5 rounded-lg bg-cream border border-champagne/35 text-xs"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={locEntry.subtitle || ''}
+                                      onChange={(e) =>
+                                        updateServiceI18n(idx, langKey, {
+                                          subtitle: e.target.value,
+                                        })
+                                      }
+                                      placeholder={`Subtitle (${langKey.toUpperCase()})`}
+                                      className="h-8 px-2.5 rounded-lg bg-cream border border-champagne/35 text-xs"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={
+                                        locEntry.description ||
+                                        (langKey === 'vi' ? svc.description_vi || '' : '')
+                                      }
+                                      onChange={(e) =>
+                                        updateServiceI18n(idx, langKey, {
+                                          description: e.target.value,
+                                        })
+                                      }
+                                      placeholder={`Description (${langKey.toUpperCase()})`}
+                                      className="h-8 px-2.5 rounded-lg bg-cream border border-champagne/35 text-xs"
+                                    />
+                                  </div>
+                                );
+                              })()}
                             </div>
                           </div>
                         )}
@@ -1836,34 +2375,108 @@ export function CatalogAndMediaPanel({
                               />
                             </div>
 
-                            {/* Optional Vietnamese Localization */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-champagne/25">
-                              <input
-                                type="text"
-                                value={prd.name_vi || ''}
-                                onChange={(e) =>
-                                  setProducts((prev) =>
-                                    prev.map((item, i) =>
-                                      i === idx ? { ...item, name_vi: e.target.value } : item
-                                    )
-                                  )
-                                }
-                                placeholder="Vietnamese Title (optional)"
-                                className="h-8 px-2.5 rounded-lg bg-cream border border-champagne/35 text-xs"
-                              />
-                              <input
-                                type="text"
-                                value={prd.description_vi || ''}
-                                onChange={(e) =>
-                                  setProducts((prev) =>
-                                    prev.map((item, i) =>
-                                      i === idx ? { ...item, description_vi: e.target.value } : item
-                                    )
-                                  )
-                                }
-                                placeholder="Vietnamese Description (optional)"
-                                className="h-8 px-2.5 rounded-lg bg-cream border border-champagne/35 text-xs"
-                              />
+                            {/* Multilingual Translations (VI | KO | JA) + Per-Item AI Translate */}
+                            <div className="space-y-2 pt-2 border-t border-champagne/25">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-1">
+                                  <Globe className="w-3.5 h-3.5 text-champagne mr-0.5" />
+                                  {TARGET_LANG_TABS.map((tab) => {
+                                    const activeTab = getItemLangTab(prd.id);
+                                    const hasTr = Boolean(prd.i18n?.[tab.code]?.name);
+                                    return (
+                                      <button
+                                        key={tab.code}
+                                        type="button"
+                                        onClick={() => setItemLangTab(prd.id, tab.code)}
+                                        className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
+                                          activeTab === tab.code
+                                            ? 'bg-espresso text-sunburst'
+                                            : 'bg-cream text-slate hover:text-espresso border border-champagne/30'
+                                        }`}
+                                      >
+                                        {tab.label}
+                                        {hasTr ? ' ✓' : ''}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                {!readOnly && (
+                                  <button
+                                    type="button"
+                                    disabled={translatingItemId === prd.id || translatingAll}
+                                    onClick={() => void handleTranslateProduct(idx)}
+                                    className="px-2.5 py-1 rounded-lg bg-espresso text-sunburst text-[11px] font-bold inline-flex items-center gap-1 hover:brightness-110 disabled:opacity-60 transition"
+                                  >
+                                    {translatingItemId === prd.id ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Sparkles className="w-3 h-3" />
+                                    )}
+                                    <span>
+                                      {translatingItemId === prd.id
+                                        ? 'Translating...'
+                                        : '✨ Translate Item'}
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
+
+                              {(() => {
+                                const langKey = getItemLangTab(prd.id);
+                                const locEntry = prd.i18n?.[langKey] || {};
+                                return (
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <input
+                                      type="text"
+                                      value={
+                                        locEntry.name ||
+                                        (langKey === 'vi' ? prd.name_vi || '' : '')
+                                      }
+                                      onChange={(e) =>
+                                        updateProductI18n(idx, langKey, { name: e.target.value })
+                                      }
+                                      placeholder={`Product Title (${langKey.toUpperCase()})`}
+                                      className="h-8 px-2.5 rounded-lg bg-cream border border-champagne/35 text-xs"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={locEntry.category || ''}
+                                      onChange={(e) =>
+                                        updateProductI18n(idx, langKey, {
+                                          category: e.target.value,
+                                        })
+                                      }
+                                      placeholder={`Category (${langKey.toUpperCase()})`}
+                                      className="h-8 px-2.5 rounded-lg bg-cream border border-champagne/35 text-xs"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={locEntry.subtitle || ''}
+                                      onChange={(e) =>
+                                        updateProductI18n(idx, langKey, {
+                                          subtitle: e.target.value,
+                                        })
+                                      }
+                                      placeholder={`Subtitle (${langKey.toUpperCase()})`}
+                                      className="h-8 px-2.5 rounded-lg bg-cream border border-champagne/35 text-xs"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={
+                                        locEntry.description ||
+                                        (langKey === 'vi' ? prd.description_vi || '' : '')
+                                      }
+                                      onChange={(e) =>
+                                        updateProductI18n(idx, langKey, {
+                                          description: e.target.value,
+                                        })
+                                      }
+                                      placeholder={`Description (${langKey.toUpperCase()})`}
+                                      className="h-8 px-2.5 rounded-lg bg-cream border border-champagne/35 text-xs"
+                                    />
+                                  </div>
+                                );
+                              })()}
                             </div>
                           </div>
                         )}

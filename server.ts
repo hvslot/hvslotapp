@@ -19,6 +19,7 @@ const EMAIL_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const emailRateLimitStore = new Map<string, number[]>();
 
 interface FirebaseAppletConfigFile {
+  apiKey?: string;
   projectId?: string;
   firestoreDatabaseId?: string;
 }
@@ -1270,6 +1271,217 @@ async function startServer() {
       }
     }
   );
+
+  // =========================================================================
+  // AI ACADEMIC BRAND TRANSLATION ENDPOINT (POST /api/translate-brand)
+  // Translates Brand Profile, Services, Products, and Updates into VI, KO, JA
+  // =========================================================================
+  app.post('/api/translate-brand', async (req: Request, res: Response) => {
+    try {
+      const authHeader = String(req.headers.authorization || '').trim();
+      const hasBearer = authHeader.toLowerCase().startsWith('bearer ') && authHeader.length > 20;
+      if (!hasBearer) {
+        res.status(401).json({ error: 'Authentication required. Please sign in to translate brand content.' });
+        return;
+      }
+
+      const idToken = authHeader.slice(7).trim();
+      const fbCfg = loadFirebaseAppletConfig();
+      if (fbCfg.apiKey) {
+        try {
+          const verifyRes = await fetch(
+            `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(fbCfg.apiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ idToken }),
+            }
+          );
+          if (verifyRes.status === 400 || verifyRes.status === 401 || verifyRes.status === 403) {
+            res.status(401).json({ error: 'Invalid or expired Firebase session. Please sign in again.' });
+            return;
+          }
+        } catch {
+          // If Identity Toolkit is temporarily unreachable, verify JWT structural integrity
+          if (idToken.split('.').length !== 3) {
+            res.status(401).json({ error: 'Invalid authentication token.' });
+            return;
+          }
+        }
+      }
+
+      // Optional Cloudflare Worker proxy if configured in environment
+      const workerTranslateUrl = (process.env.CLOUDFLARE_TRANSLATE_URL || '').trim();
+      if (workerTranslateUrl && /^https?:\/\//i.test(workerTranslateUrl)) {
+        try {
+          const workerRes = await fetch(workerTranslateUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: authHeader,
+            },
+            body: JSON.stringify(req.body || {}),
+          });
+          if (workerRes.ok) {
+            const workerJson = await workerRes.json();
+            res.status(200).json(workerJson);
+            return;
+          }
+        } catch {
+          // Fall back to direct server-side Gemini translation below
+        }
+      }
+
+      const body = (req.body || {}) as {
+        brandSlug?: string;
+        businessName?: string;
+        category?: string;
+        targetLanguages?: string[];
+        brandProfile?: Record<string, unknown>;
+        services?: Array<Record<string, unknown>>;
+        products?: Array<Record<string, unknown>>;
+        updates?: Array<Record<string, unknown>>;
+      };
+
+      const brandSlug = sanitizeSlug(String(body.brandSlug || 'brand'));
+      const businessName = String(body.businessName || brandSlug).slice(0, 120);
+      const category = String(body.category || 'Hospitality & Retail').slice(0, 80);
+      const targetLanguages = Array.isArray(body.targetLanguages) && body.targetLanguages.length > 0
+        ? body.targetLanguages.filter((l): l is 'vi' | 'ko' | 'ja' => l === 'vi' || l === 'ko' || l === 'ja')
+        : (['vi', 'ko', 'ja'] as const);
+
+      const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+      if (!apiKey) {
+        res.status(503).json({
+          error: 'GEMINI_API_KEY is not configured on this server.',
+        });
+        return;
+      }
+
+      const sourcePayload = {
+        businessName,
+        category,
+        brandProfile: body.brandProfile || undefined,
+        services: Array.isArray(body.services) ? body.services.slice(0, 50) : [],
+        products: Array.isArray(body.products) ? body.products.slice(0, 50) : [],
+        updates: Array.isArray(body.updates) ? body.updates.slice(0, 20) : [],
+      };
+
+      const systemInstruction = `You are a senior luxury hospitality, wellness spa, and artisan retail copywriter and academic translator.
+Translate the provided English brand profile, catalog services/products, and promotional updates into natural, idiomatic, high-trust marketing copy for the requested languages: ${targetLanguages.join(', ')}.
+
+STRICT RULES:
+1. Preserve proper nouns, brand names ("${businessName}", "HVSlot"), reference codes (like RWS-S01, HVS-P01, HVS-XXXXXX), prices, currencies (VND, USD, ₫), durations/units where appropriate (e.g., "60 min" -> "60 phút" in VI, "60분" in KO, "60分" in JA), and URLs/emails/phone numbers unchanged.
+2. Tone:
+   - vi (Vietnamese): Refined, warm, clear Vietnamese hospitality & boutique retail phrasing (natural diacritics, avoid stiff word-for-word machine translation).
+   - ko (Korean): Polite, upscale Korean hospitality tone (해요체 / 하십시오체 suitable for premium Da Nang wellness & boutique curation).
+   - ja (Japanese): Polished, courteous Japanese omotenashi tone (丁寧語 / です・ます調).
+3. Return ONLY valid JSON matching this exact top-level shape (no markdown fences, no extra commentary):
+{
+  "vi": {
+    "brandProfile": {
+      "tagline": "string",
+      "description": "string (if present in source)",
+      "seoTitle": "string (if present)",
+      "seoDescription": "string (if present)",
+      "thankYouNote": "string (if present)",
+      "hours": "string (if present)",
+      "highlightBadge": "string (if present)",
+      "shippingPolicyNote": "string (if present)",
+      "trustPillars": ["same count as source"],
+      "howToSteps": ["same count as source"],
+      "faqs": [{"q": "string", "a": "string"}]
+    },
+    "services": {
+      "<service_id>": {
+        "name": "string",
+        "category": "string",
+        "subtitle": "string",
+        "description": "string",
+        "highlights": ["string"],
+        "badge": "string",
+        "variantLabels": ["same count and order as source variantLabels"]
+      }
+    },
+    "products": {
+      "<product_id>": {
+        "name": "string",
+        "category": "string",
+        "subtitle": "string",
+        "description": "string",
+        "highlights": ["string"],
+        "badge": "string",
+        "variantLabels": ["same count as source"],
+        "spec1Label": "string",
+        "spec1Opts": ["same count as source"],
+        "spec2Label": "string",
+        "spec2Opts": ["same count as source"]
+      }
+    },
+    "updates": {
+      "<update_id>": {
+        "title": "string",
+        "summary": "string",
+        "body": "string",
+        "ctaLabel": "string"
+      }
+    }
+  },
+  "ko": { ...same structure... },
+  "ja": { ...same structure... }
+}
+4. Only include language keys requested (${targetLanguages.join(', ')}). Keep every service/product/update ID key identical to the input.`;
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        store: false,
+        system_instruction: systemInstruction,
+        input: JSON.stringify(sourcePayload),
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+        },
+      });
+
+      const textOutput = (interaction.outputs || [])
+        .filter((o): o is { type: 'text'; text: string } => o.type === 'text' && typeof (o as { text?: string }).text === 'string')
+        .map((o) => o.text)
+        .join('')
+        .trim();
+
+      if (!textOutput) {
+        res.status(502).json({ error: 'Gemini returned an empty translation payload.' });
+        return;
+      }
+
+      const cleanedJson = textOutput
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+
+      const parsed = JSON.parse(cleanedJson) as Record<string, unknown>;
+
+      res.status(200).json({
+        ok: true,
+        brandSlug,
+        translations: parsed,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AI translation request failed.';
+      console.error('POST /api/translate-brand error:', err);
+      res.status(500).json({ error: msg });
+    }
+  });
 
   // Vite dev middleware vs production static build
   if (process.env.NODE_ENV !== 'production') {

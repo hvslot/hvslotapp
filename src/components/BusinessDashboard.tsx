@@ -1224,6 +1224,8 @@ export function BusinessDashboard({
           business={business}
           brandDoc={brandDoc}
           brandMedia={brandMedia}
+          updates={brandUpdates}
+          onUpsertUpdate={onUpsertUpdate}
           onSaveBrandDocumentPatch={onSaveBrandDocumentPatch}
           onUpdateBrandMedia={onUpdateBrandMedia}
           onMediaUploaded={onMediaUploaded}

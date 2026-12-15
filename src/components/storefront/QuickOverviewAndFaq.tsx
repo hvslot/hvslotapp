@@ -33,29 +33,37 @@ export function QuickOverviewAndFaq({
   const activeProducts = supportsPreorder
     ? sortCatalogItems(brandDoc.products.filter(isCatalogItemVisible))
     : [];
-  const localizedInfo = getLocalizedBusinessInfoText(brandDoc.businessInfo, lang);
+  const localizedInfo = getLocalizedBusinessInfoText(brandDoc.businessInfo, lang, brandDoc.i18n);
 
   const faqs: BrandFaqItem[] = [...localizedInfo.faqs];
   const faqTextLower = faqs.map((f) => `${f.q} ${f.a}`.toLowerCase()).join(' ');
+  const hasLocationFaq = /location|hours|địa chỉ|giờ mở cửa|위치|운영시간|場所|営業時間/i.test(
+    faqTextLower
+  );
+  const hasConfirmFaq = /confirm|xác nhận|확정|確認/i.test(faqTextLower);
 
-  if (lang === 'en' && !faqTextLower.includes('location') && !faqTextLower.includes('hours')) {
+  if (!hasLocationFaq) {
+    const locationFull = `${brandDoc.businessInfo.location}${
+      brandDoc.businessInfo.city ? ` (${brandDoc.businessInfo.city})` : ''
+    }`;
     faqs.push({
-      q: `Where is ${brandDoc.businessName} located and what are the opening hours?`,
-      a: `${brandDoc.businessName} is located at ${brandDoc.businessInfo.location}${
-        brandDoc.businessInfo.city ? ` (${brandDoc.businessInfo.city})` : ''
-      }. Open ${localizedInfo.hours}.`,
+      q: t.storefront.defaultFaqLocationQ.replace('{brand}', brandDoc.businessName),
+      a: t.storefront.defaultFaqLocationA
+        .replace('{brand}', brandDoc.businessName)
+        .replace('{location}', locationFull)
+        .replace('{hours}', localizedInfo.hours),
     });
   }
-  if (lang === 'en' && !faqTextLower.includes('confirm')) {
+  if (!hasConfirmFaq) {
     const confirmSubject =
       supportsBooking && !supportsPreorder
-        ? 'booking'
+        ? t.storefront.confirmSubjectBooking
         : !supportsBooking && supportsPreorder
-          ? 'pre-order'
-          : 'booking or pre-order';
+          ? t.storefront.confirmSubjectPreorder
+          : t.storefront.confirmSubjectBoth;
     faqs.push({
-      q: `How is my ${confirmSubject} confirmed?`,
-      a: 'Every request receives an instant HVS-XXXXXX reference code with zero upfront deposit. Our team reconfirms directly via your chosen WhatsApp Text, WhatsApp Call, or Phone Call channel.',
+      q: t.storefront.defaultFaqConfirmQ.replace('{subject}', confirmSubject),
+      a: t.storefront.defaultFaqConfirmA,
     });
   }
 
@@ -118,11 +126,13 @@ export function QuickOverviewAndFaq({
                         </td>
                         <td className="py-3 px-3">
                           <div className="font-bold text-espresso">{loc.name}</div>
-                          <div className="text-[11px] text-slate">{srv.category}</div>
+                          <div className="text-[11px] text-slate">{loc.category || srv.category}</div>
                         </td>
                         <td className="py-3 px-3 text-espresso tabular-nums whitespace-nowrap">
                           {srv.variants && srv.variants.length > 1
-                            ? srv.variants.map((v) => v.label).join(' / ')
+                            ? srv.variants
+                                .map((v, vi) => loc.variantLabels?.[vi] || v.label)
+                                .join(' / ')
                             : `${srv.durationMins} ${t.common.minShort}`}
                         </td>
                         <td className="py-3 px-3 text-right font-bold text-espresso tabular-nums whitespace-nowrap">
@@ -141,8 +151,10 @@ export function QuickOverviewAndFaq({
                     const soldOut = prod.stockStatus === 'sold_out';
                     const unitLabel =
                       prod.spec2Opts && prod.spec2Opts.length > 0
-                        ? prod.spec2Opts.map((o) => o.label).join(' / ')
-                        : prod.spec1Label || 'Standard';
+                        ? prod.spec2Opts
+                            .map((o, oi) => loc.spec2Opts?.[oi] || o.label)
+                            .join(' / ')
+                        : loc.spec1Label || prod.spec1Label || 'Standard';
                     return (
                       <tr key={prod.id} className="hover:bg-cream/55 transition-colors">
                         <td className="py-3 px-4 font-mono font-bold text-champagne whitespace-nowrap">
@@ -161,7 +173,7 @@ export function QuickOverviewAndFaq({
                         </td>
                         <td className="py-3 px-3">
                           <div className="font-bold text-espresso">{loc.name}</div>
-                          <div className="text-[11px] text-slate">{prod.category}</div>
+                          <div className="text-[11px] text-slate">{loc.category || prod.category}</div>
                         </td>
                         <td className="py-3 px-3 text-espresso whitespace-nowrap">
                           {unitLabel}

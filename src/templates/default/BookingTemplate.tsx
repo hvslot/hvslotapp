@@ -65,7 +65,11 @@ export function DefaultBookingTemplate({
 }: BrandTemplateProps) {
   const { lang: contextLang, t } = useLanguage();
   const activeLang = propLang || contextLang;
-  const localizedInfo = getLocalizedBusinessInfoText(brandDoc.businessInfo, activeLang);
+  const localizedInfo = getLocalizedBusinessInfoText(
+    brandDoc.businessInfo,
+    activeLang,
+    brandDoc.i18n
+  );
 
   const { supportsBooking, supportsPreorder, defaultRecordMode } =
     getBrandModeCapabilities(brandDoc);
@@ -416,9 +420,9 @@ export function DefaultBookingTemplate({
           </div>
 
           {/* 4-Pillar Trust Strip */}
-          {brandDoc.businessInfo.trustPillars.length > 0 && (
+          {localizedInfo.trustPillars.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-3 border-t border-champagne/20">
-              {brandDoc.businessInfo.trustPillars.map((pillar) => (
+              {localizedInfo.trustPillars.map((pillar) => (
                 <div
                   key={pillar}
                   className="flex items-center gap-2 text-xs font-semibold text-espresso"
@@ -495,7 +499,7 @@ export function DefaultBookingTemplate({
                         <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-champagne">
                           <span className="font-mono">{refCode}</span>
                           <span>·</span>
-                          <span>{srv.category}</span>
+                          <span>{loc.category || srv.category}</span>
                           <span>·</span>
                           <span>
                             {srv.durationMins} {t.common.minShort}
@@ -656,9 +660,13 @@ export function DefaultBookingTemplate({
                       )}
                       <div className="space-y-1.5 min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-champagne">
-                          <span className="font-mono">Ref: {refCode}</span>
+                          <span className="font-mono">
+                            {t.storefront.refShort} {refCode}
+                          </span>
                           <span>·</span>
-                          <span className="uppercase tracking-wider">{prod.category}</span>
+                          <span className="uppercase tracking-wider">
+                            {loc.category || prod.category}
+                          </span>
                           {prod.featured && (
                             <span className="px-1.5 py-0.5 rounded bg-sunburst/45 text-espresso text-[10px] uppercase">
                               {t.common.featured}

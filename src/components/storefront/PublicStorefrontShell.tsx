@@ -46,7 +46,7 @@ export function PublicStorefrontShell({
 
   const { businessName, brandSlug, businessInfo, media } = brandDoc;
   const { supportsBooking, supportsPreorder } = getBrandModeCapabilities(brandDoc);
-  const localizedInfo = getLocalizedBusinessInfoText(businessInfo, activeLang);
+  const localizedInfo = getLocalizedBusinessInfoText(businessInfo, activeLang, brandDoc.i18n);
 
   const whatsappUrl = buildWhatsAppReconfirmUrl(
     businessInfo.whatsapp || businessInfo.phone,
@@ -417,7 +417,7 @@ export function PublicStorefrontShell({
                   </div>
                   {businessInfo.phone && (
                     <div>
-                      <strong>Phone:</strong>{' '}
+                      <strong>{t.storefront.phoneLabel}:</strong>{' '}
                       <a href={telUrl} className="underline font-semibold">
                         {businessInfo.phone}
                       </a>
@@ -425,7 +425,7 @@ export function PublicStorefrontShell({
                   )}
                   {businessInfo.email && (
                     <div>
-                      <strong>Email:</strong>{' '}
+                      <strong>{t.storefront.emailLabel}:</strong>{' '}
                       <a href={`mailto:${businessInfo.email}`} className="underline font-semibold">
                         {businessInfo.email}
                       </a>

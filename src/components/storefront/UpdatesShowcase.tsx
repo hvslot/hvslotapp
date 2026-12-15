@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, ExternalLink, Megaphone, Sparkles, X } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
+import { getLocalizedUpdateText } from '../../i18n/translations';
 import { isUpdateActive } from '../../services/updateService';
 import type { BrandUpdatePost } from '../../types/hvslot';
 
@@ -19,9 +20,10 @@ export function PinnedAnnouncementBar({
   onTriggerOffer: (post: BrandUpdatePost) => void;
   onOpenDetail: (post: BrandUpdatePost) => void;
 }) {
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
   const pinnedPost = updates.find((u) => u.pinned && isUpdateActive(u));
   if (!pinnedPost) return null;
+  const locPinned = getLocalizedUpdateText(pinnedPost, lang);
 
   return (
     <div className="w-full bg-espresso text-white border-b border-champagne/30">
@@ -35,7 +37,7 @@ export function PinnedAnnouncementBar({
           <span className="font-bold text-sunburst shrink-0 hidden sm:inline">
             {t.updates.pinnedBadge}:
           </span>
-          <span className="font-medium truncate">{pinnedPost.title}</span>
+          <span className="font-medium truncate">{locPinned.title}</span>
         </button>
 
         {pinnedPost.ctaType === 'link' && pinnedPost.externalUrl ? (
@@ -45,7 +47,7 @@ export function PinnedAnnouncementBar({
             rel="noopener noreferrer"
             className="shrink-0 inline-flex items-center gap-1 font-bold text-sunburst hover:underline whitespace-nowrap"
           >
-            <span>{pinnedPost.ctaLabel || t.common.viewDetails}</span>
+            <span>{locPinned.ctaLabel || t.common.viewDetails}</span>
             <ExternalLink className="w-3 h-3" />
           </a>
         ) : (
@@ -54,7 +56,7 @@ export function PinnedAnnouncementBar({
             onClick={() => onTriggerOffer(pinnedPost)}
             className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded bg-sunburst text-espresso font-bold text-[11px] hover:brightness-95 transition whitespace-nowrap"
           >
-            <span>{pinnedPost.ctaLabel || t.common.bookNow}</span>
+            <span>{locPinned.ctaLabel || t.common.bookNow}</span>
             <ArrowRight className="w-3 h-3" />
           </button>
         )}
@@ -68,9 +70,10 @@ export function UpdatesShowcase({
   initialOpenUpdateId,
   onTriggerOffer,
 }: UpdatesShowcaseProps) {
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
   const activePosts = updates.filter((u) => isUpdateActive(u)).slice(0, 4);
   const [selectedPost, setSelectedPost] = useState<BrandUpdatePost | null>(null);
+  const locSelected = selectedPost ? getLocalizedUpdateText(selectedPost, lang) : null;
 
   useEffect(() => {
     if (!initialOpenUpdateId) return;
@@ -93,7 +96,9 @@ export function UpdatesShowcase({
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {activePosts.map((post) => (
+        {activePosts.map((post) => {
+          const loc = getLocalizedUpdateText(post, lang);
+          return (
           <article
             key={post.id}
             className="bg-white border border-champagne/35 rounded-xl overflow-hidden flex flex-col justify-between hover:border-champagne transition"
@@ -103,7 +108,7 @@ export function UpdatesShowcase({
                 <div className="aspect-[16/9] w-full overflow-hidden bg-cream border-b border-champagne/20">
                   <img
                     src={post.imageUrl}
-                    alt={post.title}
+                    alt={loc.title}
                     className="w-full h-full object-cover"
                     loading="lazy"
                   />
@@ -118,8 +123,8 @@ export function UpdatesShowcase({
                     <span className="tabular-nums">{post.expiresAt.slice(0, 10)}</span>
                   )}
                 </div>
-                <h3 className="text-base font-bold text-espresso leading-snug">{post.title}</h3>
-                <p className="text-xs sm:text-sm text-slate leading-relaxed">{post.summary}</p>
+                <h3 className="text-base font-bold text-espresso leading-snug">{loc.title}</h3>
+                <p className="text-xs sm:text-sm text-slate leading-relaxed">{loc.summary}</p>
               </div>
             </div>
 
@@ -139,7 +144,7 @@ export function UpdatesShowcase({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-cream border border-champagne/50 text-xs font-bold text-espresso hover:border-champagne transition"
                 >
-                  <span>{post.ctaLabel || t.common.viewDetails}</span>
+                  <span>{loc.ctaLabel || t.common.viewDetails}</span>
                   <ExternalLink className="w-3 h-3 text-champagne" />
                 </a>
               ) : (
@@ -148,28 +153,29 @@ export function UpdatesShowcase({
                   onClick={() => onTriggerOffer(post)}
                   className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-sunburst hover:brightness-95 text-xs font-bold text-espresso transition"
                 >
-                  <span>{post.ctaLabel || t.common.bookNow}</span>
+                  <span>{loc.ctaLabel || t.common.bookNow}</span>
                   <ArrowRight className="w-3 h-3" />
                 </button>
               )}
             </div>
           </article>
-        ))}
+          );
+        })}
       </div>
 
-      {selectedPost && (
+      {selectedPost && locSelected && (
         <div
           className="fixed inset-0 z-50 bg-espresso/50 backdrop-blur-sm flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
-          aria-label={selectedPost.title}
+          aria-label={locSelected.title}
         >
           <div className="max-w-lg w-full bg-white rounded-2xl border border-champagne/50 overflow-hidden shadow-xl">
             {selectedPost.imageUrl && (
               <div className="aspect-[16/9] w-full bg-cream border-b border-champagne/25">
                 <img
                   src={selectedPost.imageUrl}
-                  alt={selectedPost.title}
+                  alt={locSelected.title}
                   className="w-full h-full object-cover"
                 />
               </div>
@@ -181,7 +187,7 @@ export function UpdatesShowcase({
                     {selectedPost.pinned ? t.updates.pinnedBadge : t.nav.news}
                   </div>
                   <h3 className="text-xl font-bold text-espresso mt-1 leading-snug">
-                    {selectedPost.title}
+                    {locSelected.title}
                   </h3>
                 </div>
                 <button
@@ -195,7 +201,7 @@ export function UpdatesShowcase({
               </div>
 
               <p className="text-sm text-slate leading-relaxed whitespace-pre-line">
-                {selectedPost.body || selectedPost.summary}
+                {locSelected.body || locSelected.summary}
               </p>
 
               <div className="pt-2 flex flex-wrap items-center justify-end gap-2.5 border-t border-champagne/20">
@@ -213,7 +219,7 @@ export function UpdatesShowcase({
                     rel="noopener noreferrer"
                     className="min-h-[40px] px-4 rounded-xl bg-sunburst text-espresso font-bold text-xs inline-flex items-center gap-1.5"
                   >
-                    <span>{selectedPost.ctaLabel || t.common.viewDetails}</span>
+                    <span>{locSelected.ctaLabel || t.common.viewDetails}</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 ) : (
@@ -226,7 +232,7 @@ export function UpdatesShowcase({
                     }}
                     className="min-h-[40px] px-4 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center gap-1.5"
                   >
-                    <span>{selectedPost.ctaLabel || t.common.bookNow}</span>
+                    <span>{locSelected.ctaLabel || t.common.bookNow}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 )}

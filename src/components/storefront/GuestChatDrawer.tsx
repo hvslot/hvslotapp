@@ -14,10 +14,10 @@ import {
   X,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
+import { getLocalizedReconfirmLabel } from '../../i18n/translations';
 import {
   buildTelUrl,
   buildWhatsAppReconfirmUrl,
-  formatReconfirmChannelLabel,
 } from '../../services/bookingService';
 import {
   ensureGuestChatThread,
@@ -187,7 +187,7 @@ export function GuestChatDrawer({
         setChatError(
           err instanceof Error
             ? err.message
-            : 'Unable to load live chat history. Please tap Retry.'
+            : t.chatExtra.errLoadHistory
         );
       })
       .finally(() => {
@@ -270,7 +270,7 @@ export function GuestChatDrawer({
         setChatError(
           err instanceof Error
             ? err.message
-            : 'Unable to start chat session. Tap Retry to send.'
+            : t.chatExtra.errStartSession
         );
         return;
       }
@@ -334,7 +334,7 @@ export function GuestChatDrawer({
       setChatError(
         err instanceof Error
           ? err.message
-          : 'Could not send message. Please tap Retry.'
+          : t.chatExtra.errSendMessage
       );
     } finally {
       setThinking(false);
@@ -368,7 +368,7 @@ export function GuestChatDrawer({
       setChatError(
         err instanceof Error
           ? err.message
-          : 'Could not notify staff right now. Please tap Retry.'
+          : t.chatExtra.errNotifyStaff
       );
     } finally {
       setEscalating(false);
@@ -382,7 +382,7 @@ export function GuestChatDrawer({
     const digits4 = phoneLast4Input.replace(/\D/g, '').slice(-4);
 
     if (!/^HVS-[0-9]{6}$/.test(normalized)) {
-      setLookupError('Enter a valid 6-digit code such as HVS-849201.');
+      setLookupError(t.chatExtra.errInvalidCode);
       return;
     }
     if (!/^[0-9]{4}$/.test(digits4)) {
@@ -412,7 +412,7 @@ export function GuestChatDrawer({
       if (res.status === 403) {
         const errBody = (await res.json().catch(() => ({}))) as { error?: string };
         setVerifiedBooking(null);
-        setLookupError(errBody.error || 'Phone last 4 digits do not match.');
+        setLookupError(errBody.error || t.chatExtra.errPhoneMismatch);
         return;
       }
 
@@ -444,13 +444,13 @@ export function GuestChatDrawer({
           return;
         }
         setVerifiedBooking(null);
-        setLookupError('Verification failed: phone last 4 digits do not match.');
+        setLookupError(t.chatExtra.errPhoneMismatch);
         return;
       }
 
       const errBody = (await res.json().catch(() => ({}))) as { error?: string };
       setVerifiedBooking(null);
-      setLookupError(errBody.error || `No verified record ${normalized} found.`);
+      setLookupError(errBody.error || t.chatExtra.errRecordNotFound.replace('{code}', normalized));
     } catch {
       const localMatch = bookings.find(
         (b) => b.code === normalized && b.brandSlug === brandDoc.brandSlug
@@ -479,7 +479,7 @@ export function GuestChatDrawer({
         });
       } else {
         setVerifiedBooking(null);
-        setLookupError(`Could not verify ${normalized}.`);
+        setLookupError(t.chatExtra.errVerifyFailed.replace('{code}', normalized));
       }
     } finally {
       setLookupBusy(false);
@@ -648,7 +648,7 @@ export function GuestChatDrawer({
 
             {agentPaused && (
               <div className="px-3.5 py-2 bg-cream border-b border-champagne/30 text-[11px] font-semibold text-espresso shrink-0">
-                Connected with {brandDoc.businessName} team — AI assistant paused
+                {t.chatExtra.pausedWithBrand.replace('{brand}', brandDoc.businessName)}
               </div>
             )}
 
@@ -670,7 +670,7 @@ export function GuestChatDrawer({
                   className="px-2.5 py-1 rounded-lg bg-espresso text-sunburst text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
                 >
                   <RefreshCw className="w-3 h-3" />
-                  <span>Retry</span>
+                  <span>{t.chatExtra.retry}</span>
                 </button>
               </div>
             )}
@@ -733,9 +733,9 @@ export function GuestChatDrawer({
                               <>
                                 <Sparkles className="w-3 h-3" />
                                 <span>
-                                  {m.senderName === 'AI Concierge'
-                                    ? 'AI Assistant'
-                                    : m.senderName || 'AI Assistant'}
+                                  {m.senderName === 'AI Concierge' || m.senderName === 'AI Assistant'
+                                    ? t.chat.aiBadge
+                                    : m.senderName || t.chat.aiBadge}
                                 </span>
                               </>
                             ) : (
@@ -906,7 +906,7 @@ export function GuestChatDrawer({
                     <div className="text-[11px] text-slate">
                       {t.booking.reconfirmLabel}:{' '}
                       <strong className="text-espresso">
-                        {formatReconfirmChannelLabel(activeVerifiedView.reconfirmChannel)}
+                        {getLocalizedReconfirmLabel(activeVerifiedView.reconfirmChannel, t)}
                       </strong>
                     </div>
                   )}
@@ -918,7 +918,7 @@ export function GuestChatDrawer({
                     brandSlug={brandDoc.brandSlug}
                     folder="attachments"
                     label={t.chat.uploadPhotoLabel}
-                    helperText="R2 attachment"
+                    helperText={t.chatExtra.attachmentHelper}
                     requireOwner={false}
                     compact
                     onUploaded={(record) => {

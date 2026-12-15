@@ -14,13 +14,12 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
-import { getLocalizedItemText } from '../../i18n/translations';
+import { getLocalizedItemText, getLocalizedReconfirmLabel } from '../../i18n/translations';
 import { BookingCalendarActions } from '../BookingCalendarActions';
 import {
   buildGuestBookingSummaryText,
   buildTelUrl,
   buildWhatsAppReconfirmUrl,
-  formatReconfirmChannelLabel,
   reconfirmChannelToLegacy,
 } from '../../services/bookingService';
 import { getBrandModeCapabilities } from '../../services/catalogService';
@@ -118,20 +117,32 @@ function parseHoursWindow24h(hoursText: string, isRosie: boolean): string[] {
   return allSlots.filter((s) => s >= '08:00' && s <= '21:30');
 }
 
-function buildServiceVariantOptions(srv: BrandServiceItem, minLabel: string) {
+function buildServiceVariantOptions(
+  srv: BrandServiceItem,
+  minLabel: string,
+  localizedVariantLabels?: string[]
+) {
   if (srv.variants && srv.variants.length > 0) {
-    return srv.variants.map((v) => ({
+    return srv.variants.map((v, vi) => ({
       label: v.label,
+      displayLabel: localizedVariantLabels?.[vi] || v.label,
       price: v.priceVnd,
     }));
   }
-  return [{ label: `${srv.durationMins} ${minLabel}`, price: srv.priceVnd }];
+  const fallback = `${srv.durationMins} ${minLabel}`;
+  return [{ label: fallback, displayLabel: fallback, price: srv.priceVnd }];
 }
 
-function buildProductVariantOptions(prod: BrandProductItem) {
+function buildProductVariantOptions(
+  prod: BrandProductItem,
+  localizedVariantLabels?: string[],
+  localizedSpec1Opts?: string[],
+  localizedSpec2Opts?: string[]
+) {
   if (prod.variants && prod.variants.length > 0) {
-    return prod.variants.map((v) => ({
+    return prod.variants.map((v, vi) => ({
       label: v.label,
+      displayLabel: localizedVariantLabels?.[vi] || v.label,
       price: v.priceVnd,
     }));
   }
@@ -141,12 +152,18 @@ function buildProductVariantOptions(prod: BrandProductItem) {
       ? prod.spec2Opts
       : [{ label: 'Standard', deltaPriceVnd: 0 }];
 
-  const out: { label: string; price: number }[] = [];
-  for (const s1 of spec1Opts) {
-    for (const s2 of spec2Opts) {
+  const out: { label: string; displayLabel: string; price: number }[] = [];
+  for (let i1 = 0; i1 < spec1Opts.length; i1++) {
+    const s1 = spec1Opts[i1];
+    const s1Disp = localizedSpec1Opts?.[i1] || s1;
+    for (let i2 = 0; i2 < spec2Opts.length; i2++) {
+      const s2 = spec2Opts[i2];
+      const s2Disp = localizedSpec2Opts?.[i2] || s2.label;
       const label = s1 === s2.label ? s1 : `${s1} · ${s2.label}`;
+      const displayLabel = s1Disp === s2Disp ? s1Disp : `${s1Disp} · ${s2Disp}`;
       out.push({
         label,
+        displayLabel,
         price: prod.basePriceVnd + (s2.deltaPriceVnd || 0),
       });
     }
@@ -212,6 +229,7 @@ export function FourBlockBookingForm({
   const [fulfillmentType, setFulfillmentType] = useState<'local' | 'pickup' | 'crossborder'>(
     'local'
   );
+  const [selectedDateIso, setSelectedDateIso] = useState(todayIso);
 
   const scheduleResult = useMemo(() => {
     const fulfillmentMethodLabel =
@@ -225,11 +243,11 @@ export function FourBlockBookingForm({
       mode: activeMode,
       fulfillmentMethod: fulfillmentMethodLabel,
       cartItems,
-      selectedDate: todayIso,
+      selectedDate: selectedDateIso,
+      lang,
     });
-  }, [brandDoc.schedulingConfig, activeMode, fulfillmentType, cartItems, todayIso]);
+  }, [brandDoc.schedulingConfig, activeMode, fulfillmentType, cartItems, selectedDateIso, lang]);
 
-  const [selectedDateIso, setSelectedDateIso] = useState(scheduleResult.earliestDate);
   const [selectedTime24h, setSelectedTime24h] = useState(() => {
     return scheduleResult.availableTimeSlots[0]?.timeStr || '10:00';
   });
@@ -375,14 +393,14 @@ export function FourBlockBookingForm({
   const getVariantsForCartItem = (item: BookingCartItem) => {
     if (item.kind === 'service') {
       const found = brandDoc.services.find((s) => s.id === item.id);
-      return found
-        ? buildServiceVariantOptions(found, t.common.minShort)
-        : [{ label: item.variantLabel, price: item.unitPrice }];
+      if (!found) return [{ label: item.variantLabel, displayLabel: item.variantLabel, price: item.unitPrice }];
+      const loc = getLocalizedItemText(found, lang);
+      return buildServiceVariantOptions(found, t.common.minShort, loc.variantLabels);
     }
     const found = brandDoc.products.find((p) => p.id === item.id);
-    return found
-      ? buildProductVariantOptions(found)
-      : [{ label: item.variantLabel, price: item.unitPrice }];
+    if (!found) return [{ label: item.variantLabel, displayLabel: item.variantLabel, price: item.unitPrice }];
+    const loc = getLocalizedItemText(found, lang);
+    return buildProductVariantOptions(found, loc.variantLabels, loc.spec1Opts, loc.spec2Opts);
   };
 
   const getLocalizedCartItemName = (item: BookingCartItem): string => {
@@ -677,7 +695,7 @@ export function FourBlockBookingForm({
           options: isPreorderMode
             ? fulfillmentLabel
             : [
-                `${guestCount > 1 ? `${guestCount} Guests` : `${totalUnits} ${t.booking.itemsCountLabel}`}`,
+                `${guestCount > 1 ? `${guestCount} ${t.formOptions.guestsWord}` : `${totalUnits} ${t.booking.itemsCountLabel}`}`,
                 therapistPref !== 'Any Available' ? therapistPref : '',
               ]
                 .filter(Boolean)
@@ -758,7 +776,7 @@ export function FourBlockBookingForm({
           <p className="text-slate">
             {t.booking.receiptSubtitle}{' '}
             <strong className="text-espresso">
-              {formatReconfirmChannelLabel(confirmedReceipt.reconfirmChannel)}
+              {getLocalizedReconfirmLabel(confirmedReceipt.reconfirmChannel, t)}
             </strong>
             .
           </p>
@@ -975,13 +993,13 @@ export function FourBlockBookingForm({
                           >
                             {variants.map((v) => (
                               <option key={v.label} value={v.label}>
-                                {v.label} — {formatCatalogPrice(v.price, currency, t.common.freeInquiry)}
+                                {v.displayLabel} — {formatCatalogPrice(v.price, currency, t.common.freeInquiry)}
                               </option>
                             ))}
                           </select>
                         ) : (
                           <span className="text-[11px] font-medium text-slate min-w-0 break-words">
-                            {item.variantLabel}
+                            {variants[0]?.displayLabel || item.variantLabel}
                           </span>
                         )}
 
@@ -1147,14 +1165,14 @@ export function FourBlockBookingForm({
                 className="w-full min-w-0 max-w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
               >
                 {scheduleResult.availableTimeSlots.length === 0 ? (
-                  <option value="" disabled>No available time slots on this date</option>
+                  <option value="" disabled>{t.formOptions.noSlotsOnDate}</option>
                 ) : (
                   scheduleResult.availableTimeSlots.map((slot) => {
                     const isBooked = bookedTimesForDate.has(slot.timeStr);
                     return (
                       <option key={slot.timeStr} value={slot.timeStr} disabled={isBooked}>
                         {slot.label}
-                        {isBooked ? ' (Booked)' : ''}
+                        {isBooked ? ` ${t.formOptions.bookedSuffix}` : ''}
                       </option>
                     );
                   })
@@ -1354,9 +1372,9 @@ export function FourBlockBookingForm({
                       onChange={(e) => setTherapistPref(e.target.value)}
                       className="w-full min-w-0 min-h-[38px] px-2.5 rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-espresso"
                     >
-                      <option value="Any Available">Any Therapist</option>
-                      <option value="Female Specialist">Female Specialist</option>
-                      <option value="Male Specialist">Male Specialist</option>
+                      <option value="Any Available">{t.formOptions.therapistAny}</option>
+                      <option value="Female Specialist">{t.formOptions.therapistFemale}</option>
+                      <option value="Male Specialist">{t.formOptions.therapistMale}</option>
                     </select>
 
                     {isRosie && (
@@ -1366,9 +1384,9 @@ export function FourBlockBookingForm({
                         onChange={(e) => setPressurePref(e.target.value)}
                         className="w-full min-w-0 min-h-[38px] px-2.5 rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-espresso"
                       >
-                        <option value="Gentle">Gentle Pressure</option>
-                        <option value="Medium">Medium Pressure</option>
-                        <option value="Firm">Firm Pressure</option>
+                        <option value="Gentle">{t.formOptions.pressureGentle}</option>
+                        <option value="Medium">{t.formOptions.pressureMedium}</option>
+                        <option value="Firm">{t.formOptions.pressureFirm}</option>
                       </select>
                     )}
                   </div>
@@ -1382,9 +1400,9 @@ export function FourBlockBookingForm({
                   onChange={(e) => setReceiptLang(e.target.value)}
                   className="w-full min-h-[38px] px-2.5 rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-espresso"
                 >
-                  <option value="English Receipt">English Receipt</option>
-                  <option value="Vietnamese VAT Receipt">Vietnamese VAT Invoice</option>
-                  <option value="No Paper Receipt">Digital Only</option>
+                  <option value="English Receipt">{t.formOptions.receiptEnglish}</option>
+                  <option value="Vietnamese VAT Receipt">{t.formOptions.receiptVatVi}</option>
+                  <option value="No Paper Receipt">{t.formOptions.receiptDigital}</option>
                 </select>
               )}
 

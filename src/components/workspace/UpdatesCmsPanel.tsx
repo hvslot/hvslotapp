@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Check,
   Edit3,
+  Globe,
   Megaphone,
   Pin,
   Plus,
@@ -14,8 +15,16 @@ import type {
   BrandDocument,
   BrandMediaRecord,
   BrandUpdatePost,
+  LocalizedUpdateText,
 } from '../../types/hvslot';
 import { FileUploadControl } from '../FileUploadControl';
+
+type UpdateTargetLang = 'vi' | 'ko' | 'ja';
+const UPDATE_LANG_TABS: { code: UpdateTargetLang; label: string }[] = [
+  { code: 'vi', label: 'VI' },
+  { code: 'ko', label: 'KO' },
+  { code: 'ja', label: 'JA' },
+];
 
 interface UpdatesCmsPanelProps {
   brandDoc: BrandDocument;
@@ -56,6 +65,10 @@ export function UpdatesCmsPanel({
   const [pinned, setPinned] = useState(false);
   const [published, setPublished] = useState(true);
   const [expiresAt, setExpiresAt] = useState('');
+  const [i18nMap, setI18nMap] = useState<
+    Partial<Record<UpdateTargetLang, LocalizedUpdateText>>
+  >({});
+  const [activeLangTab, setActiveLangTab] = useState<UpdateTargetLang>('vi');
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
 
@@ -96,6 +109,7 @@ export function UpdatesCmsPanel({
     setPinned(false);
     setPublished(true);
     setExpiresAt('');
+    setI18nMap({});
   };
 
   const startEdit = (post: BrandUpdatePost) => {
@@ -111,7 +125,21 @@ export function UpdatesCmsPanel({
     setPinned(post.pinned);
     setPublished(post.published);
     setExpiresAt(post.expiresAt || '');
+    setI18nMap({ ...(post.i18n || {}) });
     setFeedback('');
+  };
+
+  const updateI18nField = (
+    lang: UpdateTargetLang,
+    patch: Partial<LocalizedUpdateText>
+  ) => {
+    setI18nMap((prev) => ({
+      ...prev,
+      [lang]: {
+        ...(prev[lang] || {}),
+        ...patch,
+      },
+    }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -138,6 +166,7 @@ export function UpdatesCmsPanel({
         pinned,
         published,
         expiresAt: expiresAt.trim() || '',
+        ...(Object.keys(i18nMap).length > 0 ? { i18n: i18nMap } : {}),
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -356,6 +385,71 @@ export function UpdatesCmsPanel({
             />
             <span>Pin to Top Announcement Bar (max 1)</span>
           </label>
+        </div>
+
+        {/* Compact VI | KO | JA Manual Translations */}
+        <div className="rounded-xl bg-cream/65 border border-champagne/35 p-3 space-y-2 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-bold text-espresso">
+              <Globe className="w-3.5 h-3.5 text-champagne" />
+              <span>Translations (VI • KO • JA)</span>
+            </span>
+            <div className="flex items-center gap-1">
+              {UPDATE_LANG_TABS.map((tab) => (
+                <button
+                  key={tab.code}
+                  type="button"
+                  onClick={() => setActiveLangTab(tab.code)}
+                  className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
+                    activeLangTab === tab.code
+                      ? 'bg-espresso text-sunburst'
+                      : 'bg-white text-slate hover:text-espresso border border-champagne/30'
+                  }`}
+                >
+                  {tab.label}
+                  {i18nMap[tab.code]?.title ? ' ✓' : ''}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input
+              type="text"
+              value={i18nMap[activeLangTab]?.title || ''}
+              onChange={(e) =>
+                updateI18nField(activeLangTab, { title: e.target.value })
+              }
+              placeholder={`Headline (${activeLangTab.toUpperCase()})`}
+              className="h-9 px-2.5 rounded-lg bg-white border border-champagne/35 text-xs text-espresso"
+            />
+            <input
+              type="text"
+              value={i18nMap[activeLangTab]?.ctaLabel || ''}
+              onChange={(e) =>
+                updateI18nField(activeLangTab, { ctaLabel: e.target.value })
+              }
+              placeholder={`Button Label (${activeLangTab.toUpperCase()})`}
+              className="h-9 px-2.5 rounded-lg bg-white border border-champagne/35 text-xs text-espresso"
+            />
+          </div>
+          <input
+            type="text"
+            value={i18nMap[activeLangTab]?.summary || ''}
+            onChange={(e) =>
+              updateI18nField(activeLangTab, { summary: e.target.value })
+            }
+            placeholder={`Short Summary (${activeLangTab.toUpperCase()})`}
+            className="w-full h-9 px-2.5 rounded-lg bg-white border border-champagne/35 text-xs text-espresso"
+          />
+          <textarea
+            rows={2}
+            value={i18nMap[activeLangTab]?.body || ''}
+            onChange={(e) =>
+              updateI18nField(activeLangTab, { body: e.target.value })
+            }
+            placeholder={`Full Details (${activeLangTab.toUpperCase()})`}
+            className="w-full p-2 rounded-lg bg-white border border-champagne/35 text-xs text-espresso"
+          />
         </div>
 
         {feedback && (

@@ -153,7 +153,10 @@ export function ReviewsSection({
 
               <div className="space-y-2 pt-1">
                 <div className="text-xs font-bold text-slate">
-                  — {rev.author} · {rev.type}
+                  — {rev.author} ·{' '}
+                  {rev.type === 'Pre-Order'
+                    ? t.formOptions.bookingTypePreorder
+                    : t.formOptions.bookingTypeService}
                 </div>
 
                 {rev.ownerReply && (
