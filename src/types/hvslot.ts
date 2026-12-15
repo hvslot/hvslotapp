@@ -10,7 +10,10 @@ export type BookingStatus =
   | 'Pending'
   | 'Reconfirmed'
   | 'Confirmed'
+  | 'Packed / Ready'
+  | 'Shipped'
   | 'Completed'
+  | 'Rescheduled'
   | 'Cancelled'
   | 'lead';
 

@@ -11,6 +11,7 @@ import {
   Megaphone,
   Menu,
   MessageSquare,
+  PackageCheck,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
@@ -24,7 +25,8 @@ import { buildPublicBrandUrl } from '../services/hvslotStore';
 import type { BrandPublishStatus, BrandTeamRole, BusinessProfile } from '../types/hvslot';
 
 export type WorkspaceTabId =
-  | 'bookings'
+  | 'service_bookings'
+  | 'pre_orders'
   | 'chat'
   | 'members'
   | 'team'
@@ -44,7 +46,8 @@ interface AuthenticatedAppShellProps {
   business: BusinessProfile;
   activeTab: WorkspaceTabId;
   onChangeTab: (tab: WorkspaceTabId) => void;
-  unreadBookingsCount: number;
+  unreadServiceBookingsCount: number;
+  unreadPreOrdersCount: number;
   unreadChatCount: number;
   pendingReviewsCount: number;
   subdomainStatus?: BrandPublishStatus;
@@ -63,7 +66,8 @@ export function AuthenticatedAppShell({
   business,
   activeTab,
   onChangeTab,
-  unreadBookingsCount,
+  unreadServiceBookingsCount,
+  unreadPreOrdersCount,
   unreadChatCount,
   pendingReviewsCount,
   subdomainStatus = business.status || 'active',
@@ -99,16 +103,23 @@ export function AuthenticatedAppShell({
     badge?: number;
   }[] = [
     {
-      id: 'bookings',
-      label: 'Bookings & Pre-Orders',
-      shortLabel: 'Bookings',
+      id: 'service_bookings',
+      label: 'Service Bookings',
+      shortLabel: 'Service Bookings',
       icon: CalendarCheck,
-      badge: unreadBookingsCount > 0 ? unreadBookingsCount : undefined,
+      badge: unreadServiceBookingsCount > 0 ? unreadServiceBookingsCount : undefined,
+    },
+    {
+      id: 'pre_orders',
+      label: 'Pre-Orders',
+      shortLabel: 'Pre-Orders',
+      icon: PackageCheck,
+      badge: unreadPreOrdersCount > 0 ? unreadPreOrdersCount : undefined,
     },
     {
       id: 'chat',
-      label: 'Live Guest Chat',
-      shortLabel: 'Chat',
+      label: 'Live Chat',
+      shortLabel: 'Live Chat',
       icon: MessageSquare,
       badge: unreadChatCount > 0 ? unreadChatCount : undefined,
     },

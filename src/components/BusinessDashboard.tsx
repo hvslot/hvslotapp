@@ -8,8 +8,6 @@ import {
   FileSpreadsheet,
   Loader2,
   MessageCircle,
-  MessageSquare,
-  Search,
   Star,
   Volume2,
   VolumeX,
@@ -24,6 +22,9 @@ import {
   isGoogleAccountOwner,
   saveMonthlyCsvToGoogleDrive,
 } from '../services/bookingExport';
+import {
+  isServiceBookingRecord,
+} from '../services/bookingService';
 import {
   markBrandNotificationRead,
   playNotificationChime,
@@ -63,6 +64,12 @@ import type { WorkspaceTabId } from './AuthenticatedAppShell';
 import { GoogleSheetsSyncModal } from './GoogleSheetsSyncPanel';
 import { MemberFollowUpPanel } from './MemberFollowUpPanel';
 import { CatalogAndMediaPanel } from './workspace/CatalogAndMediaPanel';
+import {
+  PreOrdersListView,
+  ServiceBookingsListView,
+  type PreOrderFilterTab,
+  type ServiceFilterTab,
+} from './workspace/BookingCrmViews';
 import { LiveChatInboxPanel } from './workspace/LiveChatInboxPanel';
 import { PostBookingCrmPanel } from './workspace/PostBookingCrmPanel';
 import { SeoAndLlmsCard } from './workspace/SeoAndLlmsCard';
@@ -118,20 +125,14 @@ interface BusinessDashboardProps {
   onOpenAdminConsole?: () => void;
 }
 
-const STATUS_OPTIONS: BookingStatus[] = [
-  'Pending',
-  'Reconfirmed',
-  'Confirmed',
-  'Completed',
-  'Cancelled',
-  'lead',
-];
-
 const STATUS_STYLES: Record<BookingStatus, string> = {
   Pending: 'bg-cream text-champagne border-champagne',
   Reconfirmed: 'bg-sunburst/25 text-espresso border-champagne',
   Confirmed: 'bg-sunburst/45 text-espresso border-champagne/70',
+  'Packed / Ready': 'bg-[#F6EBD2] text-[#2E1F14] border-[#C89D44]',
+  Shipped: 'bg-espresso text-sunburst border-espresso',
   Completed: 'bg-white text-espresso border-champagne',
+  Rescheduled: 'bg-cream text-espresso border-[#C89D44]',
   Cancelled: 'bg-cream text-slate border-slate/30',
   lead: 'bg-white text-champagne border-champagne/60',
 };
@@ -182,12 +183,13 @@ export function BusinessDashboard({
     resolvedRole === 'primary_owner' || resolvedRole === 'platform_admin';
 
   const [activeTab, setActiveTab] = useState<WorkspaceTabId>(() => {
-    if (typeof window === 'undefined') return 'bookings';
+    if (typeof window === 'undefined') return 'service_bookings';
     const raw = (new URLSearchParams(window.location.search).get('tab') || '').toLowerCase();
+    if (raw === 'bookings' || raw === 'service_bookings') return 'service_bookings';
+    if (raw === 'preorders' || raw === 'pre_orders') return 'pre_orders';
+    if (raw === 'customers' || raw === 'members') return 'members';
     if (
-      raw === 'bookings' ||
       raw === 'chat' ||
-      raw === 'members' ||
       raw === 'team' ||
       raw === 'updates' ||
       raw === 'catalog' ||
@@ -196,15 +198,17 @@ export function BusinessDashboard({
     ) {
       return raw;
     }
-    return 'bookings';
+    return 'service_bookings';
   });
   const [focusedThreadId, setFocusedThreadId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     return (new URLSearchParams(window.location.search).get('thread') || '').trim() || null;
   });
   const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | BookingStatus>('ALL');
+  const [serviceSearchQuery, setServiceSearchQuery] = useState('');
+  const [serviceStatusFilter, setServiceStatusFilter] = useState<ServiceFilterTab>('ALL');
+  const [preOrderSearchQuery, setPreOrderSearchQuery] = useState('');
+  const [preOrderStatusFilter, setPreOrderStatusFilter] = useState<PreOrderFilterTab>('ALL');
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
   const [unreadChatThreadsCount, setUnreadChatThreadsCount] = useState(0);
   const [liveThreads, setLiveThreads] = useState<GuestChatThread[]>([]);
@@ -229,7 +233,7 @@ export function BusinessDashboard({
 
   useEffect(() => {
     if (activeTab === 'team' && !canViewTeamTab) {
-      setActiveTab('bookings');
+      setActiveTab('service_bookings');
     }
   }, [activeTab, canViewTeamTab]);
 
@@ -342,34 +346,63 @@ export function BusinessDashboard({
   }, [business, brandDoc.enabledModes]);
 
   const brandBookings = bookings.filter((b) => b.brandSlug === business.brand);
+  const serviceBookings = brandBookings.filter((b) => isServiceBookingRecord(b));
+  const preOrderBookings = brandBookings.filter((b) => !isServiceBookingRecord(b));
   const brandReviews = reviews.filter((r) => r.brandSlug === business.brand);
   const brandUpdates = updates.filter((u) => u.brandSlug === business.brand);
 
-  const filteredBookings = brandBookings.filter((b) => {
-    const matchStatus = statusFilter === 'ALL' || b.status === statusFilter;
-    const q = searchQuery.trim().toLowerCase();
+  const filteredServiceBookings = serviceBookings.filter((b) => {
+    const matchStatus = serviceStatusFilter === 'ALL' || b.status === serviceStatusFilter;
+    const q = serviceSearchQuery.trim().toLowerCase();
     const matchQuery =
       !q ||
       b.guestName.toLowerCase().includes(q) ||
       b.contact.toLowerCase().includes(q) ||
       b.code.toLowerCase().includes(q) ||
-      b.item.toLowerCase().includes(q);
+      b.item.toLowerCase().includes(q) ||
+      (b.assignedStaff || '').toLowerCase().includes(q) ||
+      (b.assignedStationOrTable || '').toLowerCase().includes(q);
     return matchStatus && matchQuery;
   });
 
-  const availableExportMonths = getAvailableExportMonths(filteredBookings);
+  const filteredPreOrders = preOrderBookings.filter((b) => {
+    const matchStatus =
+      preOrderStatusFilter === 'ALL' ||
+      (preOrderStatusFilter === 'PACKED_OR_SHIPPED'
+        ? b.status === 'Packed / Ready' || b.status === 'Shipped'
+        : b.status === preOrderStatusFilter);
+    const q = preOrderSearchQuery.trim().toLowerCase();
+    const matchQuery =
+      !q ||
+      b.guestName.toLowerCase().includes(q) ||
+      b.contact.toLowerCase().includes(q) ||
+      b.code.toLowerCase().includes(q) ||
+      b.item.toLowerCase().includes(q) ||
+      (b.productRefCode || '').toLowerCase().includes(q) ||
+      (b.address || '').toLowerCase().includes(q);
+    return matchStatus && matchQuery;
+  });
+
+  const activeBookingsDataset =
+    activeTab === 'pre_orders' ? filteredPreOrders : filteredServiceBookings;
+
+  const availableExportMonths = getAvailableExportMonths(activeBookingsDataset);
   const activeExportMonth =
     exportMonth === 'ALL' || availableExportMonths.some((m) => m.token === exportMonth)
       ? exportMonth
       : 'ALL';
-  const exportableBookings = filterBookingsByMonth(filteredBookings, activeExportMonth);
+  const exportableBookings = filterBookingsByMonth(activeBookingsDataset, activeExportMonth);
   const hasGoogleOwnerAccount = isGoogleAccountOwner();
 
   const selectedBooking = selectedCode
     ? brandBookings.find((b) => b.code === selectedCode) || null
     : null;
+  const isBookingDetailOpen =
+    (activeTab === 'service_bookings' || activeTab === 'pre_orders') &&
+    Boolean(selectedBooking);
 
-  const unreadBookingsCount = brandBookings.filter((b) => b.unreadForStaff).length;
+  const unreadServiceBookingsCount = serviceBookings.filter((b) => b.unreadForStaff).length;
+  const unreadPreOrdersCount = preOrderBookings.filter((b) => b.unreadForStaff).length;
   const pendingReviewsCount = brandReviews.filter((r) => !r.approved).length;
   const slugPreview = setBizSlug || 'your-brand';
   const normalizedSavedModes = [...brandDoc.enabledModes].sort().join(',');
@@ -383,10 +416,17 @@ export function BusinessDashboard({
       setBizEmail.trim() !== (business.email || '').trim() ||
       normalizedCurrentModes !== normalizedSavedModes);
 
+  const handleWorkspaceTabChange = (nextTab: WorkspaceTabId) => {
+    setSelectedCode(null);
+    setCsvFeedback(null);
+    setDriveFeedback(null);
+    setActiveTab(nextTab);
+  };
+
   const openBookingDetail = (booking: BookingRecord) => {
     setSelectedCode(booking.code);
     onOpenChat(booking.code);
-    setActiveTab('bookings');
+    setActiveTab(isServiceBookingRecord(booking) ? 'service_bookings' : 'pre_orders');
   };
 
   const handleDownloadMonthlyCsv = () => {
@@ -492,8 +532,9 @@ export function BusinessDashboard({
     <AuthenticatedAppShell
       business={business}
       activeTab={activeTab}
-      onChangeTab={setActiveTab}
-      unreadBookingsCount={unreadBookingsCount}
+      onChangeTab={handleWorkspaceTabChange}
+      unreadServiceBookingsCount={unreadServiceBookingsCount}
+      unreadPreOrdersCount={unreadPreOrdersCount}
       unreadChatCount={unreadChatThreadsCount}
       pendingReviewsCount={pendingReviewsCount}
       subdomainStatus={brandDoc.status}
@@ -596,10 +637,10 @@ export function BusinessDashboard({
                 if (latestToastNotif.type === 'booking_alert') {
                   const matched = brandBookings.find((b) => b.code === latestToastNotif.threadId);
                   if (matched) openBookingDetail(matched);
-                  else setActiveTab('bookings');
+                  else handleWorkspaceTabChange('service_bookings');
                 } else {
                   setFocusedThreadId(latestToastNotif.threadId);
-                  setActiveTab('chat');
+                  handleWorkspaceTabChange('chat');
                 }
                 setLatestToastNotif(null);
               }}
@@ -641,260 +682,180 @@ export function BusinessDashboard({
         </div>
       )}
 
-      {/* TAB 1: BOOKINGS & PRE-ORDERS (MASTER-DETAIL WORKSPACE) */}
-      {activeTab === 'bookings' && (
-        <div className="space-y-4">
-          {/* Search & Status Filters */}
-          <div className="no-print bg-white border border-champagne/45 rounded-2xl p-3 flex flex-col sm:flex-row gap-2.5">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search guest name, phone, item, or HVS-XXXXXX..."
-                className="w-full h-10 pl-9 pr-3 rounded-xl bg-cream border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
+      {/* TABS 1 & 2: SERVICE BOOKINGS (ROSIE CRM UX) & PRE-ORDERS (HVS CRM UX) */}
+      {(activeTab === 'service_bookings' || activeTab === 'pre_orders') && (
+        <div className={selectedBooking ? 'space-y-4 pb-10 lg:pb-4' : 'space-y-4'}>
+          {selectedBooking ? (
+            /* View 2: Clean Screenshot & Fulfillment Ready Detail Card */
+            <div className="max-w-3xl mx-auto">
+              <PostBookingCrmPanel
+                business={business}
+                booking={selectedBooking}
+                crmVariant={activeTab === 'service_bookings' ? 'service' : 'preorder'}
+                backLabel={
+                  activeTab === 'service_bookings'
+                    ? 'Back to Service Bookings'
+                    : 'Back to Pre-Orders'
+                }
+                statusStyles={STATUS_STYLES}
+                onClose={() => setSelectedCode(null)}
+                onUpdateStatus={onUpdateStatus}
+                onUpdateBookingDetails={onUpdateBookingDetails}
+                onSaveStaffNote={onSaveStaffNote}
+                onSendStaffReply={onSendStaffReply}
               />
             </div>
-
-            <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
-              {(['ALL', ...STATUS_OPTIONS] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setStatusFilter(st)}
-                  className={`px-3 min-h-[40px] rounded-xl text-xs whitespace-nowrap shrink-0 transition ${
-                    statusFilter === st
-                      ? 'bg-sunburst font-bold text-espresso'
-                      : 'bg-cream border border-champagne/40 text-espresso font-semibold'
-                  }`}
-                >
-                  {st === 'ALL' ? 'All' : st === 'lead' ? 'Lead / Quote' : st}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Monthly Export Bar (CSV, Google Drive, Google Sheets) */}
-          <div className="no-print bg-white border border-champagne/45 rounded-2xl p-3 sm:p-3.5 space-y-2.5">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-espresso">
-                  <Calendar className="w-4 h-4 text-champagne shrink-0" />
-                  <span>Monthly Export:</span>
+          ) : (
+            /* View 1: Default Dedicated List + Monthly Export */
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <div>
+                  <h1 className="text-base sm:text-lg font-bold text-espresso">
+                    {activeTab === 'service_bookings' ? 'Service Bookings' : 'Pre-Orders'}
+                  </h1>
+                  <p className="text-xs text-slate">
+                    {activeTab === 'service_bookings'
+                      ? 'Tap any appointment to open the Front-Desk Confirmation & Room Assignment card.'
+                      : 'Tap any order to open the Vendor Fulfillment & Shipping Summary card.'}
+                  </p>
                 </div>
-                <select
-                  aria-label="Select month to export"
-                  value={activeExportMonth}
-                  onChange={(e) => {
-                    setExportMonth(e.target.value);
-                    setCsvFeedback(null);
-                    setDriveFeedback(null);
-                  }}
-                  className="h-9 px-2.5 rounded-xl bg-cream border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne"
-                >
-                  {availableExportMonths.map((m) => (
-                    <option key={m.token} value={m.token}>
-                      {m.label} ({m.count})
-                    </option>
-                  ))}
-                  <option value="ALL">All Filtered Months ({filteredBookings.length})</option>
-                </select>
-                <span className="text-[11px] text-slate tabular-nums">
-                  {exportableBookings.length} booking{exportableBookings.length !== 1 ? 's' : ''}
+                <span className="text-xs font-bold text-champagne tabular-nums">
+                  {activeBookingsDataset.length}{' '}
+                  {activeTab === 'service_bookings' ? 'appointment' : 'order'}
+                  {activeBookingsDataset.length !== 1 ? 's' : ''}
                 </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleDownloadMonthlyCsv}
-                  disabled={exportableBookings.length === 0}
-                  className="px-3.5 min-h-[36px] rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition disabled:opacity-50"
-                >
-                  <Download className="w-3.5 h-3.5 shrink-0" />
-                  <span>Download CSV</span>
-                </button>
+              {activeTab === 'service_bookings' ? (
+                <ServiceBookingsListView
+                  bookings={filteredServiceBookings}
+                  searchQuery={serviceSearchQuery}
+                  onSearchChange={setServiceSearchQuery}
+                  statusFilter={serviceStatusFilter}
+                  onStatusFilterChange={setServiceStatusFilter}
+                  statusStyles={STATUS_STYLES}
+                  onSelectBooking={openBookingDetail}
+                  onResetFilters={() => {
+                    setServiceSearchQuery('');
+                    setServiceStatusFilter('ALL');
+                  }}
+                />
+              ) : (
+                <PreOrdersListView
+                  bookings={filteredPreOrders}
+                  searchQuery={preOrderSearchQuery}
+                  onSearchChange={setPreOrderSearchQuery}
+                  statusFilter={preOrderStatusFilter}
+                  onStatusFilterChange={setPreOrderStatusFilter}
+                  statusStyles={STATUS_STYLES}
+                  onSelectBooking={openBookingDetail}
+                  onResetFilters={() => {
+                    setPreOrderSearchQuery('');
+                    setPreOrderStatusFilter('ALL');
+                  }}
+                />
+              )}
 
-                <button
-                  type="button"
-                  onClick={handleSaveToGoogleDrive}
-                  disabled={exportableBookings.length === 0 || driveSaving}
-                  className="px-3.5 min-h-[36px] rounded-xl bg-cream hover:bg-white border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition disabled:opacity-50"
-                >
-                  {driveSaving ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-champagne shrink-0" />
-                  ) : (
-                    <ExternalLink className="w-3.5 h-3.5 text-champagne shrink-0" />
-                  )}
-                  <span>{driveSaving ? 'Saving to Drive...' : 'Save to Google Drive'}</span>
-                </button>
+              {/* Monthly Export Bar (CSV, Google Drive, Google Sheets) */}
+              <div className="no-print bg-white border border-champagne/45 rounded-2xl p-3 sm:p-3.5 space-y-2.5">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-bold text-espresso">
+                      <Calendar className="w-4 h-4 text-champagne shrink-0" />
+                      <span>Monthly Export:</span>
+                    </div>
+                    <select
+                      aria-label="Select month to export"
+                      value={activeExportMonth}
+                      onChange={(e) => {
+                        setExportMonth(e.target.value);
+                        setCsvFeedback(null);
+                        setDriveFeedback(null);
+                      }}
+                      className="h-9 px-2.5 rounded-xl bg-cream border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne"
+                    >
+                      {availableExportMonths.map((m) => (
+                        <option key={m.token} value={m.token}>
+                          {m.label} ({m.count})
+                        </option>
+                      ))}
+                      <option value="ALL">All Filtered Months ({activeBookingsDataset.length})</option>
+                    </select>
+                    <span className="text-[11px] text-slate tabular-nums">
+                      {exportableBookings.length} record{exportableBookings.length !== 1 ? 's' : ''}
+                    </span>
+                  </div>
 
-                <button
-                  type="button"
-                  onClick={() => setSheetsSyncOpen(true)}
-                  disabled={exportableBookings.length === 0}
-                  className="px-3.5 min-h-[36px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition disabled:opacity-50"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-champagne shrink-0" />
-                  <span>Sync to Google Sheets</span>
-                </button>
-              </div>
-            </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleDownloadMonthlyCsv}
+                      disabled={exportableBookings.length === 0}
+                      className="px-3.5 min-h-[36px] rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition disabled:opacity-50"
+                    >
+                      <Download className="w-3.5 h-3.5 shrink-0" />
+                      <span>Download CSV</span>
+                    </button>
 
-            {csvFeedback && (
-              <div className="rounded-xl bg-cream border border-champagne/55 px-3 py-2 text-xs font-semibold text-espresso">
-                {csvFeedback.text}
-              </div>
-            )}
+                    <button
+                      type="button"
+                      onClick={handleSaveToGoogleDrive}
+                      disabled={exportableBookings.length === 0 || driveSaving}
+                      className="px-3.5 min-h-[36px] rounded-xl bg-cream hover:bg-white border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition disabled:opacity-50"
+                    >
+                      {driveSaving ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-champagne shrink-0" />
+                      ) : (
+                        <ExternalLink className="w-3.5 h-3.5 text-champagne shrink-0" />
+                      )}
+                      <span>{driveSaving ? 'Saving to Drive...' : 'Save to Google Drive'}</span>
+                    </button>
 
-            {driveFeedback && (
-              <div className="rounded-xl bg-sunburst/20 border border-champagne px-3 py-2 text-xs font-semibold text-espresso flex items-center justify-between gap-2">
-                <span>{driveFeedback.text}</span>
-                {driveFeedback.webViewLink && (
-                  <a
-                    href={driveFeedback.webViewLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-bold text-champagne hover:underline shrink-0"
-                  >
-                    <span>Open in Drive</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
+                    <button
+                      type="button"
+                      onClick={() => setSheetsSyncOpen(true)}
+                      disabled={exportableBookings.length === 0}
+                      className="px-3.5 min-h-[36px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition disabled:opacity-50"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-champagne shrink-0" />
+                      <span>Sync to Google Sheets</span>
+                    </button>
+                  </div>
+                </div>
+
+                {csvFeedback && (
+                  <div className="rounded-xl bg-cream border border-champagne/55 px-3 py-2 text-xs font-semibold text-espresso">
+                    {csvFeedback.text}
+                  </div>
+                )}
+
+                {driveFeedback && (
+                  <div className="rounded-xl bg-sunburst/20 border border-champagne px-3 py-2 text-xs font-semibold text-espresso flex items-center justify-between gap-2">
+                    <span>{driveFeedback.text}</span>
+                    {driveFeedback.webViewLink && (
+                      <a
+                        href={driveFeedback.webViewLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-bold text-champagne hover:underline shrink-0"
+                      >
+                        <span>Open in Drive</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                {!csvFeedback && !driveFeedback && (
+                  <div className="text-[11px] text-slate">
+                    {hasGoogleOwnerAccount
+                      ? 'Google Account connected: Drive CSV & Google Sheets sync ready.'
+                      : 'CSV download works for every account. Sign in with Google for Drive & Sheets sync.'}
+                  </div>
                 )}
               </div>
-            )}
-
-            {!csvFeedback && !driveFeedback && (
-              <div className="text-[11px] text-slate">
-                {hasGoogleOwnerAccount
-                  ? 'Google Account connected: Drive CSV & Google Sheets sync ready.'
-                  : 'CSV download works for every account. Sign in with Google for Drive & Sheets sync.'}
-              </div>
-            )}
-          </div>
-
-          {/* Master-Detail Split Grid */}
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-            {/* Master List */}
-            <div
-              className={`no-print ${
-                selectedBooking ? 'xl:col-span-6' : 'xl:col-span-12'
-              } bg-white rounded-2xl border border-champagne/55 overflow-hidden`}
-            >
-              {filteredBookings.length === 0 ? (
-                <div className="p-8 text-center space-y-2">
-                  <div className="text-sm font-bold text-espresso">No matching records</div>
-                  <p className="text-xs text-slate">
-                    Try clearing your search or switching the status filter.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setStatusFilter('ALL');
-                    }}
-                    className="px-4 h-9 rounded-xl bg-cream border border-champagne/55 text-xs font-bold text-espresso"
-                  >
-                    Reset Filters
-                  </button>
-                </div>
-              ) : (
-                <div className="divide-y divide-champagne/20">
-                  {filteredBookings.map((b) => {
-                    const isSelected = selectedBooking?.code === b.code;
-                    return (
-                      <div
-                        key={b.code}
-                        onClick={() => openBookingDetail(b)}
-                        className={`p-3.5 sm:px-4 cursor-pointer transition flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
-                          isSelected ? 'bg-sunburst/20' : 'hover:bg-cream/55'
-                        }`}
-                      >
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <span className="font-mono font-bold text-espresso">{b.code}</span>
-                            {b.productRefCode && (
-                              <span className="font-mono text-[11px] font-bold text-champagne">
-                                [{b.productRefCode}]
-                              </span>
-                            )}
-                            <span
-                              className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border ${STATUS_STYLES[b.status]}`}
-                            >
-                              {b.status}
-                            </span>
-                            {b.unreadForStaff && (
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-espresso text-sunburst">
-                                New Msg
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="text-xs font-bold text-espresso truncate">
-                            {b.guestName}{' '}
-                            <span className="font-normal text-slate">· {b.contact}</span>
-                          </div>
-
-                          <div className="text-[11px] text-slate truncate">
-                            {b.item} · <span className="text-espresso">{b.datetime}</span>
-                          </div>
-                        </div>
-
-                        <div
-                          className="flex items-center gap-2 shrink-0"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <span className="text-xs font-bold text-espresso tabular-nums mr-1">
-                            {b.total}
-                          </span>
-                          <select
-                            aria-label={`Status for ${b.code}`}
-                            value={b.status}
-                            onChange={(e) =>
-                              onUpdateStatus(b.code, e.target.value as BookingStatus)
-                            }
-                            className="h-8 px-2 rounded-lg bg-cream border border-champagne/45 text-[11px] font-bold text-espresso focus:outline-none"
-                          >
-                            {STATUS_OPTIONS.map((s) => (
-                              <option key={s} value={s}>
-                                {s}
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() => openBookingDetail(b)}
-                            className="px-2.5 h-8 rounded-lg bg-white border border-champagne/55 hover:border-champagne text-[11px] font-bold text-espresso inline-flex items-center gap-1"
-                          >
-                            <MessageSquare className="w-3 h-3 text-champagne" />
-                            <span>Manage</span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Detail Panel (Sticky on xl+, inline below on smaller screens) */}
-            {selectedBooking && (
-              <div className="xl:col-span-6 xl:sticky xl:top-2">
-                <PostBookingCrmPanel
-                  business={business}
-                  booking={selectedBooking}
-                  statusOptions={STATUS_OPTIONS}
-                  statusStyles={STATUS_STYLES}
-                  onClose={() => setSelectedCode(null)}
-                  onUpdateStatus={onUpdateStatus}
-                  onUpdateBookingDetails={onUpdateBookingDetails}
-                  onSaveStaffNote={onSaveStaffNote}
-                  onSendStaffReply={onSendStaffReply}
-                />
-              </div>
-            )}
-          </div>
+            </>
+          )}
         </div>
       )}
 
@@ -1410,11 +1371,15 @@ export function BusinessDashboard({
         onClose={() => setSheetsSyncOpen(false)}
       />
 
-      {/* Persistent Floating Bottom-Right Live Chat Drawer Toggle */}
+      {/* Persistent Floating Bottom-Right Live Chat Drawer Toggle (hidden on mobile detail screenshots) */}
       {activeTab !== 'chat' && !chatDrawerOpen && (
         <div
           className={`no-print fixed right-4 z-40 pb-[env(safe-area-inset-bottom)] ${
-            activeTab === 'settings' && !isStaffRole ? 'bottom-24 lg:bottom-5' : 'bottom-5'
+            isBookingDetailOpen
+              ? 'hidden lg:block bottom-5'
+              : activeTab === 'settings' && !isStaffRole
+                ? 'bottom-24 lg:bottom-5'
+                : 'bottom-5'
           }`}
         >
           <button

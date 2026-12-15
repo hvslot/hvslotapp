@@ -369,7 +369,7 @@ service cloud.firestore {
         && data.datetime is string && data.datetime.size() <= 80
         && (!('address' in data) || (data.address is string && data.address.size() <= 240))
         && data.total is string && data.total.size() <= 40
-        && data.status in ['Pending', 'Reconfirmed', 'Confirmed', 'Completed', 'Cancelled', 'lead']
+        && data.status in ['Pending', 'Reconfirmed', 'Confirmed', 'Packed / Ready', 'Shipped', 'Completed', 'Rescheduled', 'Cancelled', 'lead']
         && data.visits is number && data.visits >= 1 && data.visits <= 10000
         && data.staffNote is string && data.staffNote.size() <= 500
         && (!('assignedStaff' in data) || (data.assignedStaff is string && data.assignedStaff.size() <= 100))

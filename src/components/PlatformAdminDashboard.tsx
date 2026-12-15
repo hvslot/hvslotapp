@@ -21,6 +21,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { isServiceBookingRecord } from '../services/bookingService';
 import { buildDefaultBrandDocument } from '../services/catalogService';
 import {
   markBrandNotificationRead,
@@ -127,7 +128,10 @@ const STATUS_OPTIONS: BookingStatus[] = [
   'Pending',
   'Reconfirmed',
   'Confirmed',
+  'Packed / Ready',
+  'Shipped',
   'Completed',
+  'Rescheduled',
   'Cancelled',
   'lead',
 ];
@@ -173,6 +177,7 @@ export function PlatformAdminDashboard({
   const [bookingSearch, setBookingSearch] = useState('');
   const [bookingBrandFilter, setBookingBrandFilter] = useState('ALL');
   const [bookingStatusFilter, setBookingStatusFilter] = useState<'ALL' | BookingStatus>('ALL');
+  const [bookingModeFilter, setBookingModeFilter] = useState<'ALL' | 'SERVICE' | 'PREORDER'>('ALL');
   const [reviewFilter, setReviewFilter] = useState<'ALL' | 'PENDING' | 'APPROVED'>('ALL');
   const [catalogBrandSlug, setCatalogBrandSlug] = useState(
     () => businesses[0]?.brand || 'rosiewellnessspa'
@@ -420,6 +425,8 @@ export function PlatformAdminDashboard({
     return bookings.filter((b) => {
       if (bookingBrandFilter !== 'ALL' && b.brandSlug !== bookingBrandFilter) return false;
       if (bookingStatusFilter !== 'ALL' && b.status !== bookingStatusFilter) return false;
+      if (bookingModeFilter === 'SERVICE' && !isServiceBookingRecord(b)) return false;
+      if (bookingModeFilter === 'PREORDER' && isServiceBookingRecord(b)) return false;
       if (!q) return true;
       return (
         b.code.toLowerCase().includes(q) ||
@@ -429,7 +436,7 @@ export function PlatformAdminDashboard({
         b.item.toLowerCase().includes(q)
       );
     });
-  }, [bookings, bookingBrandFilter, bookingStatusFilter, bookingSearch]);
+  }, [bookings, bookingBrandFilter, bookingStatusFilter, bookingModeFilter, bookingSearch]);
 
   const filteredReviews = useMemo(() => {
     return reviews.filter((r) => {
@@ -1160,6 +1167,35 @@ export function PlatformAdminDashboard({
       {/* TAB 4: ALL BOOKINGS ACROSS ALL BRANDS */}
       {tab === 'bookings' && (
         <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                { id: 'ALL', label: `All Records (${bookings.length})` },
+                {
+                  id: 'SERVICE',
+                  label: `Service Bookings (${bookings.filter(isServiceBookingRecord).length})`,
+                },
+                {
+                  id: 'PREORDER',
+                  label: `Pre-Orders (${bookings.filter((b) => !isServiceBookingRecord(b)).length})`,
+                },
+              ] as const
+            ).map((pill) => (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => setBookingModeFilter(pill.id)}
+                className={`px-3.5 min-h-[36px] rounded-xl text-xs transition ${
+                  bookingModeFilter === pill.id
+                    ? 'bg-sunburst font-bold text-espresso'
+                    : 'bg-white border border-champagne/45 text-slate font-semibold hover:text-espresso'
+                }`}
+              >
+                {pill.label}
+              </button>
+            ))}
+          </div>
+
           <div className="bg-white border border-champagne/45 rounded-2xl p-3 flex flex-col lg:flex-row gap-2.5">
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-slate absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />

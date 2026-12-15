@@ -95,7 +95,7 @@ export async function triggerSystemAlert(alert: AlertPayload): Promise<void> {
   if (typeof window === "undefined" || !("Notification" in window)) return;
   if (Notification.permission !== "granted") return;
 
-  const options: NotificationOptions = {
+  const options: NotificationOptions & { renotify?: boolean } = {
     body: alert.body,
     icon: "/icon-192.png",
     badge: "/icon-192.png",

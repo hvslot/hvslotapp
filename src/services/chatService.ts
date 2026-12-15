@@ -662,7 +662,9 @@ export async function sendGuestChatThreadMessage(params: {
             agentPaused: true,
             needsHumanReply: false,
           }
-        : {}),
+        : {
+            needsHumanReply: true,
+          }),
       status: 'open',
       lastMessage: lastMessageText,
       lastMessagePreview: lastMessageText,
@@ -869,7 +871,7 @@ export async function sendGeminiChatTurn(params: {
         threadId,
         unreadForStaff: true,
         unreadByAdmin: true,
-        ...(shouldEscalate ? { needsHumanReply: true } : {}),
+        needsHumanReply: true,
         lang,
         lastMessage: botMsg.text.slice(0, 500),
         lastMessagePreview: botMsg.text.slice(0, 500),
@@ -880,8 +882,8 @@ export async function sendGeminiChatTurn(params: {
       { merge: true }
     );
   } catch (err) {
-    console.error('Bot reply Firestore write failed:', err);
-    throw formatChatWriteError(err, 'Unable to save assistant response.');
+    // Guest message was already persisted in Firestore; log bot reply error gracefully
+    console.warn('Optional bot reply Firestore write skipped:', err);
   }
 
   if (shouldEscalate) {

@@ -1,0 +1,385 @@
+import {
+  CalendarClock,
+  ChevronRight,
+  MapPin,
+  Package,
+  Search,
+  Sparkles,
+  Truck,
+  UserCheck,
+  Users,
+} from 'lucide-react';
+import {
+  deriveFulfillmentBadge,
+  formatReconfirmChannelLabel,
+  sortBookingsNewestFirst,
+  splitBookingDateTime,
+} from '../../services/bookingService';
+import type { BookingRecord, BookingStatus } from '../../types/hvslot';
+
+export type ServiceFilterTab = 'ALL' | 'Pending' | 'Confirmed' | 'Completed' | 'Cancelled';
+export type PreOrderFilterTab =
+  | 'ALL'
+  | 'Pending'
+  | 'Confirmed'
+  | 'PACKED_OR_SHIPPED'
+  | 'Completed'
+  | 'Cancelled';
+
+interface ServiceBookingsListViewProps {
+  bookings: BookingRecord[];
+  searchQuery: string;
+  onSearchChange: (value: string) => void;
+  statusFilter: ServiceFilterTab;
+  onStatusFilterChange: (value: ServiceFilterTab) => void;
+  statusStyles: Record<BookingStatus, string>;
+  onSelectBooking: (booking: BookingRecord) => void;
+  onResetFilters: () => void;
+}
+
+const SERVICE_FILTER_TABS: { id: ServiceFilterTab; label: string }[] = [
+  { id: 'ALL', label: 'All' },
+  { id: 'Pending', label: 'Pending' },
+  { id: 'Confirmed', label: 'Confirmed' },
+  { id: 'Completed', label: 'Completed' },
+  { id: 'Cancelled', label: 'Cancelled' },
+];
+
+export function ServiceBookingsListView({
+  bookings,
+  searchQuery,
+  onSearchChange,
+  statusFilter,
+  onStatusFilterChange,
+  statusStyles,
+  onSelectBooking,
+  onResetFilters,
+}: ServiceBookingsListViewProps) {
+  const sorted = sortBookingsNewestFirst(bookings);
+
+  return (
+    <div className="space-y-3">
+      {/* Search & Status Pills */}
+      <div className="no-print bg-white border border-champagne/45 rounded-2xl p-3 flex flex-col sm:flex-row gap-2.5">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 text-slate absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Search guest name, phone, service, staff, or HVS-XXXXXX..."
+            className="w-full h-10 pl-9 pr-3 rounded-xl bg-cream border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
+          />
+        </div>
+
+        <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+          {SERVICE_FILTER_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => onStatusFilterChange(tab.id)}
+              className={`px-3 min-h-[40px] rounded-xl text-xs whitespace-nowrap shrink-0 transition ${
+                statusFilter === tab.id
+                  ? 'bg-sunburst font-bold text-espresso shadow-xs'
+                  : 'bg-cream border border-champagne/40 text-espresso font-semibold hover:border-champagne'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Compact Front-Desk Booking Cards */}
+      {sorted.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-champagne/55 p-8 text-center space-y-2">
+          <div className="text-sm font-bold text-espresso">No service appointments match</div>
+          <p className="text-xs text-slate">
+            Try clearing your search or switching the status filter pill above.
+          </p>
+          <button
+            type="button"
+            onClick={onResetFilters}
+            className="px-4 h-9 rounded-xl bg-cream border border-champagne/55 text-xs font-bold text-espresso"
+          >
+            Reset Filters
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-2.5">
+          {sorted.map((b) => {
+            const { dateLabel, timeLabel } = splitBookingDateTime(b.datetime);
+            const isHighlighted = b.status === 'Pending' || b.unreadForStaff;
+            const channelLabel = formatReconfirmChannelLabel(b.reconfirmChannel);
+            const assignedDisplay = [b.assignedStaff, b.assignedStationOrTable]
+              .filter(Boolean)
+              .join(' • ');
+
+            return (
+              <button
+                key={b.code}
+                type="button"
+                onClick={() => onSelectBooking(b)}
+                className={`w-full text-left rounded-2xl border p-3.5 sm:p-4 transition active:scale-[0.995] flex flex-col gap-2.5 ${
+                  isHighlighted
+                    ? 'bg-[#FAF8F5] border-[#C89D44] shadow-xs hover:bg-[#F6EBD2]/35'
+                    : 'bg-white border-champagne/45 hover:border-[#C89D44] hover:bg-cream/40'
+                }`}
+              >
+                {/* Row 1: Arrival Pill + Code + Status + Total */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F6EBD2] border border-[#E2C98F] text-[11px] font-bold text-[#2E1F14]">
+                      <CalendarClock className="w-3 h-3 text-[#C89D44] shrink-0" />
+                      <span>
+                        {dateLabel} • {timeLabel}
+                      </span>
+                    </span>
+                    <span className="font-mono font-bold text-xs text-espresso">{b.code}</span>
+                    <span
+                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${statusStyles[b.status]}`}
+                    >
+                      {b.status}
+                    </span>
+                    {b.unreadForStaff && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-espresso text-sunburst">
+                        New
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-xs sm:text-sm font-bold text-espresso tabular-nums">
+                      {b.total}
+                    </span>
+                    <ChevronRight className="w-4 h-4 text-champagne" />
+                  </div>
+                </div>
+
+                {/* Row 2: Service Name + Duration / Party Size */}
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                  <span className="font-bold text-espresso inline-flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-champagne shrink-0" />
+                    <span>{b.item}</span>
+                  </span>
+                  {b.options && (
+                    <span className="text-[11px] text-slate">• {b.options}</span>
+                  )}
+                  {b.guestCount && b.guestCount > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cream border border-champagne/35 text-[11px] font-semibold text-espresso">
+                      <Users className="w-3 h-3 text-champagne" />
+                      <span>
+                        {b.guestCount} Guest{b.guestCount > 1 ? 's' : ''}
+                      </span>
+                    </span>
+                  )}
+                </div>
+
+                {/* Row 3: Guest + Channel + Visits + Assigned Staff/Room */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-champagne/20 text-[11px]">
+                  <div className="text-slate truncate">
+                    <strong className="text-espresso">{b.guestName}</strong> · {b.contact} ·{' '}
+                    <span className="font-semibold text-champagne">{channelLabel}</span> ·{' '}
+                    <span className="tabular-nums">
+                      {b.visits} {b.visits === 1 ? 'visit' : 'visits'}
+                    </span>
+                  </div>
+
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold shrink-0 ${
+                      assignedDisplay
+                        ? 'bg-white border-[#E2C98F] text-espresso'
+                        : 'bg-cream/80 border-champagne/30 text-slate'
+                    }`}
+                  >
+                    <UserCheck className="w-3 h-3 text-champagne shrink-0" />
+                    <span>{assignedDisplay || 'Unassigned'}</span>
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface PreOrdersListViewProps {
+  bookings: BookingRecord[];
+  searchQuery: string;
+  onSearchChange: (value: string) => void;
+  statusFilter: PreOrderFilterTab;
+  onStatusFilterChange: (value: PreOrderFilterTab) => void;
+  statusStyles: Record<BookingStatus, string>;
+  onSelectBooking: (booking: BookingRecord) => void;
+  onResetFilters: () => void;
+}
+
+const PREORDER_FILTER_TABS: { id: PreOrderFilterTab; label: string }[] = [
+  { id: 'ALL', label: 'All' },
+  { id: 'Pending', label: 'Pending' },
+  { id: 'Confirmed', label: 'Confirmed' },
+  { id: 'PACKED_OR_SHIPPED', label: 'Packed / Shipped' },
+  { id: 'Completed', label: 'Completed' },
+  { id: 'Cancelled', label: 'Cancelled' },
+];
+
+export function PreOrdersListView({
+  bookings,
+  searchQuery,
+  onSearchChange,
+  statusFilter,
+  onStatusFilterChange,
+  statusStyles,
+  onSelectBooking,
+  onResetFilters,
+}: PreOrdersListViewProps) {
+  const sorted = sortBookingsNewestFirst(bookings);
+
+  return (
+    <div className="space-y-3">
+      {/* Search & Fulfillment / Status Pills */}
+      <div className="no-print bg-white border border-champagne/45 rounded-2xl p-3 flex flex-col sm:flex-row gap-2.5">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 text-slate absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Search buyer name, phone, HVS-P01, district, or HVS-XXXXXX..."
+            className="w-full h-10 pl-9 pr-3 rounded-xl bg-cream border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
+          />
+        </div>
+
+        <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+          {PREORDER_FILTER_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => onStatusFilterChange(tab.id)}
+              className={`px-3 min-h-[40px] rounded-xl text-xs whitespace-nowrap shrink-0 transition ${
+                statusFilter === tab.id
+                  ? 'bg-sunburst font-bold text-espresso shadow-xs'
+                  : 'bg-cream border border-champagne/40 text-espresso font-semibold hover:border-champagne'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Compact Vendor Fulfillment Cards */}
+      {sorted.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-champagne/55 p-8 text-center space-y-2">
+          <div className="text-sm font-bold text-espresso">No pre-orders match</div>
+          <p className="text-xs text-slate">
+            Try clearing your search or switching the order status filter above.
+          </p>
+          <button
+            type="button"
+            onClick={onResetFilters}
+            className="px-4 h-9 rounded-xl bg-cream border border-champagne/55 text-xs font-bold text-espresso"
+          >
+            Reset Filters
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-2.5">
+          {sorted.map((b) => {
+            const { dateLabel, timeLabel } = splitBookingDateTime(b.datetime);
+            const fulfillment = deriveFulfillmentBadge(b);
+            const isHighlighted =
+              b.status === 'Pending' || b.status === 'lead' || b.unreadForStaff;
+            const paymentTag = /custom quote/i.test(b.total)
+              ? b.total
+              : `${b.total} • COD`;
+
+            return (
+              <button
+                key={b.code}
+                type="button"
+                onClick={() => onSelectBooking(b)}
+                className={`w-full text-left rounded-2xl border p-3.5 sm:p-4 transition active:scale-[0.995] flex flex-col gap-2.5 ${
+                  isHighlighted
+                    ? 'bg-[#FAF8F5] border-[#C89D44] shadow-xs hover:bg-[#F6EBD2]/35'
+                    : 'bg-white border-champagne/45 hover:border-[#C89D44] hover:bg-cream/40'
+                }`}
+              >
+                {/* Row 1: Shipping Window Pill + Ref Code + Fulfillment + Status + Price/COD */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F6EBD2] border border-[#E2C98F] text-[11px] font-bold text-[#2E1F14]">
+                      <Truck className="w-3 h-3 text-[#C89D44] shrink-0" />
+                      <span>
+                        {dateLabel} • {timeLabel}
+                      </span>
+                    </span>
+                    <span className="font-mono font-bold text-xs text-espresso">{b.code}</span>
+                    <span className="px-2 py-0.5 rounded bg-white border border-champagne/50 text-[10px] font-bold text-espresso">
+                      {fulfillment}
+                    </span>
+                    <span
+                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${statusStyles[b.status]}`}
+                    >
+                      {b.status === 'lead' ? 'Quote' : b.status}
+                    </span>
+                    {b.unreadForStaff && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-espresso text-sunburst">
+                        New
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-xs sm:text-sm font-bold text-espresso tabular-nums">
+                      {paymentTag}
+                    </span>
+                    <ChevronRight className="w-4 h-4 text-champagne" />
+                  </div>
+                </div>
+
+                {/* Row 2: Product Ref + Item Name & Qty */}
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  {b.productRefCode && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-espresso text-sunburst font-mono text-[11px] font-bold shrink-0">
+                      <Package className="w-3 h-3" />
+                      <span>{b.productRefCode}</span>
+                    </span>
+                  )}
+                  <span className="font-bold text-espresso">{b.item}</span>
+                </div>
+
+                {/* Row 3: Buyer Name + Phone & City/District + Assigned Agent */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-champagne/20 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-1.5 text-slate min-w-0">
+                    <strong className="text-espresso">{b.guestName}</strong>
+                    <span>· {b.contact}</span>
+                    {b.address && (
+                      <span className="inline-flex items-center gap-1 text-espresso/85">
+                        <MapPin className="w-3 h-3 text-champagne shrink-0" />
+                        <span className="truncate max-w-[260px]">{b.address}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold shrink-0 ${
+                      b.assignedStaff
+                        ? 'bg-white border-[#E2C98F] text-espresso'
+                        : 'bg-cream/80 border-champagne/30 text-slate'
+                    }`}
+                  >
+                    <UserCheck className="w-3 h-3 text-champagne shrink-0" />
+                    <span>{b.assignedStaff || 'Unassigned'}</span>
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

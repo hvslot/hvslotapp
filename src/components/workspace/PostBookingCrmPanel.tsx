@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   CalendarClock,
   Check,
   Copy,
@@ -14,10 +15,14 @@ import {
   X,
 } from 'lucide-react';
 import {
-  buildGuestBookingSummaryText,
+  buildFrontDeskSummaryText,
   buildTelUrl,
+  buildVendorSummaryText,
   buildWhatsAppReconfirmUrl,
+  deriveFulfillmentBadge,
   formatReconfirmChannelLabel,
+  isServiceBookingRecord,
+  splitBookingDateTime,
 } from '../../services/bookingService';
 import { buildPublicBrandUrl, nowTime } from '../../services/hvslotStore';
 import type {
@@ -30,7 +35,9 @@ import type {
 interface PostBookingCrmPanelProps {
   business: BusinessProfile;
   booking: BookingRecord;
-  statusOptions: BookingStatus[];
+  crmVariant?: 'service' | 'preorder';
+  backLabel?: string;
+  statusOptions?: BookingStatus[];
   statusStyles: Record<BookingStatus, string>;
   onClose: () => void;
   onUpdateStatus: (code: string, status: BookingStatus) => void;
@@ -39,9 +46,28 @@ interface PostBookingCrmPanelProps {
   onSendStaffReply: (code: string, text: string) => void;
 }
 
+const SERVICE_CARD_STATUSES: BookingStatus[] = [
+  'Pending',
+  'Confirmed',
+  'Completed',
+  'Cancelled',
+  'Rescheduled',
+];
+
+const PREORDER_CARD_STATUSES: BookingStatus[] = [
+  'Pending',
+  'Confirmed',
+  'Packed / Ready',
+  'Shipped',
+  'Completed',
+  'Cancelled',
+];
+
 export function PostBookingCrmPanel({
   business,
   booking,
+  crmVariant,
+  backLabel,
   statusOptions,
   statusStyles,
   onClose,
@@ -50,6 +76,21 @@ export function PostBookingCrmPanel({
   onSaveStaffNote,
   onSendStaffReply,
 }: PostBookingCrmPanelProps) {
+  const variant: 'service' | 'preorder' =
+    crmVariant || (isServiceBookingRecord(booking) ? 'service' : 'preorder');
+  const isService = variant === 'service';
+  const resolvedBackLabel =
+    backLabel || (isService ? 'Back to Bookings' : 'Back to Pre-Orders');
+
+  const baseStatusList = statusOptions
+    ? statusOptions
+    : isService
+      ? SERVICE_CARD_STATUSES
+      : PREORDER_CARD_STATUSES;
+  const resolvedStatusOptions: BookingStatus[] = baseStatusList.includes(booking.status)
+    ? baseStatusList
+    : [booking.status, ...baseStatusList];
+
   const [staffNote, setStaffNote] = useState(booking.staffNote || '');
   const [noteSaved, setNoteSaved] = useState(false);
 
@@ -80,13 +121,22 @@ export function PostBookingCrmPanel({
   }, [booking.code]);
 
   const channelLabel = formatReconfirmChannelLabel(booking.reconfirmChannel);
-  const summaryText = buildGuestBookingSummaryText({
-    businessName: business.businessName,
-    brandSlug: business.brand,
-    booking,
-  });
+  const { dateLabel, timeLabel } = splitBookingDateTime(booking.datetime);
+  const summaryText = isService
+    ? buildFrontDeskSummaryText({
+        businessName: business.businessName,
+        brandSlug: business.brand,
+        booking,
+      })
+    : buildVendorSummaryText({
+        businessName: business.businessName,
+        brandSlug: business.brand,
+        booking,
+      });
 
-  const reconfirmMessage = `Hello ${booking.guestName}, ${business.businessName} received your ${booking.type.toLowerCase()} ${booking.code} (${booking.item}) for ${booking.datetime}. Reply YES to reconfirm your slot!`;
+  const reconfirmMessage = `Hello ${booking.guestName}, ${business.businessName} received your ${
+    isService ? 'service booking' : 'pre-order'
+  } ${booking.code} (${booking.item}) for ${booking.datetime}. Reply YES to reconfirm!`;
   const reconfirmActionHref =
     booking.reconfirmChannel === 'phone_call'
       ? buildTelUrl(booking.contact)
@@ -94,6 +144,29 @@ export function PostBookingCrmPanel({
 
   const publicUrl = buildPublicBrandUrl(business.brand);
   const reviewInviteUrl = `${publicUrl}?review=${encodeURIComponent(booking.code)}`;
+
+  const assignedStaffDisplay =
+    [booking.assignedStaff, booking.assignedStationOrTable].filter(Boolean).join(' • ') ||
+    'Unassigned';
+  const serviceDisplayText = [
+    booking.item,
+    booking.guestCount && booking.guestCount > 0 && !/guest/i.test(booking.item)
+      ? `${booking.guestCount} Guest${booking.guestCount > 1 ? 's' : ''}`
+      : '',
+    booking.options || '',
+  ]
+    .filter(Boolean)
+    .join(' • ');
+  const serviceRemindersText = [
+    booking.preferences,
+    booking.staffNote,
+    'Pay on Arrival • Zero Deposit',
+  ]
+    .filter(Boolean)
+    .join(' • ');
+  const vendorPackingReminders =
+    [booking.preferences, booking.staffNote].filter(Boolean).join(' • ') ||
+    'Verify batch SKU & packing slip prior to dispatch';
 
   const handleSaveStaffNote = () => {
     onSaveStaffNote(booking.code, staffNote.trim());
@@ -148,7 +221,7 @@ export function PostBookingCrmPanel({
 
   const handleReconfirmTrigger = () => {
     if (booking.status === 'Pending' || booking.status === 'lead') {
-      onUpdateStatus(booking.code, 'Reconfirmed');
+      onUpdateStatus(booking.code, 'Confirmed');
     }
   };
 
@@ -160,49 +233,59 @@ export function PostBookingCrmPanel({
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-champagne/70 overflow-hidden flex flex-col">
-      {/* Drawer Header */}
-      <div className="no-print px-4 py-3.5 bg-cream/70 border-b border-champagne/30 flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono font-bold text-base text-espresso">
-              {booking.code}
-            </span>
-            <span
-              className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border ${statusStyles[booking.status]}`}
-            >
-              {booking.status}
-            </span>
-            <span className="text-xs font-semibold text-champagne tabular-nums">
-              {booking.visits} visits
-            </span>
-          </div>
-          <div className="text-xs text-slate mt-0.5">
-            <strong className="text-espresso">{booking.guestName}</strong> · {booking.contact} ·{' '}
-            {booking.type}
-          </div>
-        </div>
+    <div className="bg-white rounded-2xl border border-[#E2C98F] overflow-hidden flex flex-col shadow-xs pb-6 lg:pb-0">
+      {/* Top Bar: Back Button + Close */}
+      <div className="no-print px-4 pt-3 pb-2 bg-[#FAF8F5] border-b border-[#E5E2DC] flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onClose}
+          className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-xl bg-white border border-[#E2C98F] text-xs font-bold text-[#2E1F14] hover:bg-[#F6EBD2]/45 transition"
+        >
+          <ArrowLeft className="w-3.5 h-3.5 text-[#C89D44]" />
+          <span>{resolvedBackLabel}</span>
+        </button>
 
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close booking details"
-          className="w-8 h-8 rounded-lg bg-white border border-champagne/40 text-espresso flex items-center justify-center hover:bg-cream shrink-0"
+          aria-label="Close card details"
+          className="w-8 h-8 rounded-lg bg-white border border-[#E5E2DC] text-[#2E1F14] flex items-center justify-center hover:bg-cream shrink-0"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Scrollable Body */}
-      <div className="p-4 space-y-4 overflow-y-auto max-h-[75vh]">
-        {/* 1-Tap Reconfirm & Quick Status Switch */}
+      {/* Card Identity Header */}
+      <div className="no-print px-4 py-3 bg-[#FAF8F5]/75 border-b border-[#E5E2DC]">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono font-bold text-base text-[#2E1F14]">
+            {booking.code}
+          </span>
+          <span
+            className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${statusStyles[booking.status]}`}
+          >
+            {booking.status === 'lead' ? 'Quote' : booking.status}
+          </span>
+          <span className="text-xs font-semibold text-[#C89D44] tabular-nums">
+            {booking.visits} {isService ? 'visits' : 'orders'}
+          </span>
+        </div>
+        <div className="text-xs text-slate mt-1">
+          <strong className="text-[#2E1F14]">{booking.guestName}</strong> • {booking.contact} •{' '}
+          {isService ? 'Service Booking' : 'Pre-Order'}
+        </div>
+      </div>
+
+      {/* Body */}
+      <div className="p-4 space-y-4">
+        {/* Primary Actions: Reconfirm CTA + Status Switcher */}
         <div className="no-print flex flex-wrap items-center gap-2">
           <a
             href={reconfirmActionHref}
             target={booking.reconfirmChannel === 'phone_call' ? undefined : '_blank'}
             rel="noopener noreferrer"
             onClick={handleReconfirmTrigger}
-            className="flex-1 min-w-[200px] min-h-[40px] px-3.5 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5 transition"
+            className="flex-1 min-w-[200px] min-h-[42px] px-3.5 rounded-xl bg-sunburst hover:brightness-95 text-[#2E1F14] font-bold text-xs inline-flex items-center justify-center gap-1.5 transition shadow-xs"
           >
             {booking.reconfirmChannel === 'phone_call' ? (
               <Phone className="w-3.5 h-3.5 shrink-0" />
@@ -216,9 +299,9 @@ export function PostBookingCrmPanel({
             aria-label={`Change status for ${booking.code}`}
             value={booking.status}
             onChange={(e) => onUpdateStatus(booking.code, e.target.value as BookingStatus)}
-            className="min-h-[40px] px-3 rounded-xl bg-cream border border-champagne/55 text-xs font-bold text-espresso focus:outline-none"
+            className="min-h-[42px] px-3 rounded-xl bg-[#FAF8F5] border border-[#E2C98F] text-xs font-bold text-[#2E1F14] focus:outline-none focus:border-[#C89D44]"
           >
-            {statusOptions.map((s) => (
+            {resolvedStatusOptions.map((s) => (
               <option key={s} value={s}>
                 Status: {s}
               </option>
@@ -226,113 +309,147 @@ export function PostBookingCrmPanel({
           </select>
         </div>
 
-        {/* Itemized Printable Receipt Card */}
-        <div className="rounded-xl border border-champagne/50 bg-cream/65 p-3.5 space-y-2">
-          <div className="flex items-center justify-between gap-2 border-b border-champagne/25 pb-2">
-            <div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-champagne">
-                Booking Receipt · {business.businessName}
+        {/* Clean Screenshot-Ready Front-Desk / Vendor Fulfillment Summary Box */}
+        <div className="rounded-xl border border-[#E2C98F] bg-[#FAF8F5] p-3.5 sm:p-4 space-y-3">
+          <div className="flex items-start justify-between gap-3 border-b border-[#E2C98F]/60 pb-2.5">
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#C89D44]">
+                {isService
+                  ? `SERVICE BOOKING • ${business.businessName.toUpperCase()}`
+                  : `PRE-ORDER RECEIPT • ${business.businessName.toUpperCase()}`}
               </div>
-              <div className="font-mono text-xs font-bold text-espresso">
-                {booking.code} · {booking.datetime}
+              <div className="font-mono text-xs font-bold text-[#2E1F14] mt-0.5">
+                {booking.code} • {dateLabel} • {timeLabel}
               </div>
             </div>
-            <div className="text-right tabular-nums">
-              <div className="text-[10px] text-slate">Estimated Total</div>
-              <div className="text-sm font-bold text-espresso">{booking.total}</div>
+            <div className="text-right tabular-nums shrink-0">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate">
+                Estimated Total
+              </div>
+              <div className="text-sm sm:text-base font-bold text-[#2E1F14]">
+                {booking.total}
+              </div>
             </div>
           </div>
 
-          <div className="text-xs text-espresso space-y-1">
-            <div>
-              <span className="text-slate">Item:</span>{' '}
-              <strong className="text-espresso">{booking.item}</strong>
-            </div>
-            {booking.productRefCode && (
+          {isService ? (
+            <div className="text-xs text-[#2E1F14] space-y-2">
               <div>
-                <span className="text-slate">Product Ref:</span>{' '}
-                <span className="font-mono font-bold text-champagne">
-                  {booking.productRefCode}
+                <span className="text-slate font-medium">Services:</span>{' '}
+                <strong className="text-[#2E1F14]">{serviceDisplayText}</strong>
+              </div>
+              <div>
+                <span className="text-slate font-medium">Staff / Room / Table:</span>{' '}
+                <strong className="text-[#2E1F14]">{assignedStaffDisplay}</strong>
+              </div>
+              <div>
+                <span className="text-slate font-medium">Guest:</span>{' '}
+                <span>
+                  {booking.guestName} ({booking.contact}) • {channelLabel}
                 </span>
               </div>
-            )}
-            {booking.options && (
-              <div>
-                <span className="text-slate">Options:</span> {booking.options}
+              <div className="rounded-lg bg-[#F6EBD2]/65 border border-[#E2C98F] px-3 py-2 text-xs text-[#2E1F14]">
+                <span className="font-bold text-[#C89D44] uppercase text-[10px] tracking-wider block mb-0.5">
+                  Reminders &amp; Notes
+                </span>
+                <span className="font-medium leading-relaxed">{serviceRemindersText}</span>
               </div>
-            )}
-            {booking.preferences && (
-              <div>
-                <span className="text-slate">Preferences:</span> {booking.preferences}
-              </div>
-            )}
-            {booking.address && (
-              <div>
-                <span className="text-slate">Location / Delivery:</span> {booking.address}
-              </div>
-            )}
-            <div>
-              <span className="text-slate">Guest:</span> {booking.guestName} ({booking.contact}) ·{' '}
-              Preferred contact: {channelLabel}
             </div>
-            {(booking.assignedStaff || booking.assignedStationOrTable) && (
+          ) : (
+            <div className="text-xs text-[#2E1F14] space-y-2">
               <div>
-                <span className="text-slate">Assigned:</span>{' '}
-                {[booking.assignedStaff, booking.assignedStationOrTable]
-                  .filter(Boolean)
-                  .join(' · ')}
+                <span className="text-slate font-medium">Item:</span>{' '}
+                <strong className="text-[#2E1F14]">{booking.item}</strong>
               </div>
-            )}
-          </div>
+              {booking.productRefCode && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate font-medium">Product Ref:</span>
+                  <span className="px-2 py-0.5 rounded bg-espresso text-sunburst font-mono text-[11px] font-bold">
+                    {booking.productRefCode}
+                  </span>
+                </div>
+              )}
+              {booking.options && (
+                <div>
+                  <span className="text-slate font-medium">Options:</span> {booking.options}
+                </div>
+              )}
+              <div>
+                <span className="text-slate font-medium">Location / Delivery:</span>{' '}
+                <strong className="text-[#2E1F14]">
+                  {booking.address || deriveFulfillmentBadge(booking)}
+                </strong>
+              </div>
+              <div>
+                <span className="text-slate font-medium">Guest:</span>{' '}
+                <span>
+                  {booking.guestName} ({booking.contact}) • {channelLabel}
+                </span>
+              </div>
+              <div className="rounded-lg bg-[#F6EBD2]/65 border border-[#E2C98F] px-3 py-2 text-xs text-[#2E1F14]">
+                <span className="font-bold text-[#C89D44] uppercase text-[10px] tracking-wider block mb-0.5">
+                  Prep / Packing Reminders
+                </span>
+                <span className="font-medium leading-relaxed">{vendorPackingReminders}</span>
+              </div>
+              <div>
+                <span className="text-slate font-medium">Assigned:</span>{' '}
+                <strong className="text-[#2E1F14]">
+                  {booking.assignedStaff || 'Unassigned'}
+                </strong>
+              </div>
+            </div>
+          )}
 
-          <div className="no-print flex flex-wrap items-center gap-1.5 pt-2 border-t border-champagne/25">
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="px-2.5 min-h-[32px] rounded-lg bg-white border border-champagne/50 hover:border-champagne text-[11px] font-bold text-espresso inline-flex items-center gap-1"
-            >
-              <Printer className="w-3 h-3 text-champagne" />
-              <span>Print / PDF</span>
-            </button>
+          {/* Share & Copy Actions */}
+          <div className="no-print flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-[#E2C98F]/60">
             <button
               type="button"
               onClick={() => void handleCopyText(summaryText, 'summary')}
-              className="px-2.5 min-h-[32px] rounded-lg bg-white border border-champagne/50 hover:border-champagne text-[11px] font-bold text-espresso inline-flex items-center gap-1"
+              className="px-2.5 min-h-[34px] rounded-lg bg-sunburst/45 hover:bg-sunburst/70 border border-[#C89D44]/60 text-[11px] font-bold text-[#2E1F14] inline-flex items-center gap-1"
             >
               {copiedSummary ? (
                 <>
-                  <Check className="w-3 h-3 text-champagne" />
-                  <span>Copied</span>
+                  <Check className="w-3 h-3 text-[#2E1F14]" />
+                  <span>{isService ? 'Front-Desk Copied' : 'Vendor Summary Copied'}</span>
                 </>
               ) : (
                 <>
-                  <Copy className="w-3 h-3 text-champagne" />
-                  <span>Copy Summary</span>
+                  <Copy className="w-3 h-3 text-[#2E1F14]" />
+                  <span>{isService ? 'Copy Front-Desk Summary' : 'Copy Vendor Summary'}</span>
                 </>
               )}
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="px-2.5 min-h-[34px] rounded-lg bg-white border border-[#E2C98F] hover:border-[#C89D44] text-[11px] font-bold text-[#2E1F14] inline-flex items-center gap-1"
+            >
+              <Printer className="w-3 h-3 text-[#C89D44]" />
+              <span>Print / PDF</span>
             </button>
             <a
               href={buildWhatsAppReconfirmUrl(booking.contact, summaryText)}
               target="_blank"
               rel="noopener noreferrer"
-              className="px-2.5 min-h-[32px] rounded-lg bg-white border border-champagne/50 hover:border-champagne text-[11px] font-bold text-espresso inline-flex items-center gap-1"
+              className="px-2.5 min-h-[34px] rounded-lg bg-white border border-[#E2C98F] hover:border-[#C89D44] text-[11px] font-bold text-[#2E1F14] inline-flex items-center gap-1"
             >
-              <Send className="w-3 h-3 text-champagne" />
+              <Send className="w-3 h-3 text-[#C89D44]" />
               <span>Send WhatsApp</span>
             </a>
             <button
               type="button"
               onClick={() => void handleCopyText(reviewInviteUrl, 'review')}
-              className="px-2.5 min-h-[32px] rounded-lg bg-white border border-champagne/50 hover:border-champagne text-[11px] font-bold text-espresso inline-flex items-center gap-1"
+              className="px-2.5 min-h-[34px] rounded-lg bg-white border border-[#E2C98F] hover:border-[#C89D44] text-[11px] font-bold text-[#2E1F14] inline-flex items-center gap-1"
             >
               {copiedReviewLink ? (
                 <>
-                  <Check className="w-3 h-3 text-champagne" />
+                  <Check className="w-3 h-3 text-[#C89D44]" />
                   <span>Review Link Copied</span>
                 </>
               ) : (
                 <>
-                  <Star className="w-3 h-3 text-champagne" />
+                  <Star className="w-3 h-3 text-[#C89D44]" />
                   <span>Copy Review Invite</span>
                 </>
               )}
@@ -340,12 +457,16 @@ export function PostBookingCrmPanel({
           </div>
         </div>
 
-        {/* Staff / Suite Assignment */}
+        {/* Assignment Card (Tailored to Service vs Pre-Order) */}
         <div className="no-print rounded-xl border border-champagne/40 bg-cream/45 p-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold text-espresso inline-flex items-center gap-1.5">
               <UserCheck className="w-3.5 h-3.5 text-champagne" />
-              <span>Staff &amp; Room / Dispatch Assignment</span>
+              <span>
+                {isService
+                  ? 'Staff & Room / Table Assignment'
+                  : 'Sales Agent & Dispatch / Tracking Assignment'}
+              </span>
             </span>
             <button
               type="button"
@@ -360,21 +481,21 @@ export function PostBookingCrmPanel({
               type="text"
               value={assignedStaff}
               onChange={(e) => setAssignedStaff(e.target.value)}
-              placeholder="Staff / Specialist"
+              placeholder={isService ? 'Therapist / Staff' : 'Sales Agent / Packer'}
               className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
             />
             <input
               type="text"
               value={assignedStation}
               onChange={(e) => setAssignedStation(e.target.value)}
-              placeholder="Room / Table / Batch"
+              placeholder={isService ? 'Room / Suite / Table' : 'Batch / Tracking #'}
               className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
             />
             <input
               type="text"
               value={confirmedWindow}
               onChange={(e) => setConfirmedWindow(e.target.value)}
-              placeholder="Confirmed Window"
+              placeholder={isService ? 'Confirmed Arrival Slot' : 'Confirmed Dispatch Window'}
               className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
             />
           </div>
@@ -385,7 +506,11 @@ export function PostBookingCrmPanel({
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold text-espresso inline-flex items-center gap-1.5">
               <CalendarClock className="w-3.5 h-3.5 text-champagne" />
-              <span>Reschedule &amp; Change Log</span>
+              <span>
+                {isService
+                  ? 'Reschedule & Change Notes'
+                  : 'Update Dispatch Window & Change Notes'}
+              </span>
             </span>
             <button
               type="button"
@@ -400,7 +525,7 @@ export function PostBookingCrmPanel({
               type="text"
               value={rescheduleDatetime}
               onChange={(e) => setRescheduleDatetime(e.target.value)}
-              placeholder="e.g., Sun 14 Dec · 16:00"
+              placeholder={isService ? 'e.g., Sun 14 Dec · 16:00' : 'e.g., Sun 14 Dec · 14:00–17:00'}
               className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
             />
             <input

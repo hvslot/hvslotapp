@@ -151,7 +151,7 @@
         "datetime": { "type": "string", "maxLength": 80 },
         "address": { "type": "string", "maxLength": 240 },
         "total": { "type": "string", "maxLength": 40 },
-        "status": { "type": "string", "enum": ["Pending", "Reconfirmed", "Confirmed", "Completed", "Cancelled", "lead"] },
+        "status": { "type": "string", "enum": ["Pending", "Reconfirmed", "Confirmed", "Packed / Ready", "Shipped", "Completed", "Rescheduled", "Cancelled", "lead"] },
         "visits": { "type": "number" },
         "staffNote": { "type": "string", "maxLength": 500 },
         "assignedStaff": { "type": "string", "maxLength": 100 },
