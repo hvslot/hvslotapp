@@ -34,6 +34,17 @@ export function sanitizeBrandSlug(raw: string, trimEdges = false): string {
   return s.slice(0, 64);
 }
 
+export function extractReviewRefCodeFromPath(pathRaw: string): string | undefined {
+  const cleanPath = (pathRaw || '').trim().replace(/^\/+|\/+$/g, '');
+  const parts = cleanPath.split('/').filter(Boolean);
+  if (parts.length >= 2 && parts[0].toLowerCase() === 'reviews') {
+    const rawCode = decodeURIComponent(parts[1] || '').trim().toUpperCase();
+    if (/^HVS-\d{6}$/.test(rawCode)) return rawCode;
+    if (/^\d{6}$/.test(rawCode)) return `HVS-${rawCode}`;
+  }
+  return undefined;
+}
+
 export interface ResolvedBrandRoute {
   brandSlug: string | null;
   context: HostContext;
@@ -47,6 +58,7 @@ export interface ResolvedBrandRoute {
  * ---------------------------------------------------------------------------
  * Single source of truth for resolving host + path across:
  * 1) Public Brand Storefronts: https://[brand].hvslot.com (or ?previewHost=[brand].hvslot.com / ?brand=[brand])
+ *    including QR review/details links: https://[brand].hvslot.com/reviews/hvs-xxxxxx
  * 2) Primary Admin Console: https://app.hvslot.com/admin (or ?previewHost=app.hvslot.com&previewPath=/admin)
  * 3) Owner Workspace: https://app.hvslot.com/[brand] (or ?previewHost=app.hvslot.com&previewPath=/[brand])
  * 4) Central App Portal: https://app.hvslot.com
@@ -70,6 +82,7 @@ export function resolveBrand(searchOverride?: string): ResolvedBrandRoute {
   const previewParams = Boolean(previewHost || previewPath || queryBrand);
   const effectiveHost = previewHost || window.location.hostname.toLowerCase();
   const effectivePath = previewHost || previewPath ? previewPath || '/' : window.location.pathname;
+  const reviewRefCode = extractReviewRefCodeFromPath(effectivePath);
 
   // 1. Optional ?brand=[slug] testing override when not simulating app.hvslot.com
   if (
@@ -80,7 +93,7 @@ export function resolveBrand(searchOverride?: string): ResolvedBrandRoute {
   ) {
     return {
       brandSlug: queryBrand,
-      context: { mode: 'brand', brandSlug: queryBrand, previewParams: true },
+      context: { mode: 'brand', brandSlug: queryBrand, previewParams: true, reviewRefCode },
       effectiveHost: `${queryBrand}.hvslot.com`,
       effectivePath,
       previewParams: true,
@@ -93,7 +106,7 @@ export function resolveBrand(searchOverride?: string): ResolvedBrandRoute {
     if (sub && !RESERVED_SUBDOMAINS.has(sub)) {
       return {
         brandSlug: sub,
-        context: { mode: 'brand', brandSlug: sub, previewParams },
+        context: { mode: 'brand', brandSlug: sub, previewParams, reviewRefCode },
         effectiveHost,
         effectivePath,
         previewParams,

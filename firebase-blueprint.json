@@ -139,8 +139,12 @@
         "guestName": { "type": "string", "maxLength": 100 },
         "contact": { "type": "string", "maxLength": 80 },
         "countryCode": { "type": "string", "maxLength": 16 },
+        "guestEmail": { "type": "string", "maxLength": 160 },
+        "countryGroup": { "type": "string", "maxLength": 60 },
         "channel": { "type": "string", "enum": ["WhatsApp", "Zalo", "Phone"] },
         "reconfirmChannel": { "type": "string", "enum": ["whatsapp_text", "whatsapp_call", "phone_call"] },
+        "source": { "type": "string", "enum": ["Direct Web", "WhatsApp Chat", "Zalo", "Phone Call", "Walk-In", "Website Inquiry Form", "Business Partner / OTA", "Social Media", "Other"] },
+        "sourceCode": { "type": "string", "maxLength": 64 },
         "mode": { "type": "string", "enum": ["booking", "preorder", "inquiry"] },
         "type": { "type": "string", "enum": ["Service", "Pre-Order"] },
         "item": { "type": "string", "maxLength": 400 },
@@ -151,14 +155,27 @@
         "guestCount": { "type": "number" },
         "preferences": { "type": "string", "maxLength": 400 },
         "datetime": { "type": "string", "maxLength": 80 },
+        "arrivalDate": { "type": "string", "maxLength": 24 },
+        "arrivalTime": { "type": "string", "maxLength": 24 },
+        "durationMins": { "type": "number" },
+        "seatingArea": { "type": "string", "maxLength": 80 },
+        "therapistOrRoom": { "type": "string", "maxLength": 100 },
+        "treatmentPreference": { "type": "string", "maxLength": 200 },
+        "fulfillmentMethod": { "type": "string", "maxLength": 80 },
+        "unitWeight": { "type": "string", "maxLength": 60 },
         "address": { "type": "string", "maxLength": 240 },
         "total": { "type": "string", "maxLength": 40 },
-        "status": { "type": "string", "enum": ["Pending", "Reconfirmed", "Confirmed", "Packed / Ready", "Shipped", "Completed", "Rescheduled", "Cancelled", "lead"] },
+        "status": { "type": "string", "enum": ["New", "Pending", "Reconfirmed", "Confirmed", "In Progress / Packed", "Packed / Ready", "Shipped", "Completed / Delivered", "Completed", "Rescheduled", "Cancelled", "No-Show", "lead"] },
         "visits": { "type": "number" },
         "staffNote": { "type": "string", "maxLength": 500 },
         "assignedStaff": { "type": "string", "maxLength": 100 },
         "assignedStationOrTable": { "type": "string", "maxLength": 100 },
         "confirmedTimeWindow": { "type": "string", "maxLength": 100 },
+        "thankYouNote": { "type": "string", "maxLength": 400 },
+        "archived": { "type": "boolean" },
+        "customerKey": { "type": "string", "maxLength": 128 },
+        "createdByEmail": { "type": "string", "maxLength": 160 },
+        "createdByRole": { "type": "string", "maxLength": 40 },
         "changeNotes": { "type": "array" },
         "unreadForStaff": { "type": "boolean" },
         "messages": { "type": "array" },
@@ -295,6 +312,27 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "brandSlug", "threadId", "guestName", "messagePreview", "type", "read", "createdAt"]
+    },
+    "BrandCustomer": {
+      "title": "BrandCustomer",
+      "description": "Unified customer profile and repeat booking/pre-order history automatically synced per normalized phone key under brands/{brandSlug}/customers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "brandSlug": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 160 },
+        "countryGroup": { "type": "string", "maxLength": 60 },
+        "lastSource": { "type": "string", "enum": ["Direct Web", "WhatsApp Chat", "Zalo", "Phone Call", "Walk-In", "Website Inquiry Form", "Business Partner / OTA", "Social Media", "Other"] },
+        "totalBookingsCount": { "type": "number" },
+        "totalEstimatedSpend": { "type": "number" },
+        "bookingHistory": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "brandSlug", "fullName", "phone", "totalBookingsCount", "totalEstimatedSpend", "bookingHistory", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -337,6 +375,10 @@
     "/brands/{brandSlug}/notifications/{notifId}": {
       "schema": { "$ref": "#/entities/BrandNotification" },
       "description": "Real-time notifications for brand team and Root Admin when guests request assistance or send live messages."
+    },
+    "/brands/{brandSlug}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/BrandCustomer" },
+      "description": "Customer profiles and linked booking/pre-order history keyed by normalized phone/WhatsApp per brand."
     },
     "/bookings/{bookingCode}": {
       "schema": { "$ref": "#/entities/BookingRecord" },

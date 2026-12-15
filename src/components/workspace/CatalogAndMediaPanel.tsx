@@ -22,6 +22,7 @@ import type {
   CatalogStockStatus,
   MediaAttachment,
 } from '../../types/hvslot';
+import { getBrandModeCapabilities } from '../../services/catalogService';
 import { FileUploadControl } from '../FileUploadControl';
 
 interface CatalogAndMediaPanelProps {
@@ -259,17 +260,21 @@ export function CatalogAndMediaPanel({
     }
   };
 
-  const prefersPreorder =
-    brandDoc.enabledModes.includes('preorder') || products.length > 0;
-  const prefersBooking =
-    brandDoc.enabledModes.includes('booking') || services.length > 0 || !prefersPreorder;
+  const { supportsBooking, supportsPreorder, supportsBoth } =
+    getBrandModeCapabilities(brandDoc);
 
   return (
     <div className="space-y-4">
       {readOnly && (
         <div className="rounded-2xl bg-sunburst/25 border border-champagne px-4 py-3 text-xs text-espresso font-medium">
-          <strong>Read-Only View (Staff Role):</strong> You can browse services, products, and R2 media URLs. Ask a{' '}
-          <strong>Brand Admin</strong> or <strong>Primary Owner</strong> to edit catalog items or upload media.
+          <strong>Read-Only View (Staff Role):</strong> You can browse{' '}
+          {supportsBoth
+            ? 'services, products, and R2 media URLs'
+            : supportsPreorder
+              ? 'products and R2 media URLs'
+              : 'services and R2 media URLs'}
+          . Ask a <strong>Brand Admin</strong> or <strong>Primary Owner</strong> to edit catalog
+          items or upload media.
         </div>
       )}
 
@@ -397,7 +402,11 @@ export function CatalogAndMediaPanel({
 
               <div>
                 <label className="text-xs font-bold text-espresso block mb-1">
-                  Booking / Shipping Policy Note
+                  {supportsBoth
+                    ? 'Booking / Shipping Policy Note'
+                    : supportsPreorder
+                      ? 'Shipping & Fulfillment Policy Note'
+                      : 'Booking & Cancellation Policy Note'}
                 </label>
                 <input
                   type="text"
@@ -410,7 +419,7 @@ export function CatalogAndMediaPanel({
           </div>
 
           {/* Rich Service Menu Manager */}
-          {prefersBooking && (
+          {supportsBooking && (
             <div className="bg-white rounded-2xl border border-champagne/65 p-5 space-y-3.5">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -1042,7 +1051,7 @@ export function CatalogAndMediaPanel({
           )}
 
           {/* Rich Pre-Order Products Catalog */}
-          {(prefersPreorder || products.length > 0) && (
+          {supportsPreorder && (
             <div className="bg-white rounded-2xl border border-champagne/65 p-5 space-y-3.5">
               <div className="flex items-center justify-between gap-2">
                 <div>

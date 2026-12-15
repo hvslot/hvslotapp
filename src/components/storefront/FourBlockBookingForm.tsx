@@ -21,6 +21,7 @@ import {
   formatReconfirmChannelLabel,
   reconfirmChannelToLegacy,
 } from '../../services/bookingService';
+import { getBrandModeCapabilities } from '../../services/catalogService';
 import { generateHvsCode } from '../../services/hvslotStore';
 import type {
   BookingCartItem,
@@ -168,22 +169,29 @@ export function FourBlockBookingForm({
   const isRosie =
     brandDoc.templateId === 'rosiewellnessspa' || brandDoc.brandSlug === 'rosiewellnessspa';
 
+  const { supportsBooking, supportsPreorder, supportsInquiry } =
+    getBrandModeCapabilities(brandDoc);
+
   const activeServices = useMemo(
     () =>
-      sortCatalogItems(brandDoc.services.filter(isCatalogItemVisible)).map((srv, idx) => ({
-        srv,
-        refCode: getServiceRefCode(srv, idx),
-      })),
-    [brandDoc.services]
+      supportsBooking
+        ? sortCatalogItems(brandDoc.services.filter(isCatalogItemVisible)).map((srv, idx) => ({
+            srv,
+            refCode: getServiceRefCode(srv, idx),
+          }))
+        : [],
+    [brandDoc.services, supportsBooking]
   );
 
   const activeProducts = useMemo(
     () =>
-      sortCatalogItems(brandDoc.products.filter(isCatalogItemVisible)).map((prod, idx) => ({
-        prod,
-        refCode: getProductRefCode(prod, idx),
-      })),
-    [brandDoc.products]
+      supportsPreorder
+        ? sortCatalogItems(brandDoc.products.filter(isCatalogItemVisible)).map((prod, idx) => ({
+            prod,
+            refCode: getProductRefCode(prod, idx),
+          }))
+        : [],
+    [brandDoc.products, supportsPreorder]
   );
 
   const [internalCart, setInternalCart] = useState<BookingCartItem[]>([]);
@@ -787,21 +795,27 @@ export function FourBlockBookingForm({
   // 4-BLOCK LEAD-GEN BOOKING FORM (MULTI-ITEM + 24H SLOTS + 0 AUTH)
   // =========================================================================
   const modeTabs: { id: BookingIntentMode; label: string }[] = [];
-  if (brandDoc.enabledModes.includes('booking') && activeServices.length > 0) {
+  if (supportsBooking && activeServices.length > 0) {
     modeTabs.push({ id: 'booking', label: t.booking.modeBooking });
   }
-  if (brandDoc.enabledModes.includes('preorder') && activeProducts.length > 0) {
+  if (supportsPreorder && activeProducts.length > 0) {
     modeTabs.push({ id: 'preorder', label: t.booking.modePreorder });
   }
-  if (brandDoc.enabledModes.includes('inquiry')) {
+  if (supportsInquiry) {
     modeTabs.push({
       id: 'inquiry',
       label: t.booking.modeInquiry,
     });
   }
 
-  const availableServicesForAdd = activeServices.filter((x) => x.srv.stockStatus !== 'sold_out');
-  const availableProductsForAdd = activeProducts.filter((x) => x.prod.stockStatus !== 'sold_out');
+  const availableServicesForAdd =
+    supportsBooking && (activeMode === 'booking' || !supportsPreorder)
+      ? activeServices.filter((x) => x.srv.stockStatus !== 'sold_out')
+      : [];
+  const availableProductsForAdd =
+    supportsPreorder && (activeMode === 'preorder' || !supportsBooking)
+      ? activeProducts.filter((x) => x.prod.stockStatus !== 'sold_out')
+      : [];
 
   return (
     <form
@@ -989,9 +1003,10 @@ export function FourBlockBookingForm({
             )}
           </div>
 
-          {/* Fulfillment Route (when Pre-Order mode or cart has products) */}
-          {(activeMode === 'preorder' ||
-            (cartItems.length > 0 && cartItems.some((c) => c.kind === 'product'))) && (
+          {/* Fulfillment Route (ONLY when brand supports Pre-Order and active mode/items are products) */}
+          {supportsPreorder &&
+            (activeMode === 'preorder' ||
+              (cartItems.length > 0 && cartItems.some((c) => c.kind === 'product'))) && (
             <div className="space-y-2.5">
               <div>
                 <label className="block text-xs font-bold text-espresso mb-1">
@@ -1070,7 +1085,7 @@ export function FourBlockBookingForm({
         </div>
       ) : (
         <div className="space-y-3 border-t border-champagne/20 pt-4">
-          {activeProducts.length > 0 && (
+          {supportsPreorder && activeProducts.length > 0 && (
             <div>
               <label className="block text-xs font-bold text-espresso mb-1">
                 {t.overview.colRef}
@@ -1085,18 +1100,20 @@ export function FourBlockBookingForm({
             </div>
           )}
 
-          <div>
-            <label className="block text-xs font-bold text-espresso mb-1">
-              {t.booking.fulfillmentGlobal}
-            </label>
-            <input
-              type="text"
-              value={inquiryDestination}
-              onChange={(e) => setInquiryDestination(e.target.value)}
-              placeholder={t.booking.addressPlaceholder}
-              className="w-full min-h-[44px] px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
-            />
-          </div>
+          {supportsPreorder && (
+            <div>
+              <label className="block text-xs font-bold text-espresso mb-1">
+                {t.booking.fulfillmentGlobal}
+              </label>
+              <input
+                type="text"
+                value={inquiryDestination}
+                onChange={(e) => setInquiryDestination(e.target.value)}
+                placeholder={t.booking.addressPlaceholder}
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+              />
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-bold text-espresso mb-1">
@@ -1205,7 +1222,7 @@ export function FourBlockBookingForm({
 
           {detailsExpanded && (
             <div className="px-3.5 pb-3.5 space-y-2.5 border-t border-champagne/20 pt-2.5">
-              {activeMode === 'booking' && (
+              {supportsBooking && activeMode === 'booking' && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-bold text-espresso">{t.booking.guestCountLabel}</span>

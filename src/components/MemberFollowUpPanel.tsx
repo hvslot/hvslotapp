@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   Download,
   FileSpreadsheet,
+  Globe,
   Mail,
   MessageSquare,
   Plus,
@@ -13,11 +14,14 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { formatVndAmount } from '../services/bookingService';
+import { normalizeCustomerKey } from '../services/customerService';
 import type { GoogleContactItem } from '../services/googleContacts';
 import { buildMemberSheetRows } from '../services/googleSheets';
 import { buildFollowUpDocId } from '../services/hvslotStore';
 import type {
   BookingRecord,
+  BrandCustomerProfile,
   BusinessProfile,
   FollowUpChannel,
   FollowUpPriority,
@@ -37,6 +41,9 @@ interface MemberFollowUpPanelProps {
   bookings: BookingRecord[];
   followUps: MemberFollowUpRecord[];
   guests: GuestProfile[];
+  customers?: BrandCustomerProfile[];
+  focusCustomerKey?: string | null;
+  onClearFocusCustomer?: () => void;
   isPlatformAdmin?: boolean;
   onUpsertFollowUp: (record: MemberFollowUpRecord) => void;
   onOpenBookingChat: (booking: BookingRecord) => void;
@@ -48,6 +55,7 @@ interface UnifiedMemberRow {
   bookingCount: number;
   memberBookings: BookingRecord[];
   lastBooking: BookingRecord | null;
+  customerProfile?: BrandCustomerProfile;
 }
 
 const FOLLOW_UP_STATUSES: FollowUpStatus[] = [
@@ -91,6 +99,9 @@ export function MemberFollowUpPanel({
   bookings,
   followUps,
   guests,
+  customers = [],
+  focusCustomerKey = null,
+  onClearFocusCustomer,
   isPlatformAdmin = false,
   onUpsertFollowUp,
   onOpenBookingChat,
@@ -176,6 +187,56 @@ export function MemberFollowUpPanel({
       });
     });
 
+    const scopedCustomers =
+      effectiveScope === 'all'
+        ? customers
+        : customers.filter((c) => c.brandSlug === business.brand);
+
+    // 1.5. Merge automatic Customer Profiles (brands/{brandSlug}/customers)
+    scopedCustomers.forEach((cust) => {
+      const existingKey = findExistingKey(
+        cust.brandSlug,
+        undefined,
+        cust.phone,
+        cust.email,
+        cust.fullName
+      );
+      if (existingKey) {
+        const existing = rowsMap.get(existingKey)!;
+        existing.customerProfile = cust;
+        existing.visits = Math.max(existing.visits, cust.totalBookingsCount || 0);
+        existing.record = {
+          ...existing.record,
+          memberEmail: existing.record.memberEmail || cust.email,
+        };
+      } else {
+        const id = buildFollowUpDocId(cust.brandSlug, cust.id || cust.phone || cust.fullName);
+        rowsMap.set(id, {
+          record: {
+            id,
+            brandSlug: cust.brandSlug,
+            ownerUid: cust.ownerUid || business.uid,
+            memberName: cust.fullName,
+            memberEmail: cust.email,
+            memberContact: cust.phone,
+            isRegisteredMember: false,
+            followUpStatus: 'New',
+            priority: (cust.totalBookingsCount || 0) >= 3 ? 'VIP' : 'Normal',
+            preferredChannel: 'WhatsApp',
+            nextFollowUpDate: '',
+            lastFollowedUpAt: '',
+            followUpNote: '',
+            followUpHistory: [],
+          },
+          visits: Math.max(cust.totalBookingsCount || 1, 1),
+          bookingCount: cust.totalBookingsCount || 0,
+          memberBookings: [],
+          lastBooking: null,
+          customerProfile: cust,
+        });
+      }
+    });
+
     // 2. Merge registered Guest Loyalty accounts
     guests.forEach((g) => {
       const targetBrand = business.brand;
@@ -222,22 +283,29 @@ export function MemberFollowUpPanel({
         b.brandSlug,
         b.guestUid,
         b.contact,
-        undefined,
+        b.guestEmail,
         b.guestName
       );
       if (existingKey) {
         const row = rowsMap.get(existingKey)!;
         row.memberBookings.push(b);
-        row.bookingCount += 1;
+        row.bookingCount = Math.max(row.memberBookings.length, row.bookingCount);
         row.visits = Math.max(row.visits, b.visits, row.bookingCount);
         if (!row.lastBooking) row.lastBooking = b;
         if (b.guestUid && !row.record.memberUid) {
           row.record = { ...row.record, memberUid: b.guestUid, isRegisteredMember: true };
         }
+        if (b.guestEmail && !row.record.memberEmail) {
+          row.record = { ...row.record, memberEmail: b.guestEmail };
+        }
       } else {
         const id = buildFollowUpDocId(b.brandSlug, b.guestUid || b.contact || b.guestName);
         const derivedStatus: FollowUpStatus =
-          b.status === 'Pending' ? 'To Follow Up' : b.status === 'Completed' ? 'Completed' : 'New';
+          b.status === 'Pending' || b.status === 'New'
+            ? 'To Follow Up'
+            : b.status === 'Completed' || b.status === 'Completed / Delivered'
+              ? 'Completed'
+              : 'New';
         rowsMap.set(id, {
           record: {
             id,
@@ -245,6 +313,7 @@ export function MemberFollowUpPanel({
             ownerUid: b.ownerUid || business.uid,
             memberUid: b.guestUid,
             memberName: b.guestName,
+            memberEmail: b.guestEmail,
             memberContact: b.contact,
             isRegisteredMember: Boolean(b.guestUid),
             followUpStatus: derivedStatus,
@@ -280,7 +349,7 @@ export function MemberFollowUpPanel({
       if (sDiff !== 0) return sDiff;
       return b.visits - a.visits;
     });
-  }, [bookings, followUps, guests, business.brand, business.uid, effectiveScope]);
+  }, [bookings, followUps, guests, customers, business.brand, business.uid, effectiveScope]);
 
   const kpis = useMemo(() => {
     const total = unifiedMembers.length;
@@ -331,6 +400,23 @@ export function MemberFollowUpPanel({
     );
     setSaveToast('');
   };
+
+  useEffect(() => {
+    if (!focusCustomerKey) return;
+    const normalizedFocus = normalizeCustomerKey(focusCustomerKey);
+    const match = unifiedMembers.find((row) => {
+      if (row.customerProfile?.id === normalizedFocus) return true;
+      if (normalizeCustomerKey(row.record.memberContact) === normalizedFocus) return true;
+      if (row.record.memberName.trim().toLowerCase() === focusCustomerKey.trim().toLowerCase()) {
+        return true;
+      }
+      return false;
+    });
+    if (match) {
+      openFollowUpDrawer(match);
+    }
+    onClearFocusCustomer?.();
+  }, [focusCustomerKey, unifiedMembers]);
 
   const handleQuickStatusChange = (row: UnifiedMemberRow, nextStatus: FollowUpStatus) => {
     const nowStamp = formatNowStamp();
@@ -1124,12 +1210,25 @@ export function MemberFollowUpPanel({
                     {activeRow.visits} visit{activeRow.visits !== 1 ? 's' : ''}
                   </span>
                 </div>
-                <div className="text-xs text-slate mt-0.5">
-                  {activeRow.record.memberContact}
+                <div className="text-xs text-slate mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span>{activeRow.record.memberContact}</span>
                   {activeRow.record.memberEmail &&
-                  activeRow.record.memberEmail !== activeRow.record.memberContact
-                    ? ` · ${activeRow.record.memberEmail}`
-                    : ''}
+                    activeRow.record.memberEmail !== activeRow.record.memberContact && (
+                      <span>· {activeRow.record.memberEmail}</span>
+                    )}
+                  {(activeRow.customerProfile?.countryGroup ||
+                    activeRow.lastBooking?.countryGroup) && (
+                    <span className="inline-flex items-center gap-1 text-champagne font-semibold">
+                      · <Globe className="w-3 h-3" />{' '}
+                      {activeRow.customerProfile?.countryGroup ||
+                        activeRow.lastBooking?.countryGroup}
+                    </span>
+                  )}
+                  {activeRow.customerProfile && activeRow.customerProfile.totalEstimatedSpend > 0 && (
+                    <span className="font-bold text-espresso tabular-nums">
+                      · Est. Spend {formatVndAmount(activeRow.customerProfile.totalEstimatedSpend)}
+                    </span>
+                  )}
                 </div>
               </div>
               <button
@@ -1142,35 +1241,43 @@ export function MemberFollowUpPanel({
               </button>
             </div>
 
-            {/* Member Booking History Summary */}
+            {/* Member Booking & Pre-Order History Summary */}
             {activeRow.memberBookings.length > 0 && (
               <div className="bg-cream rounded-xl p-3 border border-champagne/30 space-y-2">
                 <div className="text-[11px] font-bold text-champagne">
-                  Booking History ({activeRow.memberBookings.length})
+                  Booking &amp; Pre-Order History ({activeRow.memberBookings.length})
                 </div>
-                <div className="space-y-1.5 max-h-28 overflow-y-auto">
+                <div className="space-y-1.5 max-h-36 overflow-y-auto">
                   {activeRow.memberBookings.map((b) => (
                     <div
                       key={b.code}
                       className="flex items-center justify-between gap-2 text-xs bg-white rounded-lg px-2.5 py-1.5 border border-champagne/25"
                     >
-                      <div className="min-w-0">
-                        <span className="font-mono font-bold text-espresso">{b.code}</span> ·{' '}
-                        <span className="text-espresso truncate">{b.item}</span>
-                        <div className="text-[10px] text-slate tabular-nums">
-                          {b.datetime} · {b.status} · {b.total}
-                        </div>
-                      </div>
                       <button
                         type="button"
                         onClick={() => {
                           setDrawerMemberKey(null);
                           onOpenBookingChat(b);
                         }}
-                        className="shrink-0 px-2.5 min-h-[30px] rounded-lg bg-cream border border-champagne/40 text-[11px] font-bold text-espresso inline-flex items-center gap-1 hover:bg-sunburst/40"
+                        className="min-w-0 text-left flex-1 hover:opacity-80"
+                      >
+                        <span className="font-mono font-bold text-espresso">{b.code}</span> ·{' '}
+                        <span className="text-espresso truncate">{b.item}</span>
+                        <div className="text-[10px] text-slate tabular-nums">
+                          {b.datetime} · {b.status} · {b.total}
+                          {b.source ? ` · ${b.source}` : ''}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDrawerMemberKey(null);
+                          onOpenBookingChat(b);
+                        }}
+                        className="shrink-0 px-2.5 min-h-[30px] rounded-lg bg-sunburst/55 border border-champagne/40 text-[11px] font-bold text-espresso inline-flex items-center gap-1 hover:bg-sunburst"
                       >
                         <MessageSquare className="w-3 h-3" />
-                        <span>Chat</span>
+                        <span>Open Card</span>
                       </button>
                     </div>
                   ))}

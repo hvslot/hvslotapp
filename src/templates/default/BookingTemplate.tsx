@@ -25,6 +25,7 @@ import {
   getLocalizedBusinessInfoText,
   getLocalizedItemText,
 } from '../../i18n/translations';
+import { getBrandModeCapabilities } from '../../services/catalogService';
 import { isUpdateActive } from '../../services/updateService';
 import type { BrandTemplateProps } from '../registry';
 import type {
@@ -66,28 +67,35 @@ export function DefaultBookingTemplate({
   const activeLang = propLang || contextLang;
   const localizedInfo = getLocalizedBusinessInfoText(brandDoc.businessInfo, activeLang);
 
+  const { supportsBooking, supportsPreorder, defaultRecordMode } =
+    getBrandModeCapabilities(brandDoc);
+
   const activeServices = useMemo(
     () =>
-      sortCatalogItems(brandDoc.services.filter(isCatalogItemVisible)).map((srv, idx) => ({
-        srv,
-        refCode: getServiceRefCode(srv, idx),
-      })),
-    [brandDoc.services]
+      supportsBooking
+        ? sortCatalogItems(brandDoc.services.filter(isCatalogItemVisible)).map((srv, idx) => ({
+            srv,
+            refCode: getServiceRefCode(srv, idx),
+          }))
+        : [],
+    [brandDoc.services, supportsBooking]
   );
 
   const activeProducts = useMemo(
     () =>
-      sortCatalogItems(brandDoc.products.filter(isCatalogItemVisible)).map((prod, idx) => ({
-        prod,
-        refCode: getProductRefCode(prod, idx),
-      })),
-    [brandDoc.products]
+      supportsPreorder
+        ? sortCatalogItems(brandDoc.products.filter(isCatalogItemVisible)).map((prod, idx) => ({
+            prod,
+            refCode: getProductRefCode(prod, idx),
+          }))
+        : [],
+    [brandDoc.products, supportsPreorder]
   );
 
   const defaultMode: BookingIntentMode =
     initialMode && brandDoc.enabledModes.includes(initialMode)
       ? initialMode
-      : brandDoc.enabledModes[0] || (activeServices.length > 0 ? 'booking' : 'preorder');
+      : defaultRecordMode;
 
   const [activeMode, setActiveMode] = useState<BookingIntentMode>(defaultMode);
   const [selectedServiceId, setSelectedServiceId] = useState(
@@ -149,15 +157,30 @@ export function DefaultBookingTemplate({
   );
   const [chatBookingCode, setChatBookingCode] = useState(initialLookupCode || '');
 
+  useEffect(() => {
+    if (activeMode === 'booking' && !supportsBooking) {
+      setActiveMode(defaultRecordMode);
+    } else if (activeMode === 'preorder' && !supportsPreorder) {
+      setActiveMode(defaultRecordMode);
+    }
+    setCartItems((prev) =>
+      prev.filter(
+        (item) =>
+          (item.kind === 'service' && supportsBooking) ||
+          (item.kind === 'product' && supportsPreorder)
+      )
+    );
+  }, [activeMode, supportsBooking, supportsPreorder, defaultRecordMode]);
+
   const addServiceToCart = (srv: BrandServiceItem, refCode: string) => {
-    if (srv.stockStatus === 'sold_out') return;
+    if (!supportsBooking || srv.stockStatus === 'sold_out') return;
     const firstVariant = srv.variants?.[0];
     const label = firstVariant ? firstVariant.label : `${srv.durationMins} ${t.common.minShort}`;
     const price = firstVariant ? firstVariant.priceVnd : srv.priceVnd;
     const locName = getLocalizedItemText(srv, activeLang).name;
 
     setSelectedServiceId(srv.id);
-    if (brandDoc.enabledModes.includes('booking')) setActiveMode('booking');
+    if (supportsBooking) setActiveMode('booking');
     setHighlightedRefCode(refCode);
 
     setCartItems((prev) => {
@@ -185,7 +208,7 @@ export function DefaultBookingTemplate({
   };
 
   const addProductToCart = (prod: BrandProductItem, refCode: string) => {
-    if (prod.stockStatus === 'sold_out') return;
+    if (!supportsPreorder || prod.stockStatus === 'sold_out') return;
     const spec1 = prod.defaultSpec1 || prod.spec1Opts[0] || 'Standard';
     const spec2 = prod.spec2Opts[0] || { label: 'Standard', deltaPriceVnd: 0 };
     const label = prod.variants?.[0]?.label || (spec1 === spec2.label ? spec1 : `${spec1} · ${spec2.label}`);
@@ -193,7 +216,7 @@ export function DefaultBookingTemplate({
     const locName = getLocalizedItemText(prod, activeLang).name;
 
     setSelectedProductId(prod.id);
-    if (brandDoc.enabledModes.includes('preorder')) setActiveMode('preorder');
+    if (supportsPreorder) setActiveMode('preorder');
     setHighlightedRefCode(refCode);
 
     setCartItems((prev) => {

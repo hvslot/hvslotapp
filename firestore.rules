@@ -354,6 +354,36 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidBrandCustomer(data, brandSlug, customerId) {
+      return data.keys().hasAll([
+          'id', 'brandSlug', 'fullName', 'phone',
+          'totalBookingsCount', 'totalEstimatedSpend', 'bookingHistory',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'brandSlug', 'ownerUid', 'fullName', 'phone', 'email',
+          'countryGroup', 'lastSource', 'totalBookingsCount',
+          'totalEstimatedSpend', 'bookingHistory', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == customerId
+        && isValidBrandSlug(data.brandSlug) && data.brandSlug == brandSlug
+        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128))
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100
+        && data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 80
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('countryGroup' in data) || (data.countryGroup is string && data.countryGroup.size() <= 60))
+        && (!('lastSource' in data) || data.lastSource in [
+          'Direct Web', 'WhatsApp Chat', 'Zalo', 'Phone Call', 'Walk-In',
+          'Website Inquiry Form', 'Business Partner / OTA', 'Social Media', 'Other'
+        ])
+        && data.totalBookingsCount is number && data.totalBookingsCount >= 0 && data.totalBookingsCount <= 100000
+        && data.totalEstimatedSpend is number && data.totalEstimatedSpend >= 0
+        && data.bookingHistory is list && data.bookingHistory.size() <= 100
+        && (data.bookingHistory.size() == 0 || data.bookingHistory[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidBooking(data, bookingCode) {
       return data.keys().hasAll([
           'code', 'brandSlug', 'guestName', 'contact', 'type', 'item',
@@ -362,11 +392,15 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'code', 'refCode', 'brandSlug', 'ownerUid', 'guestUid', 'guestSessionUid',
-          'guestName', 'contact', 'countryCode', 'channel', 'reconfirmChannel', 'mode',
-          'type', 'item', 'items', 'estimatedTotal', 'productRefCode', 'options', 'guestCount', 'preferences',
-          'datetime', 'address', 'total', 'status', 'visits', 'staffNote',
-          'assignedStaff', 'assignedStationOrTable', 'confirmedTimeWindow', 'changeNotes',
-          'unreadForStaff', 'messages', 'attachments', 'createdAt', 'updatedAt'
+          'guestName', 'contact', 'countryCode', 'guestEmail', 'countryGroup',
+          'channel', 'reconfirmChannel', 'source', 'sourceCode', 'mode',
+          'type', 'item', 'items', 'estimatedTotal', 'productRefCode', 'options',
+          'guestCount', 'preferences', 'datetime', 'arrivalDate', 'arrivalTime',
+          'durationMins', 'seatingArea', 'therapistOrRoom', 'treatmentPreference',
+          'fulfillmentMethod', 'unitWeight', 'address', 'total', 'status', 'visits',
+          'staffNote', 'assignedStaff', 'assignedStationOrTable', 'confirmedTimeWindow',
+          'thankYouNote', 'archived', 'customerKey', 'createdByEmail', 'createdByRole',
+          'changeNotes', 'unreadForStaff', 'messages', 'attachments', 'createdAt', 'updatedAt'
         ])
         && data.code is string && data.code == bookingCode && data.code.size() <= 24 && data.code.matches('^HVS-[0-9]{6}$')
         && (!('refCode' in data) || (data.refCode is string && data.refCode == bookingCode))
@@ -377,27 +411,51 @@ service cloud.firestore {
         && data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 100
         && data.contact is string && data.contact.size() >= 1 && data.contact.size() <= 80
         && (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 16))
+        && (!('guestEmail' in data) || (data.guestEmail is string && data.guestEmail.size() <= 160))
+        && (!('countryGroup' in data) || (data.countryGroup is string && data.countryGroup.size() <= 60))
         && (!('channel' in data) || data.channel in ['WhatsApp', 'Zalo', 'Phone'])
         && (!('reconfirmChannel' in data) || data.reconfirmChannel in ['whatsapp_text', 'whatsapp_call', 'phone_call'])
+        && (!('source' in data) || data.source in [
+          'Direct Web', 'WhatsApp Chat', 'Zalo', 'Phone Call', 'Walk-In',
+          'Website Inquiry Form', 'Business Partner / OTA', 'Social Media', 'Other'
+        ])
+        && (!('sourceCode' in data) || (data.sourceCode is string && data.sourceCode.size() <= 64))
         && (!('mode' in data) || data.mode in ['booking', 'preorder', 'inquiry'])
         && data.type in ['Service', 'Pre-Order']
         && data.item is string && data.item.size() >= 1 && data.item.size() <= 400
-        && (!('items' in data) || (data.items is list && data.items.size() <= 30))
+        && (!('items' in data) || (data.items is list && data.items.size() <= 30 && (data.items.size() == 0 || data.items[0] is map)))
         && (!('estimatedTotal' in data) || (data.estimatedTotal is number && data.estimatedTotal >= 0))
         && (!('productRefCode' in data) || (data.productRefCode is string && data.productRefCode.size() <= 40))
         && (!('options' in data) || (data.options is string && data.options.size() <= 300))
         && (!('guestCount' in data) || (data.guestCount is number && data.guestCount >= 1 && data.guestCount <= 50))
         && (!('preferences' in data) || (data.preferences is string && data.preferences.size() <= 400))
         && data.datetime is string && data.datetime.size() <= 80
+        && (!('arrivalDate' in data) || (data.arrivalDate is string && data.arrivalDate.size() <= 24))
+        && (!('arrivalTime' in data) || (data.arrivalTime is string && data.arrivalTime.size() <= 24))
+        && (!('durationMins' in data) || (data.durationMins is number && data.durationMins >= 0 && data.durationMins <= 1440))
+        && (!('seatingArea' in data) || (data.seatingArea is string && data.seatingArea.size() <= 80))
+        && (!('therapistOrRoom' in data) || (data.therapistOrRoom is string && data.therapistOrRoom.size() <= 100))
+        && (!('treatmentPreference' in data) || (data.treatmentPreference is string && data.treatmentPreference.size() <= 200))
+        && (!('fulfillmentMethod' in data) || (data.fulfillmentMethod is string && data.fulfillmentMethod.size() <= 80))
+        && (!('unitWeight' in data) || (data.unitWeight is string && data.unitWeight.size() <= 60))
         && (!('address' in data) || (data.address is string && data.address.size() <= 240))
         && data.total is string && data.total.size() <= 40
-        && data.status in ['Pending', 'Reconfirmed', 'Confirmed', 'Packed / Ready', 'Shipped', 'Completed', 'Rescheduled', 'Cancelled', 'lead']
+        && data.status in [
+          'New', 'Pending', 'Reconfirmed', 'Confirmed', 'In Progress / Packed',
+          'Packed / Ready', 'Shipped', 'Completed / Delivered', 'Completed',
+          'Rescheduled', 'Cancelled', 'No-Show', 'lead'
+        ]
         && data.visits is number && data.visits >= 1 && data.visits <= 10000
         && data.staffNote is string && data.staffNote.size() <= 500
         && (!('assignedStaff' in data) || (data.assignedStaff is string && data.assignedStaff.size() <= 100))
         && (!('assignedStationOrTable' in data) || (data.assignedStationOrTable is string && data.assignedStationOrTable.size() <= 100))
         && (!('confirmedTimeWindow' in data) || (data.confirmedTimeWindow is string && data.confirmedTimeWindow.size() <= 100))
-        && (!('changeNotes' in data) || (data.changeNotes is list && data.changeNotes.size() <= 30))
+        && (!('thankYouNote' in data) || (data.thankYouNote is string && data.thankYouNote.size() <= 400))
+        && (!('archived' in data) || data.archived is bool)
+        && (!('customerKey' in data) || (data.customerKey is string && data.customerKey.size() <= 128))
+        && (!('createdByEmail' in data) || (data.createdByEmail is string && data.createdByEmail.size() <= 160))
+        && (!('createdByRole' in data) || (data.createdByRole is string && data.createdByRole.size() <= 40))
+        && (!('changeNotes' in data) || (data.changeNotes is list && data.changeNotes.size() <= 50 && (data.changeNotes.size() == 0 || data.changeNotes[0] is map)))
         && data.unreadForStaff is bool
         && data.messages is list && data.messages.size() <= 100
         && (data.messages.size() == 0 || data.messages[0] is map)
@@ -629,6 +687,10 @@ service cloud.firestore {
     }
 
     match /{path=**}/notifications/{notificationId} {
+      allow get, list: if isPrimaryAdmin() || isAdmin();
+    }
+
+    match /{path=**}/customers/{customerId} {
       allow get, list: if isPrimaryAdmin() || isAdmin();
     }
 
@@ -990,9 +1052,79 @@ service cloud.firestore {
           && isValidId(notificationId)
           && (isPrimaryAdmin() || isAdmin() || isBrandTeamMember(brandSlug) || isBrandOwner(brandSlug));
       }
+
+      match /customers/{customerId} {
+        allow get: if isSignedIn()
+          && isValidId(brandSlug)
+          && isValidId(customerId)
+          && (
+            isPrimaryAdmin()
+            || isAdmin()
+            || isOwnerOf(brandSlug)
+            || ('ownerUid' in existing() && existing().ownerUid == request.auth.uid)
+          );
+        allow list: if isSignedIn()
+          && isValidId(brandSlug)
+          && (
+            isPrimaryAdmin()
+            || isAdmin()
+            || isOwnerOf(brandSlug)
+            || ('ownerUid' in resource.data && resource.data.ownerUid == request.auth.uid)
+          );
+        allow create: if isValidId(brandSlug)
+          && isValidId(customerId)
+          && isValidBrandCustomer(incoming(), brandSlug, customerId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isPrimaryAdmin()
+            || isAdmin()
+            || isOwnerOf(brandSlug)
+            || !exists(/databases/$(database)/documents/brands/$(brandSlug))
+            || (
+              'ownerUid' in incoming()
+              && incoming().ownerUid == get(/databases/$(database)/documents/brands/$(brandSlug)).data.ownerUid
+            )
+          );
+        allow update: if isValidId(brandSlug)
+          && isValidId(customerId)
+          && isValidBrandCustomer(incoming(), brandSlug, customerId)
+          && incoming().id == existing().id
+          && incoming().brandSlug == existing().brandSlug
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              isSignedIn()
+              && (
+                isPrimaryAdmin()
+                || isAdmin()
+                || isOwnerOf(brandSlug)
+                || ('ownerUid' in existing() && existing().ownerUid == request.auth.uid)
+              )
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'fullName', 'phone', 'email', 'countryGroup', 'lastSource',
+                'totalBookingsCount', 'totalEstimatedSpend', 'bookingHistory', 'updatedAt'
+              ])
+            )
+            || (
+              incoming().phone == existing().phone
+              && incoming().totalBookingsCount >= existing().totalBookingsCount
+              && incoming().bookingHistory.size() >= existing().bookingHistory.size()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'fullName', 'email', 'countryGroup', 'lastSource',
+                'totalBookingsCount', 'totalEstimatedSpend', 'bookingHistory', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isSignedIn()
+          && isValidId(brandSlug)
+          && isValidId(customerId)
+          && (isPrimaryAdmin() || isAdmin() || isBrandAdminOrOwner(brandSlug));
+      }
     }
 
-    // 6. Bookings, Pre-Orders & Inquiries (Guest create/get by code; Owner/Team/Guest/Admin scoped list)
+    // 6. Bookings, Pre-Orders & Inquiries (Guest create/get by code; Tiered RBAC for Root Admin, Owner/Brand Admin & Staff)
     match /bookings/{bookingCode} {
       allow get: if isValidId(bookingCode);
       allow list: if isSignedIn()
@@ -1008,7 +1140,10 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (!('guestUid' in incoming()) || (isSignedIn() && incoming().guestUid == request.auth.uid))
         && (
-          !exists(/databases/$(database)/documents/brands/$(incoming().brandSlug))
+          isPrimaryAdmin()
+          || isAdmin()
+          || isOwnerOf(incoming().brandSlug)
+          || !exists(/databases/$(database)/documents/brands/$(incoming().brandSlug))
           || (
             'ownerUid' in incoming()
             && incoming().ownerUid == get(/databases/$(database)/documents/brands/$(incoming().brandSlug)).data.ownerUid
@@ -1028,21 +1163,43 @@ service cloud.firestore {
             && incoming().staffNote == existing().staffNote
           )
           ||
-          // Action 2: Brand Owner, Brand Admin, Staff, or Admin CRM status / staff / reschedule / note / reply update
+          // Action 2 (Tier 1): Root Admin, Main Admin, Primary Owner, or Brand Admin full booking & pre-order edit
           (
             isSignedIn()
             && (
-              existing().ownerUid == request.auth.uid
-              || isBrandTeamMember(existing().brandSlug)
+              isPrimaryAdmin()
               || isAdmin()
+              || existing().ownerUid == request.auth.uid
+              || isBrandAdminOrOwner(existing().brandSlug)
             )
             && incoming().diff(existing()).affectedKeys().hasOnly([
+              'guestName', 'contact', 'countryCode', 'guestEmail', 'countryGroup',
+              'channel', 'reconfirmChannel', 'source', 'sourceCode', 'mode', 'type',
+              'item', 'items', 'estimatedTotal', 'productRefCode', 'options',
+              'guestCount', 'preferences', 'datetime', 'arrivalDate', 'arrivalTime',
+              'durationMins', 'seatingArea', 'therapistOrRoom', 'treatmentPreference',
+              'fulfillmentMethod', 'unitWeight', 'address', 'total', 'status', 'visits',
+              'staffNote', 'assignedStaff', 'assignedStationOrTable', 'confirmedTimeWindow',
+              'thankYouNote', 'archived', 'customerKey', 'changeNotes', 'unreadForStaff',
+              'messages', 'attachments', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 3 (Tier 2): Brand Staff operational edit (status, schedule, room/therapist, notes, replies — no pricing/delete)
+          (
+            isSignedIn()
+            && isBrandTeamMember(existing().brandSlug)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'staffNote', 'unreadForStaff', 'messages',
-              'datetime', 'assignedStaff', 'assignedStationOrTable',
-              'confirmedTimeWindow', 'changeNotes', 'updatedAt'
+              'datetime', 'arrivalDate', 'arrivalTime', 'assignedStaff',
+              'assignedStationOrTable', 'therapistOrRoom', 'confirmedTimeWindow',
+              'changeNotes', 'updatedAt'
             ])
           )
         );
+      allow delete: if isSignedIn()
+        && isValidId(bookingCode)
+        && (isPrimaryAdmin() || isAdmin());
     }
 
     // 7. Guest Reviews (Approved public list, or Brand Owner / Brand Admin / Admin moderation & reply)
@@ -1119,7 +1276,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            isBrandAdminOrOwner(incoming().brandSlug)
+            isBrandTeamMember(incoming().brandSlug)
           )
           || (
             'ownerUid' in incoming()
@@ -1154,7 +1311,7 @@ service cloud.firestore {
           (
             (
               existing().ownerUid == request.auth.uid
-              || isBrandAdminOrOwner(existing().brandSlug)
+              || isBrandTeamMember(existing().brandSlug)
               || isAdmin()
             )
             && incoming().diff(existing()).affectedKeys().hasOnly([

@@ -7,15 +7,46 @@ export type BookingType = 'Service' | 'Pre-Order';
 export type BookingIntentMode = 'booking' | 'preorder' | 'inquiry';
 
 export type BookingStatus =
+  | 'New'
   | 'Pending'
   | 'Reconfirmed'
   | 'Confirmed'
+  | 'In Progress / Packed'
   | 'Packed / Ready'
   | 'Shipped'
+  | 'Completed / Delivered'
   | 'Completed'
   | 'Rescheduled'
   | 'Cancelled'
+  | 'No-Show'
   | 'lead';
+
+export type BookingSource =
+  | 'Direct Web'
+  | 'WhatsApp Chat'
+  | 'Zalo'
+  | 'Phone Call'
+  | 'Walk-In'
+  | 'Website Inquiry Form'
+  | 'Business Partner / OTA'
+  | 'Social Media'
+  | 'Other';
+
+export type CountryGlobalGroup =
+  | 'Asian (Vietnam)'
+  | 'Asian (Korea)'
+  | 'Asian (Japan)'
+  | 'Asian (Other)'
+  | 'Europe'
+  | 'Americas'
+  | 'Australia / NZ'
+  | 'Other';
+
+export type AdaptiveCategoryKey =
+  | 'spa_wellness'
+  | 'restaurant_dining'
+  | 'retail_preorder'
+  | 'clinic_consulting';
 
 export type ReconfirmChannel = 'whatsapp_text' | 'whatsapp_call' | 'phone_call';
 
@@ -36,7 +67,7 @@ export type BusinessCategory =
   | 'Other Service';
 
 export type HostContext =
-  | { mode: 'brand'; brandSlug: string; previewParams: boolean }
+  | { mode: 'brand'; brandSlug: string; previewParams: boolean; reviewRefCode?: string }
   | { mode: 'portal_root'; previewParams: boolean }
   | { mode: 'portal_admin'; previewParams: boolean }
   | { mode: 'portal_workspace'; routeSlug: string; previewParams: boolean };
@@ -78,6 +109,10 @@ export interface BookingChangeNote {
   time: string;
   staff: string;
   note: string;
+  action?: string;
+  updatedByEmail?: string;
+  updatedByRole?: string;
+  updatedAt?: string;
 }
 
 export interface BookingCartItem {
@@ -89,6 +124,9 @@ export interface BookingCartItem {
   unitPrice: number;
   quantity: number;
   lineTotal: number;
+  durationMins?: number;
+  unitWeight?: string;
+  isCustom?: boolean;
 }
 
 export interface BookingRecord {
@@ -101,8 +139,12 @@ export interface BookingRecord {
   guestName: string;
   contact: string;
   countryCode?: string;
+  guestEmail?: string;
+  countryGroup?: string;
   channel?: 'WhatsApp' | 'Zalo' | 'Phone';
   reconfirmChannel?: ReconfirmChannel;
+  source?: BookingSource;
+  sourceCode?: string;
   mode?: BookingIntentMode;
   type: BookingType;
   item: string;
@@ -113,6 +155,14 @@ export interface BookingRecord {
   guestCount?: number;
   preferences?: string;
   datetime: string;
+  arrivalDate?: string;
+  arrivalTime?: string;
+  durationMins?: number;
+  seatingArea?: string;
+  therapistOrRoom?: string;
+  treatmentPreference?: string;
+  fulfillmentMethod?: string;
+  unitWeight?: string;
   address?: string;
   total: string;
   status: BookingStatus;
@@ -121,11 +171,48 @@ export interface BookingRecord {
   assignedStaff?: string;
   assignedStationOrTable?: string;
   confirmedTimeWindow?: string;
+  thankYouNote?: string;
+  archived?: boolean;
+  customerKey?: string;
+  createdByEmail?: string;
+  createdByRole?: string;
   changeNotes?: BookingChangeNote[];
   unreadForStaff: boolean;
   messages: ChatMessage[];
   attachments?: MediaAttachment[];
   createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CustomerBookingHistoryEntry {
+  bookingId: string;
+  refCode: string;
+  sourceCode?: string;
+  mode: BookingIntentMode;
+  arrivalDate?: string;
+  arrivalTime?: string;
+  datetime?: string;
+  itemsSummary: string;
+  totalCost: number;
+  totalLabel?: string;
+  status: BookingStatus;
+  updatedAt?: string;
+}
+
+export interface BrandCustomerProfile {
+  id: string;
+  brandSlug: string;
+  ownerUid?: string;
+  fullName: string;
+  phone: string;
+  email?: string;
+  countryGroup?: string;
+  lastSource?: BookingSource;
+  totalBookingsCount: number;
+  totalEstimatedSpend: number;
+  bookingHistory: CustomerBookingHistoryEntry[];
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface GuestReview {
@@ -482,6 +569,7 @@ export interface HvslotDatabase {
   bookings: BookingRecord[];
   reviews: GuestReview[];
   followUps?: MemberFollowUpRecord[];
+  customers?: BrandCustomerProfile[];
   updates?: BrandUpdatePost[];
   chatThreads?: GuestChatThread[];
   brandDocuments?: Record<string, BrandDocument>;

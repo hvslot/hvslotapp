@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   Edit3,
@@ -8,6 +8,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { getBrandModeCapabilities } from '../../services/catalogService';
 import { isUpdateActive } from '../../services/updateService';
 import type {
   BrandDocument,
@@ -33,12 +34,22 @@ export function UpdatesCmsPanel({
   onMediaUploaded,
   readOnly = false,
 }: UpdatesCmsPanelProps) {
+  const {
+    supportsBooking,
+    supportsPreorder,
+    supportsInquiry,
+    supportsBoth,
+    defaultRecordMode,
+  } = getBrandModeCapabilities(brandDoc);
+
   const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [summary, setSummary] = useState('');
   const [body, setBody] = useState('');
-  const [ctaType, setCtaType] = useState<BrandUpdatePost['ctaType']>('booking');
-  const [ctaLabel, setCtaLabel] = useState('Book This Offer');
+  const [ctaType, setCtaType] = useState<BrandUpdatePost['ctaType']>(defaultRecordMode);
+  const [ctaLabel, setCtaLabel] = useState(
+    defaultRecordMode === 'preorder' ? 'Pre-Order This Offer' : 'Book This Offer'
+  );
   const [linkedItemId, setLinkedItemId] = useState('');
   const [externalUrl, setExternalUrl] = useState('');
   const [imageUrl, setImageUrl] = useState('');
@@ -48,15 +59,28 @@ export function UpdatesCmsPanel({
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
 
+  useEffect(() => {
+    if (editingId) return;
+    if (ctaType === 'booking' && !supportsBooking) {
+      setCtaType(defaultRecordMode);
+    } else if (ctaType === 'preorder' && !supportsPreorder) {
+      setCtaType(defaultRecordMode);
+    }
+  }, [editingId, ctaType, supportsBooking, supportsPreorder, defaultRecordMode]);
+
   const catalogOptions = [
-    ...brandDoc.services.map((s) => ({
-      id: s.id,
-      label: `Service: ${s.name}`,
-    })),
-    ...brandDoc.products.map((p) => ({
-      id: p.id,
-      label: `Product [${p.refCode}]: ${p.name}`,
-    })),
+    ...(supportsBooking
+      ? brandDoc.services.map((s) => ({
+          id: s.id,
+          label: `Service: ${s.name}`,
+        }))
+      : []),
+    ...(supportsPreorder
+      ? brandDoc.products.map((p) => ({
+          id: p.id,
+          label: `Product [${p.refCode}]: ${p.name}`,
+        }))
+      : []),
   ];
 
   const resetForm = () => {
@@ -64,10 +88,8 @@ export function UpdatesCmsPanel({
     setTitle('');
     setSummary('');
     setBody('');
-    setCtaType(
-      brandDoc.enabledModes.includes('booking') ? 'booking' : 'preorder'
-    );
-    setCtaLabel('Book This Offer');
+    setCtaType(defaultRecordMode);
+    setCtaLabel(defaultRecordMode === 'preorder' ? 'Pre-Order This Offer' : 'Book This Offer');
     setLinkedItemId('');
     setExternalUrl('');
     setImageUrl('');
@@ -216,9 +238,11 @@ export function UpdatesCmsPanel({
               }
               className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
             >
-              <option value="booking">Book Appointment</option>
-              <option value="preorder">Pre-Order Item</option>
-              <option value="inquiry">Request Quote / Inquiry</option>
+              {supportsBooking && <option value="booking">Book Appointment</option>}
+              {supportsPreorder && <option value="preorder">Pre-Order Item</option>}
+              {(supportsInquiry || (!supportsBooking && !supportsPreorder)) && (
+                <option value="inquiry">Request Quote / Inquiry</option>
+              )}
               <option value="link">External Link</option>
             </select>
           </div>
@@ -230,7 +254,7 @@ export function UpdatesCmsPanel({
               type="text"
               value={ctaLabel}
               onChange={(e) => setCtaLabel(e.target.value)}
-              placeholder="e.g., Book Offer"
+              placeholder={supportsPreorder && !supportsBooking ? 'e.g., Pre-Order Offer' : 'e.g., Book Offer'}
               className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
             />
           </div>
@@ -253,7 +277,11 @@ export function UpdatesCmsPanel({
           catalogOptions.length > 0 && (
             <div>
               <label className="text-xs font-bold text-espresso block mb-1">
-                Link to Service or Product (Optional)
+                {supportsBoth
+                  ? 'Link to Service or Product (Optional)'
+                  : supportsPreorder
+                    ? 'Link to Product (Optional)'
+                    : 'Link to Service (Optional)'}
               </label>
               <select
                 value={linkedItemId}

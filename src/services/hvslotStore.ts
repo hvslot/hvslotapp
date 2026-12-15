@@ -484,7 +484,7 @@ export function resolveBrandProfile(db: HvslotDatabase, brandSlug: string): Busi
     templateId: 'default',
     status: 'active',
     subdomainStatus: 'active',
-    enabledModes: ['booking', 'preorder', 'inquiry'],
+    enabledModes: ['booking', 'inquiry'],
     reviewMode: db.reviewMode,
     gmapsUrl: db.gmapsUrl,
   };

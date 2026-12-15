@@ -1,13 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   BellOff,
   Calendar,
+  ClipboardList,
   Download,
   ExternalLink,
   FileSpreadsheet,
+  FileText,
   Loader2,
+  Mail,
   MessageCircle,
+  Plus,
   Star,
   Volume2,
   VolumeX,
@@ -31,12 +35,19 @@ import {
 import {
   isServiceBookingRecord,
 } from '../services/bookingService';
+import { getBrandModeCapabilities } from '../services/catalogService';
 import {
   markBrandNotificationRead,
   playNotificationChime,
   subscribeToBrandChatThreads,
   subscribeToBrandNotifications,
 } from '../services/chatService';
+import {
+  buildBookingsDocReport,
+  buildBrandCatalogDocBrief,
+} from '../services/googleDocs';
+import { buildBrandFormPresets } from '../services/googleForms';
+import { buildBookingFollowUpEmailDraft } from '../services/googleGmail';
 import { buildBookingSheetRows } from '../services/googleSheets';
 import {
   buildPrivateWorkspaceUrl,
@@ -50,6 +61,7 @@ import type {
   BookingIntentMode,
   BookingRecord,
   BookingStatus,
+  BrandCustomerProfile,
   BrandDocument,
   BrandMediaRecord,
   BrandNotificationRecord,
@@ -66,9 +78,13 @@ import type {
 } from '../types/hvslot';
 import { AuthenticatedAppShell } from './AuthenticatedAppShell';
 import type { WorkspaceTabId } from './AuthenticatedAppShell';
+import { GmailWorkspaceModal } from './GmailWorkspaceModal';
+import { GoogleDocsSyncModal } from './GoogleDocsSyncModal';
+import { GoogleFormsWorkspaceModal } from './GoogleFormsWorkspaceModal';
 import { GoogleSheetsSyncModal } from './GoogleSheetsSyncPanel';
 import { MemberFollowUpPanel } from './MemberFollowUpPanel';
 import { CatalogAndMediaPanel } from './workspace/CatalogAndMediaPanel';
+import { BookingDetailsCardModal } from './workspace/BookingDetailsCardModal';
 import {
   PreOrdersListView,
   ServiceBookingsListView,
@@ -77,6 +93,7 @@ import {
 } from './workspace/BookingCrmViews';
 import { InstantAlertsSetupCard } from './workspace/InstantAlertsSetupCard';
 import { LiveChatInboxPanel } from './workspace/LiveChatInboxPanel';
+import { ManualBookingModal } from './workspace/ManualBookingModal';
 import { PostBookingCrmPanel } from './workspace/PostBookingCrmPanel';
 import { SeoAndLlmsCard } from './workspace/SeoAndLlmsCard';
 import { TeamAndBrandAdminsPanel } from './workspace/TeamAndBrandAdminsPanel';
@@ -90,6 +107,7 @@ interface BusinessDashboardProps {
   updates: BrandUpdatePost[];
   followUps?: MemberFollowUpRecord[];
   guests?: GuestProfile[];
+  customers?: BrandCustomerProfile[];
   brandMedia?: BrandMediaRecord[];
   isPlatformAdmin?: boolean;
   currentBrandRole?: BrandTeamRole | 'platform_admin' | null;
@@ -103,8 +121,16 @@ interface BusinessDashboardProps {
   onSignOut: () => void;
   onPreviewBrandPage: (brandSlug: string) => void;
   onOpenPortalRoot?: () => void;
+  onCreateManualBooking?: (booking: BookingRecord) => void;
   onUpdateStatus: (code: string, status: BookingStatus) => void;
   onUpdateBookingDetails: (code: string, patch: Partial<BookingRecord>) => void;
+  onUpdateBookingWithAudit?: (
+    code: string,
+    patch: Partial<BookingRecord>,
+    auditNote: string,
+    action?: string
+  ) => void;
+  onDeleteBooking?: (code: string, brandSlug: string) => Promise<void> | void;
   onOpenChat: (code: string) => void;
   onSendStaffReply: (code: string, text: string) => void;
   onSaveStaffNote: (code: string, note: string) => void;
@@ -132,13 +158,17 @@ interface BusinessDashboardProps {
 }
 
 const STATUS_STYLES: Record<BookingStatus, string> = {
+  New: 'bg-sunburst/60 text-espresso border-[#C89D44]',
   Pending: 'bg-cream text-champagne border-champagne',
   Reconfirmed: 'bg-sunburst/25 text-espresso border-champagne',
   Confirmed: 'bg-sunburst/45 text-espresso border-champagne/70',
+  'In Progress / Packed': 'bg-[#F6EBD2] text-[#2E1F14] border-[#C89D44]',
   'Packed / Ready': 'bg-[#F6EBD2] text-[#2E1F14] border-[#C89D44]',
   Shipped: 'bg-espresso text-sunburst border-espresso',
   Completed: 'bg-white text-espresso border-champagne',
+  'Completed / Delivered': 'bg-white text-espresso border-champagne',
   Rescheduled: 'bg-cream text-espresso border-[#C89D44]',
+  'No-Show': 'bg-cream text-slate border-slate/40',
   Cancelled: 'bg-cream text-slate border-slate/30',
   lead: 'bg-white text-champagne border-champagne/60',
 };
@@ -151,6 +181,7 @@ export function BusinessDashboard({
   updates,
   followUps = [],
   guests = [],
+  customers = [],
   brandMedia = [],
   isPlatformAdmin = false,
   currentBrandRole = null,
@@ -164,8 +195,11 @@ export function BusinessDashboard({
   onSignOut,
   onPreviewBrandPage,
   onOpenPortalRoot,
+  onCreateManualBooking,
   onUpdateStatus,
   onUpdateBookingDetails,
+  onUpdateBookingWithAudit,
+  onDeleteBooking,
   onOpenChat,
   onSendStaffReply,
   onSaveStaffNote,
@@ -188,11 +222,26 @@ export function BusinessDashboard({
   const canEditBrandSlug =
     resolvedRole === 'primary_owner' || resolvedRole === 'platform_admin';
 
+  const {
+    supportsBooking,
+    supportsPreorder,
+    supportsBoth,
+    defaultRecordMode,
+  } = getBrandModeCapabilities(brandDoc);
+
+  const defaultLedgerTab: WorkspaceTabId = supportsBooking
+    ? 'service_bookings'
+    : 'pre_orders';
+
   const [activeTab, setActiveTab] = useState<WorkspaceTabId>(() => {
-    if (typeof window === 'undefined') return 'service_bookings';
+    if (typeof window === 'undefined') return defaultLedgerTab;
     const raw = (new URLSearchParams(window.location.search).get('tab') || '').toLowerCase();
-    if (raw === 'bookings' || raw === 'service_bookings') return 'service_bookings';
-    if (raw === 'preorders' || raw === 'pre_orders') return 'pre_orders';
+    if (raw === 'bookings' || raw === 'service_bookings') {
+      return supportsBooking ? 'service_bookings' : 'pre_orders';
+    }
+    if (raw === 'preorders' || raw === 'pre_orders') {
+      return supportsPreorder ? 'pre_orders' : 'service_bookings';
+    }
     if (raw === 'customers' || raw === 'members') return 'members';
     if (
       raw === 'chat' ||
@@ -204,8 +253,19 @@ export function BusinessDashboard({
     ) {
       return raw;
     }
-    return 'service_bookings';
+    return defaultLedgerTab;
   });
+
+  useEffect(() => {
+    if (activeTab === 'service_bookings' && !supportsBooking && supportsPreorder) {
+      setActiveTab('pre_orders');
+      setSelectedCode(null);
+    } else if (activeTab === 'pre_orders' && !supportsPreorder && supportsBooking) {
+      setActiveTab('service_bookings');
+      setSelectedCode(null);
+    }
+  }, [activeTab, supportsBooking, supportsPreorder]);
+
   const [focusedThreadId, setFocusedThreadId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     return (new URLSearchParams(window.location.search).get('thread') || '').trim() || null;
@@ -216,6 +276,15 @@ export function BusinessDashboard({
   const [preOrderSearchQuery, setPreOrderSearchQuery] = useState('');
   const [preOrderStatusFilter, setPreOrderStatusFilter] = useState<PreOrderFilterTab>('ALL');
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
+  const [manualModalOpen, setManualModalOpen] = useState(false);
+  const [manualDefaultMode, setManualDefaultMode] = useState<'booking' | 'preorder'>(
+    defaultRecordMode
+  );
+  const [editingBooking, setEditingBooking] = useState<BookingRecord | null>(null);
+  const [cardModalCode, setCardModalCode] = useState<string | null>(null);
+  const [cardModalJustCreated, setCardModalJustCreated] = useState(false);
+  const [focusCustomerKey, setFocusCustomerKey] = useState<string | null>(null);
+  const [showArchivedBookings, setShowArchivedBookings] = useState(false);
   const [unreadChatThreadsCount, setUnreadChatThreadsCount] = useState(0);
   const [liveThreads, setLiveThreads] = useState<GuestChatThread[]>([]);
   const [latestToastNotif, setLatestToastNotif] = useState<BrandNotificationRecord | null>(null);
@@ -334,6 +403,9 @@ export function BusinessDashboard({
     webViewLink?: string;
   } | null>(null);
   const [sheetsSyncOpen, setSheetsSyncOpen] = useState(false);
+  const [docsSyncOpen, setDocsSyncOpen] = useState(false);
+  const [gmailOpen, setGmailOpen] = useState(false);
+  const [formsOpen, setFormsOpen] = useState(false);
 
   // Review reply drafts
   const [replyDrafts, setReplyDrafts] = useState<Record<number, string>>({});
@@ -364,18 +436,32 @@ export function BusinessDashboard({
   }, [business, brandDoc.enabledModes]);
 
   const brandBookings = bookings.filter((b) => b.brandSlug === business.brand);
-  const serviceBookings = brandBookings.filter((b) => isServiceBookingRecord(b));
-  const preOrderBookings = brandBookings.filter((b) => !isServiceBookingRecord(b));
+  const archivedCount = brandBookings.filter((b) => b.archived).length;
+  const visibleBrandBookings = showArchivedBookings
+    ? brandBookings
+    : brandBookings.filter((b) => !b.archived);
+  const serviceBookings = visibleBrandBookings.filter((b) => isServiceBookingRecord(b));
+  const preOrderBookings = visibleBrandBookings.filter((b) => !isServiceBookingRecord(b));
   const brandReviews = reviews.filter((r) => r.brandSlug === business.brand);
   const brandUpdates = updates.filter((u) => u.brandSlug === business.brand);
 
   const filteredServiceBookings = serviceBookings.filter((b) => {
-    const matchStatus = serviceStatusFilter === 'ALL' || b.status === serviceStatusFilter;
+    const matchStatus =
+      serviceStatusFilter === 'ALL' ||
+      (serviceStatusFilter === 'Completed'
+        ? b.status === 'Completed' || b.status === 'Completed / Delivered'
+        : serviceStatusFilter === 'Cancelled'
+          ? b.status === 'Cancelled' || b.status === 'No-Show'
+          : b.status === serviceStatusFilter);
     const q = serviceSearchQuery.trim().toLowerCase();
     const matchQuery =
       !q ||
       b.guestName.toLowerCase().includes(q) ||
       b.contact.toLowerCase().includes(q) ||
+      (b.guestEmail || '').toLowerCase().includes(q) ||
+      (b.countryGroup || '').toLowerCase().includes(q) ||
+      (b.source || '').toLowerCase().includes(q) ||
+      (b.sourceCode || '').toLowerCase().includes(q) ||
       b.code.toLowerCase().includes(q) ||
       b.item.toLowerCase().includes(q) ||
       (b.assignedStaff || '').toLowerCase().includes(q) ||
@@ -387,13 +473,20 @@ export function BusinessDashboard({
     const matchStatus =
       preOrderStatusFilter === 'ALL' ||
       (preOrderStatusFilter === 'PACKED_OR_SHIPPED'
-        ? b.status === 'Packed / Ready' || b.status === 'Shipped'
-        : b.status === preOrderStatusFilter);
+        ? b.status === 'In Progress / Packed' ||
+          b.status === 'Packed / Ready' ||
+          b.status === 'Shipped'
+        : preOrderStatusFilter === 'Completed'
+          ? b.status === 'Completed' || b.status === 'Completed / Delivered'
+          : b.status === preOrderStatusFilter);
     const q = preOrderSearchQuery.trim().toLowerCase();
     const matchQuery =
       !q ||
       b.guestName.toLowerCase().includes(q) ||
       b.contact.toLowerCase().includes(q) ||
+      (b.guestEmail || '').toLowerCase().includes(q) ||
+      (b.source || '').toLowerCase().includes(q) ||
+      (b.sourceCode || '').toLowerCase().includes(q) ||
       b.code.toLowerCase().includes(q) ||
       b.item.toLowerCase().includes(q) ||
       (b.productRefCode || '').toLowerCase().includes(q) ||
@@ -411,16 +504,81 @@ export function BusinessDashboard({
       : 'ALL';
   const exportableBookings = filterBookingsByMonth(activeBookingsDataset, activeExportMonth);
   const hasGoogleOwnerAccount = isGoogleAccountOwner();
+  const brandDocsPresets = useMemo(() => {
+    const periodLabel = activeExportMonth === 'ALL' ? 'All Filtered' : activeExportMonth;
+    return [
+      {
+        id: 'bookings_report',
+        label: 'Bookings Report',
+        title: `${business.businessName} — Bookings Report (${periodLabel})`,
+        bodyText: buildBookingsDocReport({
+          businessName: business.businessName,
+          brandSlug: business.brand,
+          periodLabel,
+          bookings: exportableBookings,
+        }),
+      },
+      {
+        id: 'brand_catalog_brief',
+        label: 'Brand & Catalog Brief',
+        title: `${business.businessName} — Brand Brief & Catalog`,
+        bodyText: buildBrandCatalogDocBrief({
+          brandDoc,
+          updates: brandUpdates,
+        }),
+      },
+    ];
+  }, [
+    activeExportMonth,
+    business.businessName,
+    business.brand,
+    exportableBookings,
+    brandDoc,
+    brandUpdates,
+  ]);
 
   const selectedBooking = selectedCode
     ? brandBookings.find((b) => b.code === selectedCode) || null
     : null;
+  const brandGmailPresets = useMemo(() => {
+    const targetBooking = selectedBooking || exportableBookings[0] || null;
+    const bookingDraft = buildBookingFollowUpEmailDraft({
+      businessName: business.businessName,
+      brandSlug: business.brand,
+      booking: targetBooking,
+    });
+    const generalDraft = buildBookingFollowUpEmailDraft({
+      businessName: business.businessName,
+      brandSlug: business.brand,
+      booking: null,
+    });
+    return [
+      {
+        id: 'booking_update',
+        label: targetBooking ? `Booking ${targetBooking.code}` : 'Booking Update',
+        ...bookingDraft,
+      },
+      {
+        id: 'general_outreach',
+        label: 'General Outreach',
+        ...generalDraft,
+      },
+    ];
+  }, [business.businessName, business.brand, selectedBooking, exportableBookings]);
+  const brandFormPresets = useMemo(
+    () => buildBrandFormPresets(business.businessName, business.brand),
+    [business.businessName, business.brand]
+  );
   const isBookingDetailOpen =
     (activeTab === 'service_bookings' || activeTab === 'pre_orders') &&
     Boolean(selectedBooking);
 
-  const unreadServiceBookingsCount = serviceBookings.filter((b) => b.unreadForStaff).length;
-  const unreadPreOrdersCount = preOrderBookings.filter((b) => b.unreadForStaff).length;
+  const unreadServiceBookingsCount = supportsBooking
+    ? serviceBookings.filter((b) => b.unreadForStaff).length
+    : 0;
+  const unreadPreOrdersCount = supportsPreorder
+    ? preOrderBookings.filter((b) => b.unreadForStaff).length
+    : 0;
   const pendingReviewsCount = brandReviews.filter((r) => !r.approved).length;
   const totalBadgeCount =
     unreadChatThreadsCount + unreadServiceBookingsCount + unreadPreOrdersCount;
@@ -447,10 +605,17 @@ export function BusinessDashboard({
     setActiveTab(nextTab);
   };
 
+  const resolveBookingLedgerTab = (booking: BookingRecord): WorkspaceTabId => {
+    const prefersService = isServiceBookingRecord(booking);
+    if (prefersService && supportsBooking) return 'service_bookings';
+    if (!prefersService && supportsPreorder) return 'pre_orders';
+    return defaultLedgerTab;
+  };
+
   const openBookingDetail = (booking: BookingRecord) => {
     setSelectedCode(booking.code);
     onOpenChat(booking.code);
-    setActiveTab(isServiceBookingRecord(booking) ? 'service_bookings' : 'pre_orders');
+    setActiveTab(resolveBookingLedgerTab(booking));
   };
 
   const handleDownloadMonthlyCsv = () => {
@@ -559,6 +724,8 @@ export function BusinessDashboard({
       onChangeTab={handleWorkspaceTabChange}
       unreadServiceBookingsCount={unreadServiceBookingsCount}
       unreadPreOrdersCount={unreadPreOrdersCount}
+      supportsBooking={supportsBooking}
+      supportsPreorder={supportsPreorder}
       unreadChatCount={unreadChatThreadsCount}
       pendingReviewsCount={pendingReviewsCount}
       subdomainStatus={brandDoc.status}
@@ -679,7 +846,7 @@ export function BusinessDashboard({
                 if (latestToastNotif.type === 'booking_alert') {
                   const matched = brandBookings.find((b) => b.code === latestToastNotif.threadId);
                   if (matched) openBookingDetail(matched);
-                  else handleWorkspaceTabChange('service_bookings');
+                  else handleWorkspaceTabChange(defaultLedgerTab);
                 } else {
                   setFocusedThreadId(latestToastNotif.threadId);
                   handleWorkspaceTabChange('chat');
@@ -725,7 +892,8 @@ export function BusinessDashboard({
       )}
 
       {/* TABS 1 & 2: SERVICE BOOKINGS (ROSIE CRM UX) & PRE-ORDERS (HVS CRM UX) */}
-      {(activeTab === 'service_bookings' || activeTab === 'pre_orders') && (
+      {((activeTab === 'service_bookings' && supportsBooking) ||
+        (activeTab === 'pre_orders' && supportsPreorder)) && (
         <div className={selectedBooking ? 'space-y-4 pb-28 lg:pb-6' : 'space-y-4'}>
           {selectedBooking ? (
             /* View 2: Clean Screenshot & Fulfillment Ready Detail Card */
@@ -740,32 +908,82 @@ export function BusinessDashboard({
                     : 'Back to Pre-Orders'
                 }
                 statusStyles={STATUS_STYLES}
+                actorRole={resolvedRole}
+                actorEmail={currentUserEmail}
+                actorName={currentUserEmail || business.businessName}
                 onClose={() => setSelectedCode(null)}
                 onUpdateStatus={onUpdateStatus}
                 onUpdateBookingDetails={onUpdateBookingDetails}
                 onSaveStaffNote={onSaveStaffNote}
                 onSendStaffReply={onSendStaffReply}
+                onEditBooking={(b) => {
+                  setEditingBooking(b);
+                  setManualModalOpen(true);
+                }}
+                onOpenFullCardModal={(b) => {
+                  setCardModalJustCreated(false);
+                  setCardModalCode(b.code);
+                }}
+                onOpenCustomerProfile={(b) => {
+                  setFocusCustomerKey(b.customerKey || b.contact || b.guestName);
+                  setSelectedCode(null);
+                  setActiveTab('members');
+                }}
+                onDeleteBooking={isPlatformAdmin ? onDeleteBooking : undefined}
               />
             </div>
           ) : (
             /* View 1: Default Dedicated List + Monthly Export */
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 px-1">
                 <div>
                   <h1 className="text-base sm:text-lg font-bold text-espresso">
                     {activeTab === 'service_bookings' ? 'Service Bookings' : 'Pre-Orders'}
                   </h1>
                   <p className="text-xs text-slate">
                     {activeTab === 'service_bookings'
-                      ? 'Tap any appointment to open the Front-Desk Confirmation & Room Assignment card.'
-                      : 'Tap any order to open the Vendor Fulfillment & Shipping Summary card.'}
+                      ? 'Tap any appointment to open the Confirmation Card, QR Code & Room Assignment.'
+                      : 'Tap any order to open the Fulfillment Card, QR Code & Shipping Summary.'}
                   </p>
                 </div>
-                <span className="text-xs font-bold text-champagne tabular-nums">
-                  {activeBookingsDataset.length}{' '}
-                  {activeTab === 'service_bookings' ? 'appointment' : 'order'}
-                  {activeBookingsDataset.length !== 1 ? 's' : ''}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {archivedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowArchivedBookings((prev) => !prev)}
+                      className="px-3 min-h-[38px] rounded-xl bg-white border border-champagne/55 text-xs font-semibold text-slate hover:text-espresso"
+                    >
+                      {showArchivedBookings ? 'Hide Archived' : `Show Archived (${archivedCount})`}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingBooking(null);
+                      setManualDefaultMode(
+                        activeTab === 'pre_orders' && supportsPreorder
+                          ? 'preorder'
+                          : defaultRecordMode
+                      );
+                      setManualModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs shadow-xs transition"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>
+                      {supportsBoth
+                        ? '+ Add Booking / Pre-Order'
+                        : supportsBooking
+                          ? '+ Add Service Booking'
+                          : '+ Add Pre-Order'}
+                    </span>
+                  </button>
+                  <span className="text-xs font-bold text-champagne tabular-nums">
+                    {activeBookingsDataset.length}{' '}
+                    {activeTab === 'service_bookings' ? 'appointment' : 'order'}
+                    {activeBookingsDataset.length !== 1 ? 's' : ''}
+                  </span>
+                </div>
               </div>
 
               {activeTab === 'service_bookings' ? (
@@ -862,6 +1080,33 @@ export function BusinessDashboard({
                       <FileSpreadsheet className="w-3.5 h-3.5 text-champagne shrink-0" />
                       <span>Sync to Google Sheets</span>
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setDocsSyncOpen(true)}
+                      className="px-3.5 min-h-[36px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-champagne shrink-0" />
+                      <span>Google Docs</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setGmailOpen(true)}
+                      className="px-3.5 min-h-[36px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition"
+                    >
+                      <Mail className="w-3.5 h-3.5 text-champagne shrink-0" />
+                      <span>Gmail</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setFormsOpen(true)}
+                      className="px-3.5 min-h-[36px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition"
+                    >
+                      <ClipboardList className="w-3.5 h-3.5 text-champagne shrink-0" />
+                      <span>Google Forms</span>
+                    </button>
                   </div>
                 </div>
 
@@ -891,8 +1136,8 @@ export function BusinessDashboard({
                 {!csvFeedback && !driveFeedback && (
                   <div className="text-[11px] text-slate">
                     {hasGoogleOwnerAccount
-                      ? 'Google Account connected: Drive CSV & Google Sheets sync ready.'
-                      : 'CSV download works for every account. Sign in with Google for Drive & Sheets sync.'}
+                      ? 'Google Account connected: Drive, Sheets, Docs, Gmail & Forms ready.'
+                      : 'CSV download works for every account. Sign in with Google for Drive, Sheets, Docs, Gmail & Forms.'}
                   </div>
                 )}
               </div>
@@ -922,6 +1167,9 @@ export function BusinessDashboard({
           bookings={brandBookings}
           followUps={followUps}
           guests={guests}
+          customers={customers}
+          focusCustomerKey={focusCustomerKey}
+          onClearFocusCustomer={() => setFocusCustomerKey(null)}
           isPlatformAdmin={isPlatformAdmin}
           onUpsertFollowUp={(record) => onUpsertFollowUp?.(record)}
           onOpenBookingChat={(booking) => openBookingDetail(booking)}
@@ -1441,6 +1689,32 @@ export function BusinessDashboard({
         onClose={() => setSheetsSyncOpen(false)}
       />
 
+      <GoogleDocsSyncModal
+        isOpen={docsSyncOpen}
+        defaultTitle={brandDocsPresets[0].title}
+        defaultBodyText={brandDocsPresets[0].bodyText}
+        datasetLabel={business.businessName}
+        presets={brandDocsPresets}
+        onClose={() => setDocsSyncOpen(false)}
+      />
+
+      <GmailWorkspaceModal
+        isOpen={gmailOpen}
+        contextLabel={business.businessName}
+        defaultTo={brandGmailPresets[0].to}
+        defaultSubject={brandGmailPresets[0].subject}
+        defaultBodyText={brandGmailPresets[0].bodyText}
+        presets={brandGmailPresets}
+        onClose={() => setGmailOpen(false)}
+      />
+
+      <GoogleFormsWorkspaceModal
+        isOpen={formsOpen}
+        contextLabel={business.businessName}
+        presets={brandFormPresets}
+        onClose={() => setFormsOpen(false)}
+      />
+
       {/* Persistent Floating Bottom-Right Live Chat Drawer Toggle (hidden on mobile detail screenshots) */}
       {activeTab !== 'chat' && !chatDrawerOpen && (
         <div
@@ -1510,6 +1784,80 @@ export function BusinessDashboard({
           </div>
         </div>
       )}
+      {/* Manual Add / Edit Booking & Pre-Order Modal */}
+      <ManualBookingModal
+        isOpen={manualModalOpen}
+        mode={editingBooking ? 'edit' : 'create'}
+        defaultRecordMode={manualDefaultMode}
+        lockedBrand={business}
+        lockedBrandDoc={brandDoc}
+        editingBooking={editingBooking}
+        existingBookings={brandBookings}
+        currentUserRole={resolvedRole}
+        currentUserEmail={currentUserEmail}
+        onClose={() => {
+          setManualModalOpen(false);
+          setEditingBooking(null);
+        }}
+        onSaveCreate={(created) => {
+          onCreateManualBooking?.(created);
+          setManualModalOpen(false);
+          setEditingBooking(null);
+          setCardModalJustCreated(true);
+          setCardModalCode(created.code);
+          setActiveTab(resolveBookingLedgerTab(created));
+        }}
+        onSaveEdit={(code, patch, auditNote) => {
+          if (onUpdateBookingWithAudit) {
+            onUpdateBookingWithAudit(code, patch, auditNote, 'edited');
+          } else {
+            onUpdateBookingDetails(code, patch);
+          }
+          setManualModalOpen(false);
+          setEditingBooking(null);
+        }}
+      />
+
+      {/* Full Booking Details Card & QR Code Modal (Post-Add & Screenshot-Ready View) */}
+      {cardModalCode &&
+        (() => {
+          const modalBooking = brandBookings.find((b) => b.code === cardModalCode);
+          if (!modalBooking) return null;
+          return (
+            <BookingDetailsCardModal
+              booking={modalBooking}
+              brandName={business.businessName}
+              actorRole={resolvedRole}
+              actorEmail={currentUserEmail}
+              actorName={currentUserEmail || business.businessName}
+              statusStyles={STATUS_STYLES}
+              justCreated={cardModalJustCreated}
+              onClose={() => {
+                setCardModalCode(null);
+                setCardModalJustCreated(false);
+              }}
+              onEdit={(b) => {
+                setCardModalCode(null);
+                setEditingBooking(b);
+                setManualModalOpen(true);
+              }}
+              onUpdateStatus={(code, status) => onUpdateStatus(code, status)}
+              onUpdateBookingWithAudit={(code, patch, auditNote, action) => {
+                if (onUpdateBookingWithAudit) {
+                  onUpdateBookingWithAudit(code, patch, auditNote, action);
+                } else {
+                  onUpdateBookingDetails(code, patch);
+                }
+              }}
+              onDeleteBooking={isPlatformAdmin ? onDeleteBooking : undefined}
+              onOpenCustomerProfile={(b) => {
+                setCardModalCode(null);
+                setFocusCustomerKey(b.customerKey || b.contact || b.guestName);
+                setActiveTab('members');
+              }}
+            />
+          );
+        })()}
     </AuthenticatedAppShell>
   );
 }

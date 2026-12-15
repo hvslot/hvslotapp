@@ -48,6 +48,8 @@ interface AuthenticatedAppShellProps {
   onChangeTab: (tab: WorkspaceTabId) => void;
   unreadServiceBookingsCount: number;
   unreadPreOrdersCount: number;
+  supportsBooking?: boolean;
+  supportsPreorder?: boolean;
   unreadChatCount: number;
   pendingReviewsCount: number;
   subdomainStatus?: BrandPublishStatus;
@@ -68,6 +70,8 @@ export function AuthenticatedAppShell({
   onChangeTab,
   unreadServiceBookingsCount,
   unreadPreOrdersCount,
+  supportsBooking = true,
+  supportsPreorder = true,
   unreadChatCount,
   pendingReviewsCount,
   subdomainStatus = business.status || 'active',
@@ -102,20 +106,28 @@ export function AuthenticatedAppShell({
     icon: typeof CalendarCheck;
     badge?: number;
   }[] = [
-    {
-      id: 'service_bookings',
-      label: 'Service Bookings',
-      shortLabel: 'Service Bookings',
-      icon: CalendarCheck,
-      badge: unreadServiceBookingsCount > 0 ? unreadServiceBookingsCount : undefined,
-    },
-    {
-      id: 'pre_orders',
-      label: 'Pre-Orders',
-      shortLabel: 'Pre-Orders',
-      icon: PackageCheck,
-      badge: unreadPreOrdersCount > 0 ? unreadPreOrdersCount : undefined,
-    },
+    ...(supportsBooking
+      ? [
+          {
+            id: 'service_bookings' as const,
+            label: 'Service Bookings',
+            shortLabel: 'Service Bookings',
+            icon: CalendarCheck,
+            badge: unreadServiceBookingsCount > 0 ? unreadServiceBookingsCount : undefined,
+          },
+        ]
+      : []),
+    ...(supportsPreorder
+      ? [
+          {
+            id: 'pre_orders' as const,
+            label: 'Pre-Orders',
+            shortLabel: 'Pre-Orders',
+            icon: PackageCheck,
+            badge: unreadPreOrdersCount > 0 ? unreadPreOrdersCount : undefined,
+          },
+        ]
+      : []),
     {
       id: 'chat',
       label: 'Live Chat',

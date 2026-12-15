@@ -5,14 +5,21 @@ import {
   BellOff,
   Building2,
   Check,
+  ClipboardList,
+  Edit3,
   FileSpreadsheet,
+  FileText,
   Lock,
+  Mail,
   MessageCircle,
   Package,
+  Plus,
+  QrCode,
   RefreshCw,
   Search,
   ShieldCheck,
   Star,
+  Tag,
   UserCheck,
   UserMinus,
   UserPlus,
@@ -35,6 +42,15 @@ import {
   subscribeToAdminChatThreads,
   subscribeToAdminNotifications,
 } from '../services/chatService';
+import {
+  buildBookingsDocReport,
+  buildPlatformSummaryDocReport,
+} from '../services/googleDocs';
+import { buildAdminFormPresets } from '../services/googleForms';
+import {
+  buildAdminOwnerEmailDraft,
+  buildBookingFollowUpEmailDraft,
+} from '../services/googleGmail';
 import { buildAdminPlatformSheetRows, buildBookingSheetRows } from '../services/googleSheets';
 import { fetchBrandMediaFromFirebase } from '../services/hvslotFirestore';
 import { buildPrivateWorkspaceUrl, buildPublicBrandUrl } from '../services/hvslotStore';
@@ -43,6 +59,7 @@ import type {
   AdminProfile,
   BookingRecord,
   BookingStatus,
+  BrandCustomerProfile,
   BrandDocument,
   BrandMediaRecord,
   BrandNotificationRecord,
@@ -63,10 +80,15 @@ import {
   GoogleContactsImportModal,
 } from './GoogleContactsSyncModal';
 import type { PendingGoogleContactDraft } from './GoogleContactsSyncModal';
+import { GmailWorkspaceModal } from './GmailWorkspaceModal';
+import { GoogleDocsSyncModal } from './GoogleDocsSyncModal';
+import { GoogleFormsWorkspaceModal } from './GoogleFormsWorkspaceModal';
 import { GoogleSheetsSyncModal } from './GoogleSheetsSyncPanel';
+import { BookingDetailsCardModal } from './workspace/BookingDetailsCardModal';
 import { CatalogAndMediaPanel } from './workspace/CatalogAndMediaPanel';
 import { InstantAlertsSetupCard } from './workspace/InstantAlertsSetupCard';
 import { LiveChatInboxPanel } from './workspace/LiveChatInboxPanel';
+import { ManualBookingModal } from './workspace/ManualBookingModal';
 import { SeoAndLlmsCard } from './workspace/SeoAndLlmsCard';
 import type { GoogleContactItem } from '../services/googleContacts';
 
@@ -79,6 +101,7 @@ interface PlatformAdminDashboardProps {
   bookings: BookingRecord[];
   reviews: GuestReview[];
   followUps: MemberFollowUpRecord[];
+  customers?: BrandCustomerProfile[];
   coAdmins: AdminProfile[];
   adminInvites: AdminInviteRecord[];
   refreshing?: boolean;
@@ -86,7 +109,15 @@ interface PlatformAdminDashboardProps {
   onPreviewBrandPage: (brandSlug: string) => void;
   onOpenBrandWorkspace: (brandSlug: string) => void;
   onSwitchToOwnBusiness?: () => void;
+  onCreateManualBooking?: (booking: BookingRecord) => void;
   onUpdateBookingStatus: (code: string, status: BookingStatus, brandSlug?: string) => void;
+  onUpdateBookingWithAudit?: (
+    code: string,
+    patch: Partial<BookingRecord>,
+    auditNote: string,
+    action?: string
+  ) => void;
+  onDeleteBooking?: (code: string, brandSlug: string) => Promise<void> | void;
   onToggleReviewApproval: (id: number, brandSlug?: string) => void;
   onAdminUpdateBrandConfig?: (params: {
     brandSlug: string;
@@ -131,16 +162,36 @@ interface PlatformAdminDashboardProps {
 }
 
 const STATUS_OPTIONS: BookingStatus[] = [
+  'New',
   'Pending',
-  'Reconfirmed',
   'Confirmed',
+  'Reconfirmed',
+  'In Progress / Packed',
   'Packed / Ready',
   'Shipped',
   'Completed',
+  'Completed / Delivered',
   'Rescheduled',
+  'No-Show',
   'Cancelled',
   'lead',
 ];
+
+const ADMIN_STATUS_STYLES: Record<BookingStatus, string> = {
+  New: 'bg-sunburst/60 text-espresso border-[#C89D44]',
+  Pending: 'bg-cream text-champagne border-champagne',
+  Reconfirmed: 'bg-sunburst/25 text-espresso border-champagne',
+  Confirmed: 'bg-sunburst/45 text-espresso border-champagne/70',
+  'In Progress / Packed': 'bg-[#F6EBD2] text-[#2E1F14] border-[#C89D44]',
+  'Packed / Ready': 'bg-[#F6EBD2] text-[#2E1F14] border-[#C89D44]',
+  Shipped: 'bg-espresso text-sunburst border-espresso',
+  Completed: 'bg-white text-espresso border-champagne',
+  'Completed / Delivered': 'bg-white text-espresso border-champagne',
+  Rescheduled: 'bg-cream text-espresso border-[#C89D44]',
+  'No-Show': 'bg-cream text-slate border-slate/40',
+  Cancelled: 'bg-cream text-slate border-slate/30',
+  lead: 'bg-white text-champagne border-champagne/60',
+};
 
 export function PlatformAdminDashboard({
   adminEmail,
@@ -159,7 +210,10 @@ export function PlatformAdminDashboard({
   onPreviewBrandPage,
   onOpenBrandWorkspace,
   onSwitchToOwnBusiness,
+  onCreateManualBooking,
   onUpdateBookingStatus,
+  onUpdateBookingWithAudit,
+  onDeleteBooking,
   onToggleReviewApproval,
   onAdminUpdateBrandConfig,
   onGrantCoAdmin,
@@ -184,6 +238,11 @@ export function PlatformAdminDashboard({
   const [bookingBrandFilter, setBookingBrandFilter] = useState('ALL');
   const [bookingStatusFilter, setBookingStatusFilter] = useState<'ALL' | BookingStatus>('ALL');
   const [bookingModeFilter, setBookingModeFilter] = useState<'ALL' | 'SERVICE' | 'PREORDER'>('ALL');
+  const [showArchivedBookings, setShowArchivedBookings] = useState(false);
+  const [manualModalOpen, setManualModalOpen] = useState(false);
+  const [editingBooking, setEditingBooking] = useState<BookingRecord | null>(null);
+  const [detailModalCode, setDetailModalCode] = useState<string | null>(null);
+  const [detailModalJustCreated, setDetailModalJustCreated] = useState(false);
   const [reviewFilter, setReviewFilter] = useState<'ALL' | 'PENDING' | 'APPROVED'>('ALL');
   const [catalogBrandSlug, setCatalogBrandSlug] = useState(
     () => businesses[0]?.brand || 'rosiewellnessspa'
@@ -219,6 +278,9 @@ export function PlatformAdminDashboard({
     useState<PendingGoogleContactDraft | null>(null);
   const [contactToast, setContactToast] = useState('');
   const [sheetsMode, setSheetsMode] = useState<'directory' | 'bookings' | null>(null);
+  const [docsMode, setDocsMode] = useState<'platform' | 'bookings' | null>(null);
+  const [gmailMode, setGmailMode] = useState<'owners' | 'bookings' | null>(null);
+  const [formsOpen, setFormsOpen] = useState(false);
   const [seoModalSlug, setSeoModalSlug] = useState<string | null>(null);
 
   // Platform-wide Live Chat & Alerts
@@ -452,6 +514,7 @@ export function PlatformAdminDashboard({
   const filteredBookings = useMemo(() => {
     const q = bookingSearch.trim().toLowerCase();
     return bookings.filter((b) => {
+      if (!showArchivedBookings && b.archived) return false;
       if (bookingBrandFilter !== 'ALL' && b.brandSlug !== bookingBrandFilter) return false;
       if (bookingStatusFilter !== 'ALL' && b.status !== bookingStatusFilter) return false;
       if (bookingModeFilter === 'SERVICE' && !isServiceBookingRecord(b)) return false;
@@ -461,11 +524,21 @@ export function PlatformAdminDashboard({
         b.code.toLowerCase().includes(q) ||
         b.guestName.toLowerCase().includes(q) ||
         b.contact.toLowerCase().includes(q) ||
+        (b.guestEmail || '').toLowerCase().includes(q) ||
+        (b.source || '').toLowerCase().includes(q) ||
+        (b.sourceCode || '').toLowerCase().includes(q) ||
         b.brandSlug.toLowerCase().includes(q) ||
         b.item.toLowerCase().includes(q)
       );
     });
-  }, [bookings, bookingBrandFilter, bookingStatusFilter, bookingModeFilter, bookingSearch]);
+  }, [
+    bookings,
+    showArchivedBookings,
+    bookingBrandFilter,
+    bookingStatusFilter,
+    bookingModeFilter,
+    bookingSearch,
+  ]);
 
   const filteredReviews = useMemo(() => {
     return reviews.filter((r) => {
@@ -538,6 +611,37 @@ export function PlatformAdminDashboard({
           guests,
           bookings,
         });
+
+  const adminDocReportText = useMemo(
+    () =>
+      docsMode === 'bookings'
+        ? buildBookingsDocReport({
+            businessName: 'HVSlot Platform',
+            brandSlug: bookingBrandFilter === 'ALL' ? 'app' : bookingBrandFilter,
+            periodLabel: bookingStatusFilter === 'ALL' ? 'All Filtered' : bookingStatusFilter,
+            bookings: filteredBookings,
+          })
+        : buildPlatformSummaryDocReport({
+            businesses,
+            guests,
+            bookings,
+          }),
+    [docsMode, bookingBrandFilter, bookingStatusFilter, filteredBookings, businesses, guests, bookings]
+  );
+
+  const adminGmailDraft = useMemo(() => {
+    if (gmailMode === 'bookings') {
+      const sample = filteredBookings[0] || null;
+      return buildBookingFollowUpEmailDraft({
+        businessName: sample ? sample.brandSlug : 'HVSlot Platform',
+        brandSlug: sample ? sample.brandSlug : 'app',
+        booking: sample,
+      });
+    }
+    return buildAdminOwnerEmailDraft(filteredOwners[0] || businesses[0] || null);
+  }, [gmailMode, filteredBookings, filteredOwners, businesses]);
+
+  const adminFormPresets = useMemo(() => buildAdminFormPresets(), []);
 
   return (
     <section className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-12 space-y-5">
@@ -884,14 +988,40 @@ export function PlatformAdminDashboard({
                 className="w-full h-10 pl-9 pr-3 rounded-xl bg-cream border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
               />
             </div>
-            <button
-              type="button"
-              onClick={() => setSheetsMode('directory')}
-              className="px-3.5 min-h-[40px] rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5 shrink-0"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>Export to Google Sheets</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSheetsMode('directory')}
+                className="px-3.5 min-h-[40px] rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Export to Google Sheets</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDocsMode('platform')}
+                className="px-3.5 min-h-[40px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5"
+              >
+                <FileText className="w-3.5 h-3.5 text-champagne" />
+                <span>Google Docs</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setGmailMode('owners')}
+                className="px-3.5 min-h-[40px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5"
+              >
+                <Mail className="w-3.5 h-3.5 text-champagne" />
+                <span>Gmail</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFormsOpen(true)}
+                className="px-3.5 min-h-[40px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5"
+              >
+                <ClipboardList className="w-3.5 h-3.5 text-champagne" />
+                <span>Google Forms</span>
+              </button>
+            </div>
           </div>
 
           {filteredOwners.length === 0 ? (
@@ -1211,33 +1341,56 @@ export function PlatformAdminDashboard({
       {/* TAB 4: ALL BOOKINGS ACROSS ALL BRANDS */}
       {tab === 'bookings' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            {(
-              [
-                { id: 'ALL', label: `All Records (${bookings.length})` },
-                {
-                  id: 'SERVICE',
-                  label: `Service Bookings (${bookings.filter(isServiceBookingRecord).length})`,
-                },
-                {
-                  id: 'PREORDER',
-                  label: `Pre-Orders (${bookings.filter((b) => !isServiceBookingRecord(b)).length})`,
-                },
-              ] as const
-            ).map((pill) => (
-              <button
-                key={pill.id}
-                type="button"
-                onClick={() => setBookingModeFilter(pill.id)}
-                className={`px-3.5 min-h-[36px] rounded-xl text-xs transition ${
-                  bookingModeFilter === pill.id
-                    ? 'bg-sunburst font-bold text-espresso'
-                    : 'bg-white border border-champagne/45 text-slate font-semibold hover:text-espresso'
-                }`}
-              >
-                {pill.label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { id: 'ALL', label: `All Records (${bookings.length})` },
+                  {
+                    id: 'SERVICE',
+                    label: `Service Bookings (${bookings.filter(isServiceBookingRecord).length})`,
+                  },
+                  {
+                    id: 'PREORDER',
+                    label: `Pre-Orders (${bookings.filter((b) => !isServiceBookingRecord(b)).length})`,
+                  },
+                ] as const
+              ).map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setBookingModeFilter(pill.id)}
+                  className={`px-3.5 min-h-[36px] rounded-xl text-xs transition ${
+                    bookingModeFilter === pill.id
+                      ? 'bg-sunburst font-bold text-espresso'
+                      : 'bg-white border border-champagne/45 text-slate font-semibold hover:text-espresso'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+              {bookings.some((b) => b.archived) && (
+                <button
+                  type="button"
+                  onClick={() => setShowArchivedBookings((prev) => !prev)}
+                  className="px-3 min-h-[36px] rounded-xl bg-white border border-champagne/45 text-xs font-semibold text-slate hover:text-espresso"
+                >
+                  {showArchivedBookings ? 'Hide Archived' : 'Show Archived'}
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setEditingBooking(null);
+                setManualModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-4 min-h-[40px] rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs shadow-xs transition"
+            >
+              <Plus className="w-4 h-4" />
+              <span>+ Add Booking / Pre-Order</span>
+            </button>
           </div>
 
           <div className="bg-white border border-champagne/45 rounded-2xl p-3 flex flex-col lg:flex-row gap-2.5">
@@ -1292,6 +1445,30 @@ export function PlatformAdminDashboard({
                 <FileSpreadsheet className="w-3.5 h-3.5" />
                 <span>Sync to Google Sheets</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setDocsMode('bookings')}
+                className="px-3.5 min-h-[40px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5"
+              >
+                <FileText className="w-3.5 h-3.5 text-champagne" />
+                <span>Google Docs</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setGmailMode('bookings')}
+                className="px-3.5 min-h-[40px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5"
+              >
+                <Mail className="w-3.5 h-3.5 text-champagne" />
+                <span>Gmail</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFormsOpen(true)}
+                className="px-3.5 min-h-[40px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5"
+              >
+                <ClipboardList className="w-3.5 h-3.5 text-champagne" />
+                <span>Google Forms</span>
+              </button>
             </div>
           </div>
 
@@ -1309,21 +1486,52 @@ export function PlatformAdminDashboard({
                       <th className="py-3 px-3">Guest &amp; Contact</th>
                       <th className="py-3 px-3">Item &amp; Time</th>
                       <th className="py-3 px-3">Status</th>
-                      <th className="py-3 px-4 text-right">Contacts</th>
+                      <th className="py-3 px-4 text-right">Actions &amp; QR</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-champagne/20 text-xs">
                     {filteredBookings.map((b) => (
                       <tr key={b.code} className="hover:bg-cream/55 transition-colors">
                         <td className="py-3.5 px-4">
-                          <div className="font-mono font-bold text-espresso">{b.code}</div>
-                          <div className="text-[11px] font-mono text-champagne mt-0.5">
-                            {b.brandSlug} · {b.type}
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDetailModalJustCreated(false);
+                              setDetailModalCode(b.code);
+                            }}
+                            className="text-left group"
+                          >
+                            <div className="font-mono font-bold text-espresso group-hover:text-champagne underline decoration-champagne/40">
+                              {b.code}
+                            </div>
+                            <div className="text-[11px] font-mono text-champagne mt-0.5">
+                              {b.brandSlug} · {b.type}
+                            </div>
+                            {(b.source || b.sourceCode) && (
+                              <div className="flex flex-wrap items-center gap-1 mt-1">
+                                {b.source && (
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-cream border border-champagne/35 text-[10px] font-semibold text-espresso">
+                                    <Tag className="w-2.5 h-2.5 text-champagne" />
+                                    {b.source}
+                                  </span>
+                                )}
+                                {b.sourceCode && (
+                                  <span className="px-1.5 py-0.5 rounded bg-espresso text-sunburst font-mono text-[10px] font-bold">
+                                    {b.sourceCode}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </button>
                         </td>
                         <td className="py-3.5 px-3">
                           <div className="font-bold text-espresso">{b.guestName}</div>
                           <div className="text-[11px] text-slate">{b.contact}</div>
+                          {b.countryGroup && (
+                            <div className="text-[10px] text-champagne font-semibold">
+                              {b.countryGroup}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3.5 px-3 max-w-xs">
                           <div className="font-semibold text-espresso truncate">{b.item}</div>
@@ -1352,20 +1560,45 @@ export function PlatformAdminDashboard({
                           </select>
                         </td>
                         <td className="py-3.5 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPendingContactDraft({
-                                name: b.guestName,
-                                email: b.contact.includes('@') ? b.contact : '',
-                                phone: !b.contact.includes('@') ? b.contact : '',
-                                note: `Booking ${b.code} (${b.brandSlug}): ${b.item} · ${b.datetime}`,
-                              })
-                            }
-                            className="px-3 min-h-[34px] rounded-xl bg-cream border border-champagne/55 hover:bg-sunburst/35 text-xs font-bold text-espresso"
-                          >
-                            Save Contact
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDetailModalJustCreated(false);
+                                setDetailModalCode(b.code);
+                              }}
+                              className="px-2.5 min-h-[34px] rounded-xl bg-sunburst hover:brightness-95 text-xs font-bold text-espresso inline-flex items-center gap-1"
+                            >
+                              <QrCode className="w-3.5 h-3.5" />
+                              <span>Card / QR</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingBooking(b);
+                                setManualModalOpen(true);
+                              }}
+                              title="Edit Booking"
+                              className="px-2.5 min-h-[34px] rounded-xl bg-white border border-champagne/55 hover:bg-cream text-xs font-bold text-espresso inline-flex items-center gap-1"
+                            >
+                              <Edit3 className="w-3.5 h-3.5 text-champagne" />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingContactDraft({
+                                  name: b.guestName,
+                                  email: b.guestEmail || (b.contact.includes('@') ? b.contact : ''),
+                                  phone: !b.contact.includes('@') ? b.contact : '',
+                                  note: `Booking ${b.code} (${b.brandSlug}): ${b.item} · ${b.datetime}`,
+                                })
+                              }
+                              className="px-2.5 min-h-[34px] rounded-xl bg-cream border border-champagne/55 hover:bg-sunburst/35 text-xs font-bold text-espresso"
+                            >
+                              Save Contact
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -2100,6 +2333,34 @@ export function PlatformAdminDashboard({
         onClose={() => setSheetsMode(null)}
       />
 
+      <GoogleDocsSyncModal
+        isOpen={docsMode !== null}
+        defaultTitle={
+          docsMode === 'bookings'
+            ? 'HVSlot Platform Bookings Report'
+            : 'HVSlot Platform Operations Brief'
+        }
+        defaultBodyText={adminDocReportText}
+        datasetLabel={docsMode === 'bookings' ? 'Platform Bookings' : 'Platform Operations'}
+        onClose={() => setDocsMode(null)}
+      />
+
+      <GmailWorkspaceModal
+        isOpen={gmailMode !== null}
+        contextLabel={gmailMode === 'bookings' ? 'Platform Bookings' : 'Platform Owners'}
+        defaultTo={adminGmailDraft.to}
+        defaultSubject={adminGmailDraft.subject}
+        defaultBodyText={adminGmailDraft.bodyText}
+        onClose={() => setGmailMode(null)}
+      />
+
+      <GoogleFormsWorkspaceModal
+        isOpen={formsOpen}
+        contextLabel="HVSlot Platform"
+        presets={adminFormPresets}
+        onClose={() => setFormsOpen(false)}
+      />
+
       {seoModalSlug && onSaveBrandDocumentPatch && (() => {
         const targetBiz = businesses.find((b) => b.brand === seoModalSlug);
         const targetDoc =
@@ -2216,6 +2477,76 @@ export function PlatformAdminDashboard({
           </div>
         );
       })()}
+      {/* Manual Add / Edit Booking & Pre-Order Modal (Multi-Brand Admin) */}
+      <ManualBookingModal
+        isOpen={manualModalOpen}
+        mode={editingBooking ? 'edit' : 'create'}
+        defaultRecordMode={bookingModeFilter === 'PREORDER' ? 'preorder' : 'booking'}
+        allBrands={businesses}
+        allBrandDocuments={brandDocuments}
+        editingBooking={editingBooking}
+        existingBookings={bookings}
+        currentUserRole="platform_admin"
+        currentUserEmail={adminEmail}
+        onClose={() => {
+          setManualModalOpen(false);
+          setEditingBooking(null);
+        }}
+        onSaveCreate={(created) => {
+          onCreateManualBooking?.(created);
+          setManualModalOpen(false);
+          setEditingBooking(null);
+          setDetailModalJustCreated(true);
+          setDetailModalCode(created.code);
+        }}
+        onSaveEdit={(code, patch, auditNote) => {
+          onUpdateBookingWithAudit?.(code, patch, auditNote, 'edited');
+          setManualModalOpen(false);
+          setEditingBooking(null);
+        }}
+      />
+
+      {/* Full Booking Details Card & QR Code Modal (Admin CRUD + Delete) */}
+      {detailModalCode &&
+        (() => {
+          const modalBooking = bookings.find((b) => b.code === detailModalCode);
+          if (!modalBooking) return null;
+          const brandName =
+            brandDocuments?.[modalBooking.brandSlug]?.businessName ||
+            businesses.find((biz) => biz.brand === modalBooking.brandSlug)?.businessName ||
+            modalBooking.brandSlug;
+          return (
+            <BookingDetailsCardModal
+              booking={modalBooking}
+              brandName={brandName}
+              actorRole="platform_admin"
+              actorEmail={adminEmail}
+              actorName={adminName || adminEmail}
+              statusStyles={ADMIN_STATUS_STYLES}
+              justCreated={detailModalJustCreated}
+              onClose={() => {
+                setDetailModalCode(null);
+                setDetailModalJustCreated(false);
+              }}
+              onEdit={(b) => {
+                setDetailModalCode(null);
+                setEditingBooking(b);
+                setManualModalOpen(true);
+              }}
+              onUpdateStatus={(code, status, slug) =>
+                onUpdateBookingStatus(code, status, slug)
+              }
+              onUpdateBookingWithAudit={(code, patch, auditNote, action) => {
+                onUpdateBookingWithAudit?.(code, patch, auditNote, action);
+              }}
+              onDeleteBooking={onDeleteBooking}
+              onOpenCustomerProfile={(b) => {
+                setDetailModalCode(null);
+                onOpenBrandWorkspace(b.brandSlug);
+              }}
+            />
+          );
+        })()}
     </section>
   );
 }

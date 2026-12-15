@@ -618,13 +618,55 @@ export async function fetchBookingByCodeFromFirebase(
   }
 }
 
+function sanitizeBookingItems(items: BookingRecord['items']) {
+  if (!Array.isArray(items)) return undefined;
+  return items.slice(0, 30).map((it) =>
+    omitUndefined({
+      id: String(it.id || '').slice(0, 80),
+      kind: it.kind === 'product' ? 'product' : 'service',
+      refCode: String(it.refCode || '').slice(0, 40),
+      name: String(it.name || '').slice(0, 140),
+      variantLabel: String(it.variantLabel || '').slice(0, 120),
+      unitPrice: Math.max(0, Number(it.unitPrice) || 0),
+      quantity: Math.min(99, Math.max(1, Number(it.quantity) || 1)),
+      lineTotal: Math.max(0, Number(it.lineTotal) || 0),
+      durationMins:
+        typeof it.durationMins === 'number' && Number.isFinite(it.durationMins)
+          ? Math.min(1440, Math.max(0, it.durationMins))
+          : undefined,
+      unitWeight: it.unitWeight ? String(it.unitWeight).slice(0, 60) : undefined,
+      isCustom: it.isCustom ? true : undefined,
+    })
+  );
+}
+
+function sanitizeChangeNotes(notes: BookingRecord['changeNotes']) {
+  if (!Array.isArray(notes)) return undefined;
+  return notes.slice(0, 50).map((cn) =>
+    omitUndefined({
+      time: String(cn.time || '').slice(0, 60),
+      staff: String(cn.staff || 'Team').slice(0, 160),
+      note: String(cn.note || '').slice(0, 350),
+      action: cn.action ? String(cn.action).slice(0, 60) : undefined,
+      updatedByEmail: cn.updatedByEmail ? String(cn.updatedByEmail).slice(0, 160) : undefined,
+      updatedByRole: cn.updatedByRole ? String(cn.updatedByRole).slice(0, 40) : undefined,
+      updatedAt: cn.updatedAt ? String(cn.updatedAt).slice(0, 64) : undefined,
+    })
+  );
+}
+
 export async function saveBookingToFirebase(record: BookingRecord): Promise<void> {
   const path = `bookings/${record.code}`;
   try {
-    const brandSnap = await getDoc(doc(db, 'brands', record.brandSlug));
+    const cleanSlug = String(record.brandSlug || '').trim().toLowerCase().slice(0, 64);
+    const brandSnap = await getDoc(doc(db, 'brands', cleanSlug));
     const brandOwnerRaw = brandSnap.exists() ? brandSnap.data().ownerUid : undefined;
     const resolvedOwnerUid =
-      brandOwnerRaw !== undefined && brandOwnerRaw !== null ? String(brandOwnerRaw) : undefined;
+      brandOwnerRaw !== undefined && brandOwnerRaw !== null
+        ? String(brandOwnerRaw)
+        : record.ownerUid
+          ? String(record.ownerUid).slice(0, 128)
+          : undefined;
 
     const currentUid = auth.currentUser?.uid;
     const resolvedGuestUid =
@@ -641,33 +683,32 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
       time: String(m.time || '').slice(0, 40),
     }));
 
+    const cleanCode = String(record.code || '').trim().toUpperCase().slice(0, 24);
+    const cleanGuestName = String(record.guestName || 'Guest').trim().slice(0, 100) || 'Guest';
+    const cleanContact = String(record.contact || 'N/A').trim().slice(0, 80) || 'N/A';
+    const cleanItem = String(record.item || 'Booking').trim().slice(0, 400) || 'Booking';
+    const cleanOwnerUid = resolvedOwnerUid ? resolvedOwnerUid.trim().slice(0, 128) || undefined : undefined;
+
     const payload = omitUndefined({
-      code: String(record.code).slice(0, 24),
-      refCode: String(record.refCode || record.code).slice(0, 24),
-      brandSlug: String(record.brandSlug).slice(0, 64),
-      ownerUid: resolvedOwnerUid,
+      code: cleanCode,
+      refCode: cleanCode,
+      brandSlug: cleanSlug,
+      ownerUid: cleanOwnerUid,
       guestUid: resolvedGuestUid,
       guestSessionUid: resolvedGuestSessionUid,
-      guestName: String(record.guestName || 'Guest').slice(0, 100),
-      contact: String(record.contact || '').slice(0, 80),
+      guestName: cleanGuestName,
+      contact: cleanContact,
       countryCode: record.countryCode ? String(record.countryCode).slice(0, 16) : undefined,
+      guestEmail: record.guestEmail ? String(record.guestEmail).trim().slice(0, 160) : undefined,
+      countryGroup: record.countryGroup ? String(record.countryGroup).slice(0, 60) : undefined,
       channel: record.channel,
       reconfirmChannel: record.reconfirmChannel,
+      source: record.source,
+      sourceCode: record.sourceCode ? String(record.sourceCode).trim().slice(0, 64) : undefined,
       mode: record.mode,
       type: record.type,
-      item: String(record.item || 'Booking').slice(0, 400),
-      items: Array.isArray(record.items)
-        ? record.items.slice(0, 30).map((it) => ({
-            id: String(it.id || '').slice(0, 80),
-            kind: it.kind === 'product' ? 'product' : 'service',
-            refCode: String(it.refCode || '').slice(0, 40),
-            name: String(it.name || '').slice(0, 140),
-            variantLabel: String(it.variantLabel || '').slice(0, 120),
-            unitPrice: Math.max(0, Number(it.unitPrice) || 0),
-            quantity: Math.min(99, Math.max(1, Number(it.quantity) || 1)),
-            lineTotal: Math.max(0, Number(it.lineTotal) || 0),
-          }))
-        : undefined,
+      item: cleanItem,
+      items: sanitizeBookingItems(record.items),
       estimatedTotal:
         typeof record.estimatedTotal === 'number' && Number.isFinite(record.estimatedTotal)
           ? Math.max(0, record.estimatedTotal)
@@ -683,6 +724,23 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
       preferences:
         record.preferences !== undefined ? String(record.preferences).slice(0, 400) : undefined,
       datetime: String(record.datetime || '').slice(0, 80),
+      arrivalDate: record.arrivalDate ? String(record.arrivalDate).slice(0, 24) : undefined,
+      arrivalTime: record.arrivalTime ? String(record.arrivalTime).slice(0, 24) : undefined,
+      durationMins:
+        typeof record.durationMins === 'number' && Number.isFinite(record.durationMins)
+          ? Math.min(1440, Math.max(0, record.durationMins))
+          : undefined,
+      seatingArea: record.seatingArea ? String(record.seatingArea).slice(0, 80) : undefined,
+      therapistOrRoom: record.therapistOrRoom
+        ? String(record.therapistOrRoom).slice(0, 100)
+        : undefined,
+      treatmentPreference: record.treatmentPreference
+        ? String(record.treatmentPreference).slice(0, 200)
+        : undefined,
+      fulfillmentMethod: record.fulfillmentMethod
+        ? String(record.fulfillmentMethod).slice(0, 80)
+        : undefined,
+      unitWeight: record.unitWeight ? String(record.unitWeight).slice(0, 60) : undefined,
       address: record.address !== undefined ? String(record.address).slice(0, 240) : undefined,
       total: String(record.total || '0₫').slice(0, 40),
       status: record.status,
@@ -697,14 +755,23 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
       confirmedTimeWindow: record.confirmedTimeWindow
         ? String(record.confirmedTimeWindow).slice(0, 100)
         : undefined,
-      changeNotes: Array.isArray(record.changeNotes) ? record.changeNotes.slice(0, 30) : undefined,
+      thankYouNote: record.thankYouNote ? String(record.thankYouNote).slice(0, 400) : undefined,
+      archived: record.archived !== undefined ? Boolean(record.archived) : undefined,
+      customerKey: record.customerKey ? String(record.customerKey).slice(0, 128) : undefined,
+      createdByEmail: record.createdByEmail
+        ? String(record.createdByEmail).slice(0, 160)
+        : undefined,
+      createdByRole: record.createdByRole
+        ? String(record.createdByRole).slice(0, 40)
+        : undefined,
+      changeNotes: sanitizeChangeNotes(record.changeNotes),
       unreadForStaff: Boolean(record.unreadForStaff),
       messages: cleanMessages,
       attachments: sanitizeAttachmentsList(record.attachments),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    await setDoc(doc(db, 'bookings', record.code), payload);
+    await setDoc(doc(db, 'bookings', cleanCode), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -719,10 +786,49 @@ export async function updateBookingInFirebase(
     const snap = await getDoc(doc(db, 'bookings', code));
     if (!snap.exists()) return;
     const cleanPatch: Record<string, unknown> = {};
+    if (patch.guestName !== undefined) cleanPatch.guestName = String(patch.guestName).slice(0, 100);
+    if (patch.contact !== undefined) cleanPatch.contact = String(patch.contact).slice(0, 80);
+    if (patch.countryCode !== undefined) cleanPatch.countryCode = String(patch.countryCode).slice(0, 16);
+    if (patch.guestEmail !== undefined) cleanPatch.guestEmail = String(patch.guestEmail).slice(0, 160);
+    if (patch.countryGroup !== undefined) cleanPatch.countryGroup = String(patch.countryGroup).slice(0, 60);
+    if (patch.channel !== undefined) cleanPatch.channel = patch.channel;
+    if (patch.reconfirmChannel !== undefined) cleanPatch.reconfirmChannel = patch.reconfirmChannel;
+    if (patch.source !== undefined) cleanPatch.source = patch.source;
+    if (patch.sourceCode !== undefined) cleanPatch.sourceCode = String(patch.sourceCode).slice(0, 64);
+    if (patch.mode !== undefined) cleanPatch.mode = patch.mode;
+    if (patch.type !== undefined) cleanPatch.type = patch.type;
+    if (patch.item !== undefined) cleanPatch.item = String(patch.item).slice(0, 400);
+    if (patch.items !== undefined) cleanPatch.items = sanitizeBookingItems(patch.items) || [];
+    if (patch.estimatedTotal !== undefined && Number.isFinite(patch.estimatedTotal)) {
+      cleanPatch.estimatedTotal = Math.max(0, Number(patch.estimatedTotal));
+    }
+    if (patch.productRefCode !== undefined) cleanPatch.productRefCode = String(patch.productRefCode).slice(0, 40);
+    if (patch.options !== undefined) cleanPatch.options = String(patch.options).slice(0, 300);
+    if (patch.guestCount !== undefined) {
+      cleanPatch.guestCount = Math.min(50, Math.max(1, Number(patch.guestCount) || 1));
+    }
+    if (patch.preferences !== undefined) cleanPatch.preferences = String(patch.preferences).slice(0, 400);
+    if (patch.datetime !== undefined) cleanPatch.datetime = String(patch.datetime).slice(0, 80);
+    if (patch.arrivalDate !== undefined) cleanPatch.arrivalDate = String(patch.arrivalDate).slice(0, 24);
+    if (patch.arrivalTime !== undefined) cleanPatch.arrivalTime = String(patch.arrivalTime).slice(0, 24);
+    if (patch.durationMins !== undefined && Number.isFinite(patch.durationMins)) {
+      cleanPatch.durationMins = Math.min(1440, Math.max(0, Number(patch.durationMins)));
+    }
+    if (patch.seatingArea !== undefined) cleanPatch.seatingArea = String(patch.seatingArea).slice(0, 80);
+    if (patch.therapistOrRoom !== undefined) cleanPatch.therapistOrRoom = String(patch.therapistOrRoom).slice(0, 100);
+    if (patch.treatmentPreference !== undefined) {
+      cleanPatch.treatmentPreference = String(patch.treatmentPreference).slice(0, 200);
+    }
+    if (patch.fulfillmentMethod !== undefined) {
+      cleanPatch.fulfillmentMethod = String(patch.fulfillmentMethod).slice(0, 80);
+    }
+    if (patch.unitWeight !== undefined) cleanPatch.unitWeight = String(patch.unitWeight).slice(0, 60);
+    if (patch.address !== undefined) cleanPatch.address = String(patch.address).slice(0, 240);
+    if (patch.total !== undefined) cleanPatch.total = String(patch.total).slice(0, 40);
     if (patch.status !== undefined) cleanPatch.status = patch.status;
+    if (patch.visits !== undefined) cleanPatch.visits = Math.min(10000, Math.max(1, Number(patch.visits) || 1));
     if (patch.staffNote !== undefined) cleanPatch.staffNote = String(patch.staffNote).slice(0, 500);
     if (patch.unreadForStaff !== undefined) cleanPatch.unreadForStaff = Boolean(patch.unreadForStaff);
-    if (patch.datetime !== undefined) cleanPatch.datetime = String(patch.datetime).slice(0, 80);
     if (patch.assignedStaff !== undefined) {
       cleanPatch.assignedStaff = String(patch.assignedStaff).slice(0, 100);
     }
@@ -732,8 +838,11 @@ export async function updateBookingInFirebase(
     if (patch.confirmedTimeWindow !== undefined) {
       cleanPatch.confirmedTimeWindow = String(patch.confirmedTimeWindow).slice(0, 100);
     }
+    if (patch.thankYouNote !== undefined) cleanPatch.thankYouNote = String(patch.thankYouNote).slice(0, 400);
+    if (patch.archived !== undefined) cleanPatch.archived = Boolean(patch.archived);
+    if (patch.customerKey !== undefined) cleanPatch.customerKey = String(patch.customerKey).slice(0, 128);
     if (patch.changeNotes !== undefined) {
-      cleanPatch.changeNotes = patch.changeNotes.slice(0, 30);
+      cleanPatch.changeNotes = sanitizeChangeNotes(patch.changeNotes) || [];
     }
     if (patch.messages !== undefined) {
       cleanPatch.messages = patch.messages.slice(-100).map((m) => ({
@@ -751,6 +860,15 @@ export async function updateBookingInFirebase(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteBookingFromFirebase(code: string): Promise<void> {
+  const path = `bookings/${code}`;
+  try {
+    await deleteDoc(doc(db, 'bookings', code));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

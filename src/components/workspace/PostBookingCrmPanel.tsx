@@ -1,34 +1,46 @@
 import { useEffect, useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 import {
+  Archive,
   ArrowLeft,
   CalendarClock,
+  Camera,
   Check,
   Copy,
+  Edit3,
   ExternalLink,
+  Globe,
+  Mail,
   MessageCircle,
   Paperclip,
   Phone,
   Printer,
   Send,
+  ShieldAlert,
   Star,
+  Tag,
+  Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
 import {
-  buildFrontDeskSummaryText,
+  buildBookingCardShareText,
+  buildBookingReconfirmQrUrl,
+  buildBrandReviewUrl,
+  buildDefaultThankYouNote,
   buildTelUrl,
-  buildVendorSummaryText,
   buildWhatsAppReconfirmUrl,
+  createAuditChangeNote,
   deriveFulfillmentBadge,
   formatReconfirmChannelLabel,
+  formatVndAmount,
   isServiceBookingRecord,
   splitBookingDateTime,
 } from '../../services/bookingService';
-import { buildPublicBrandUrl, nowTime } from '../../services/hvslotStore';
 import type {
-  BookingChangeNote,
   BookingRecord,
   BookingStatus,
+  BrandTeamRole,
   BusinessProfile,
 } from '../../types/hvslot';
 
@@ -39,26 +51,39 @@ interface PostBookingCrmPanelProps {
   backLabel?: string;
   statusOptions?: BookingStatus[];
   statusStyles: Record<BookingStatus, string>;
+  actorRole?: BrandTeamRole | 'platform_admin';
+  actorEmail?: string;
+  actorName?: string;
   onClose: () => void;
   onUpdateStatus: (code: string, status: BookingStatus) => void;
   onUpdateBookingDetails: (code: string, patch: Partial<BookingRecord>) => void;
   onSaveStaffNote: (code: string, note: string) => void;
   onSendStaffReply: (code: string, text: string) => void;
+  onEditBooking?: (booking: BookingRecord) => void;
+  onOpenFullCardModal?: (booking: BookingRecord) => void;
+  onOpenCustomerProfile?: (booking: BookingRecord) => void;
+  onDeleteBooking?: (code: string, brandSlug: string) => Promise<void> | void;
 }
 
 const SERVICE_CARD_STATUSES: BookingStatus[] = [
+  'New',
   'Pending',
   'Confirmed',
-  'Completed',
-  'Cancelled',
+  'Reconfirmed',
   'Rescheduled',
+  'Completed',
+  'No-Show',
+  'Cancelled',
 ];
 
 const PREORDER_CARD_STATUSES: BookingStatus[] = [
+  'New',
   'Pending',
   'Confirmed',
+  'In Progress / Packed',
   'Packed / Ready',
   'Shipped',
+  'Completed / Delivered',
   'Completed',
   'Cancelled',
 ];
@@ -70,17 +95,26 @@ export function PostBookingCrmPanel({
   backLabel,
   statusOptions,
   statusStyles,
+  actorRole = 'primary_owner',
+  actorEmail = '',
+  actorName = '',
   onClose,
   onUpdateStatus,
   onUpdateBookingDetails,
   onSaveStaffNote,
   onSendStaffReply,
+  onEditBooking,
+  onOpenFullCardModal,
+  onOpenCustomerProfile,
+  onDeleteBooking,
 }: PostBookingCrmPanelProps) {
   const variant: 'service' | 'preorder' =
     crmVariant || (isServiceBookingRecord(booking) ? 'service' : 'preorder');
   const isService = variant === 'service';
   const resolvedBackLabel =
     backLabel || (isService ? 'Back to Bookings' : 'Back to Pre-Orders');
+  const canArchive = actorRole !== 'staff';
+  const canDelete = actorRole === 'platform_admin' && Boolean(onDeleteBooking);
 
   const baseStatusList = statusOptions
     ? statusOptions
@@ -96,7 +130,7 @@ export function PostBookingCrmPanel({
 
   const [assignedStaff, setAssignedStaff] = useState(booking.assignedStaff || '');
   const [assignedStation, setAssignedStation] = useState(
-    booking.assignedStationOrTable || ''
+    booking.assignedStationOrTable || booking.therapistOrRoom || ''
   );
   const [confirmedWindow, setConfirmedWindow] = useState(
     booking.confirmedTimeWindow || ''
@@ -110,29 +144,29 @@ export function PostBookingCrmPanel({
   const [replyText, setReplyText] = useState('');
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [copiedReviewLink, setCopiedReviewLink] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     setStaffNote(booking.staffNote || '');
     setAssignedStaff(booking.assignedStaff || '');
-    setAssignedStation(booking.assignedStationOrTable || '');
+    setAssignedStation(booking.assignedStationOrTable || booking.therapistOrRoom || '');
     setConfirmedWindow(booking.confirmedTimeWindow || '');
     setRescheduleDatetime(booking.datetime || '');
     setRescheduleReason('');
-  }, [booking.code]);
+    setConfirmDeleteOpen(false);
+  }, [booking.code, booking.assignedStaff, booking.assignedStationOrTable, booking.therapistOrRoom, booking.confirmedTimeWindow, booking.datetime, booking.staffNote]);
 
   const channelLabel = formatReconfirmChannelLabel(booking.reconfirmChannel);
   const { dateLabel, timeLabel } = splitBookingDateTime(booking.datetime);
-  const summaryText = isService
-    ? buildFrontDeskSummaryText({
-        businessName: business.businessName,
-        brandSlug: business.brand,
-        booking,
-      })
-    : buildVendorSummaryText({
-        businessName: business.businessName,
-        brandSlug: business.brand,
-        booking,
-      });
+  const displayDate = booking.arrivalDate || dateLabel;
+  const displayTime = booking.arrivalTime || timeLabel;
+
+  const summaryText = buildBookingCardShareText({
+    businessName: business.businessName,
+    brandSlug: business.brand,
+    booking,
+  });
 
   const reconfirmMessage = `Hello ${booking.guestName}, ${business.businessName} received your ${
     isService ? 'service booking' : 'pre-order'
@@ -142,14 +176,18 @@ export function PostBookingCrmPanel({
       ? buildTelUrl(booking.contact)
       : buildWhatsAppReconfirmUrl(booking.contact, reconfirmMessage);
 
-  const publicUrl = buildPublicBrandUrl(business.brand);
-  const reviewInviteUrl = `${publicUrl}?review=${encodeURIComponent(booking.code)}`;
+  const reconfirmQrUrl = buildBookingReconfirmQrUrl(business.brand, booking.code);
+  const reviewUrl = buildBrandReviewUrl(business.brand, booking.code);
+  const thankYouNote =
+    booking.thankYouNote?.trim() || buildDefaultThankYouNote(business.businessName);
 
   const assignedStaffDisplay =
-    [booking.assignedStaff, booking.assignedStationOrTable].filter(Boolean).join(' • ') ||
-    'Unassigned';
+    [booking.assignedStaff, booking.therapistOrRoom || booking.assignedStationOrTable]
+      .filter(Boolean)
+      .join(' • ') || 'Unassigned';
   const serviceDisplayText = [
     booking.item,
+    booking.durationMins ? `${booking.durationMins} min` : '',
     booking.guestCount && booking.guestCount > 0 && !/guest/i.test(booking.item)
       ? `${booking.guestCount} Guest${booking.guestCount > 1 ? 's' : ''}`
       : '',
@@ -158,6 +196,8 @@ export function PostBookingCrmPanel({
     .filter(Boolean)
     .join(' • ');
   const serviceRemindersText = [
+    booking.treatmentPreference,
+    booking.seatingArea ? `Seating: ${booking.seatingArea}` : '',
     booking.preferences,
     booking.staffNote,
     'Pay on Arrival • Zero Deposit',
@@ -165,8 +205,13 @@ export function PostBookingCrmPanel({
     .filter(Boolean)
     .join(' • ');
   const vendorPackingReminders =
-    [booking.preferences, booking.staffNote].filter(Boolean).join(' • ') ||
-    'Verify batch SKU & packing slip prior to dispatch';
+    [
+      booking.unitWeight ? `Unit: ${booking.unitWeight}` : '',
+      booking.preferences,
+      booking.staffNote,
+    ]
+      .filter(Boolean)
+      .join(' • ') || 'Verify batch SKU & packing slip prior to dispatch';
 
   const handleSaveStaffNote = () => {
     onSaveStaffNote(booking.code, staffNote.trim());
@@ -175,10 +220,18 @@ export function PostBookingCrmPanel({
   };
 
   const handleSaveAssignment = () => {
+    const entry = createAuditChangeNote({
+      note: `Updated assignment: ${[assignedStaff.trim(), assignedStation.trim(), confirmedWindow.trim()].filter(Boolean).join(' · ') || 'Cleared'}`,
+      action: 'assignment_updated',
+      updatedByEmail: actorEmail || actorName || business.businessName,
+      updatedByRole: actorRole,
+    });
     onUpdateBookingDetails(booking.code, {
       assignedStaff: assignedStaff.trim(),
       assignedStationOrTable: assignedStation.trim(),
+      therapistOrRoom: assignedStation.trim() || undefined,
       confirmedTimeWindow: confirmedWindow.trim(),
+      changeNotes: [entry, ...(booking.changeNotes || [])],
     });
     setAssignSaved(true);
     setTimeout(() => setAssignSaved(false), 2000);
@@ -189,11 +242,12 @@ export function PostBookingCrmPanel({
     if (!cleanDt) return;
     const noteText =
       rescheduleReason.trim() || `Rescheduled time window to ${cleanDt}`;
-    const newEntry: BookingChangeNote = {
-      time: `${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} · ${nowTime()}`,
-      staff: business.businessName,
+    const newEntry = createAuditChangeNote({
       note: noteText,
-    };
+      action: 'rescheduled',
+      updatedByEmail: actorEmail || actorName || business.businessName,
+      updatedByRole: actorRole,
+    });
     const nextNotes = [newEntry, ...(booking.changeNotes || [])];
     onUpdateBookingDetails(booking.code, {
       datetime: cleanDt,
@@ -202,6 +256,31 @@ export function PostBookingCrmPanel({
     setRescheduleReason('');
     setRescheduleSaved(true);
     setTimeout(() => setRescheduleSaved(false), 2200);
+  };
+
+  const handleArchiveToggle = () => {
+    const nextArchived = !booking.archived;
+    const newEntry = createAuditChangeNote({
+      note: nextArchived ? 'Archived record' : 'Restored record from archive',
+      action: nextArchived ? 'archived' : 'restored',
+      updatedByEmail: actorEmail || actorName || business.businessName,
+      updatedByRole: actorRole,
+    });
+    onUpdateBookingDetails(booking.code, {
+      archived: nextArchived,
+      changeNotes: [newEntry, ...(booking.changeNotes || [])],
+    });
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!onDeleteBooking) return;
+    setDeleting(true);
+    try {
+      await onDeleteBooking(booking.code, booking.brandSlug);
+      onClose();
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const handleCopyText = async (val: string, kind: 'summary' | 'review') => {
@@ -220,7 +299,7 @@ export function PostBookingCrmPanel({
   };
 
   const handleReconfirmTrigger = () => {
-    if (booking.status === 'Pending' || booking.status === 'lead') {
+    if (booking.status === 'New' || booking.status === 'Pending' || booking.status === 'lead') {
       onUpdateStatus(booking.code, 'Confirmed');
     }
   };
@@ -234,8 +313,8 @@ export function PostBookingCrmPanel({
 
   return (
     <div className="bg-white rounded-2xl border border-[#E2C98F] overflow-hidden flex flex-col shadow-xs pb-6 lg:pb-0">
-      {/* Top Bar: Back Button + Close */}
-      <div className="no-print px-4 pt-3 pb-2 bg-[#FAF8F5] border-b border-[#E5E2DC] flex items-center justify-between gap-2">
+      {/* Top Bar: Back Button + Edit + Screenshot View + Close */}
+      <div className="no-print px-4 pt-3 pb-2 bg-[#FAF8F5] border-b border-[#E5E2DC] flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           onClick={onClose}
@@ -245,34 +324,93 @@ export function PostBookingCrmPanel({
           <span>{resolvedBackLabel}</span>
         </button>
 
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close card details"
-          className="w-8 h-8 rounded-lg bg-white border border-[#E5E2DC] text-[#2E1F14] flex items-center justify-center hover:bg-cream shrink-0"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          {onEditBooking && (
+            <button
+              type="button"
+              onClick={() => onEditBooking(booking)}
+              className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-xl bg-white border border-[#E2C98F] hover:border-[#C89D44] text-xs font-bold text-[#2E1F14]"
+            >
+              <Edit3 className="w-3.5 h-3.5 text-[#C89D44]" />
+              <span>{actorRole === 'staff' ? 'Update Slot' : 'Edit'}</span>
+            </button>
+          )}
+          {onOpenFullCardModal && (
+            <button
+              type="button"
+              onClick={() => onOpenFullCardModal(booking)}
+              className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-xl bg-sunburst text-xs font-bold text-[#2E1F14]"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>QR Card</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close card details"
+            className="w-8 h-8 rounded-lg bg-white border border-[#E5E2DC] text-[#2E1F14] flex items-center justify-center hover:bg-cream shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       {/* Card Identity Header */}
-      <div className="no-print px-4 py-3 bg-[#FAF8F5]/75 border-b border-[#E5E2DC]">
+      <div className="no-print px-4 py-3 bg-[#FAF8F5]/75 border-b border-[#E5E2DC] space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono font-bold text-base text-[#2E1F14]">
             {booking.code}
           </span>
           <span
-            className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${statusStyles[booking.status]}`}
+            className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${statusStyles[booking.status] || 'bg-cream text-espresso border-champagne'}`}
           >
             {booking.status === 'lead' ? 'Quote' : booking.status}
           </span>
+          {booking.archived && (
+            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-espresso/10 text-slate">
+              Archived
+            </span>
+          )}
           <span className="text-xs font-semibold text-[#C89D44] tabular-nums">
             {booking.visits} {isService ? 'visits' : 'orders'}
           </span>
+          {booking.source && (
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-[#F6EBD2] text-[#2E1F14]">
+              <Tag className="w-2.5 h-2.5 text-[#C89D44]" />
+              {booking.source}
+            </span>
+          )}
+          {booking.sourceCode && (
+            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-[#2E1F14] text-[#FFD166]">
+              Partner: {booking.sourceCode}
+            </span>
+          )}
         </div>
-        <div className="text-xs text-slate mt-1">
-          <strong className="text-[#2E1F14]">{booking.guestName}</strong> • {booking.contact} •{' '}
-          {isService ? 'Service Booking' : 'Pre-Order'}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate">
+          {onOpenCustomerProfile ? (
+            <button
+              type="button"
+              onClick={() => onOpenCustomerProfile(booking)}
+              className="font-bold text-[#2E1F14] hover:text-[#C89D44] underline decoration-[#C89D44]/60 underline-offset-2 inline-flex items-center gap-1"
+            >
+              <span>{booking.guestName}</span>
+              <ExternalLink className="w-3 h-3 text-[#C89D44]" />
+            </button>
+          ) : (
+            <strong className="text-[#2E1F14]">{booking.guestName}</strong>
+          )}
+          <span>• {booking.contact}</span>
+          {booking.guestEmail && (
+            <span className="inline-flex items-center gap-1">
+              • <Mail className="w-3 h-3 text-[#C89D44]" /> {booking.guestEmail}
+            </span>
+          )}
+          {booking.countryGroup && (
+            <span className="inline-flex items-center gap-1">
+              • <Globe className="w-3 h-3 text-[#C89D44]" /> {booking.countryGroup}
+            </span>
+          )}
         </div>
       </div>
 
@@ -319,7 +457,7 @@ export function PostBookingCrmPanel({
                   : `PRE-ORDER RECEIPT • ${business.businessName.toUpperCase()}`}
               </div>
               <div className="font-mono text-xs font-bold text-[#2E1F14] mt-0.5">
-                {booking.code} • {dateLabel} • {timeLabel}
+                {booking.code} • {displayDate} • {displayTime}
               </div>
             </div>
             <div className="text-right tabular-nums shrink-0">
@@ -332,12 +470,37 @@ export function PostBookingCrmPanel({
             </div>
           </div>
 
+          {/* Itemized Line Items Table if present */}
+          {booking.items && booking.items.length > 0 && (
+            <div className="rounded-lg border border-[#E2C98F]/70 bg-white divide-y divide-[#E2C98F]/35 text-xs">
+              {booking.items.map((row, idx) => (
+                <div
+                  key={`${row.id}-${idx}`}
+                  className="px-3 py-1.5 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <span className="font-bold text-[#2E1F14]">{row.name}</span>
+                    {row.durationMins ? (
+                      <span className="text-[11px] text-slate"> ({row.durationMins} min)</span>
+                    ) : null}
+                    <span className="font-bold text-[#C89D44]"> × {row.quantity}</span>
+                  </div>
+                  <span className="font-semibold text-[#2E1F14] tabular-nums shrink-0">
+                    {formatVndAmount(row.lineTotal || row.unitPrice * row.quantity)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
           {isService ? (
             <div className="text-xs text-[#2E1F14] space-y-2">
-              <div>
-                <span className="text-slate font-medium">Services:</span>{' '}
-                <strong className="text-[#2E1F14]">{serviceDisplayText}</strong>
-              </div>
+              {(!booking.items || booking.items.length === 0) && (
+                <div>
+                  <span className="text-slate font-medium">Services:</span>{' '}
+                  <strong className="text-[#2E1F14]">{serviceDisplayText}</strong>
+                </div>
+              )}
               <div>
                 <span className="text-slate font-medium">Staff / Room / Table:</span>{' '}
                 <strong className="text-[#2E1F14]">{assignedStaffDisplay}</strong>
@@ -357,10 +520,12 @@ export function PostBookingCrmPanel({
             </div>
           ) : (
             <div className="text-xs text-[#2E1F14] space-y-2">
-              <div>
-                <span className="text-slate font-medium">Item:</span>{' '}
-                <strong className="text-[#2E1F14]">{booking.item}</strong>
-              </div>
+              {(!booking.items || booking.items.length === 0) && (
+                <div>
+                  <span className="text-slate font-medium">Item:</span>{' '}
+                  <strong className="text-[#2E1F14]">{booking.item}</strong>
+                </div>
+              )}
               {booking.productRefCode && (
                 <div className="flex items-center gap-1.5">
                   <span className="text-slate font-medium">Product Ref:</span>
@@ -401,6 +566,49 @@ export function PostBookingCrmPanel({
             </div>
           )}
 
+          {/* Embedded Scannable Reconfirm QR Code + Default Brand Review Link + Thank You Note */}
+          <div className="rounded-xl border border-[#E2C98F] bg-white p-3 flex flex-col sm:flex-row items-center gap-3">
+            <div className="p-2 bg-white rounded-xl border border-[#E2C98F] shrink-0">
+              <QRCodeSVG
+                value={reconfirmQrUrl}
+                size={96}
+                level="M"
+                fgColor="#2E1F14"
+                bgColor="#FFFFFF"
+              />
+            </div>
+            <div className="min-w-0 flex-1 text-center sm:text-left space-y-1">
+              <div className="text-[11px] font-bold text-[#2E1F14]">
+                Reconfirm Booking QR &amp; Review Link
+              </div>
+              <div className="text-[11px]">
+                <span className="text-slate font-semibold">QR Booking: </span>
+                <a
+                  href={reconfirmQrUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-mono font-bold text-[#2E1F14] hover:underline break-all inline-flex items-center gap-1"
+                >
+                  <span>{reconfirmQrUrl}</span>
+                  <ExternalLink className="w-3 h-3 shrink-0" />
+                </a>
+              </div>
+              <div className="text-[11px]">
+                <span className="text-slate font-semibold">Review: </span>
+                <a
+                  href={reviewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-mono font-bold text-[#C89D44] hover:underline break-all inline-flex items-center gap-1"
+                >
+                  <span>{reviewUrl}</span>
+                  <ExternalLink className="w-3 h-3 shrink-0" />
+                </a>
+              </div>
+              <p className="text-[11px] text-slate italic leading-snug">“{thankYouNote}”</p>
+            </div>
+          </div>
+
           {/* Share & Copy Actions */}
           <div className="no-print flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-[#E2C98F]/60">
             <button
@@ -411,35 +619,27 @@ export function PostBookingCrmPanel({
               {copiedSummary ? (
                 <>
                   <Check className="w-3 h-3 text-[#2E1F14]" />
-                  <span>{isService ? 'Front-Desk Copied' : 'Vendor Summary Copied'}</span>
+                  <span>Booking Card Copied</span>
                 </>
               ) : (
                 <>
                   <Copy className="w-3 h-3 text-[#2E1F14]" />
-                  <span>{isService ? 'Copy Front-Desk Summary' : 'Copy Vendor Summary'}</span>
+                  <span>Copy Booking Card</span>
                 </>
               )}
-            </button>
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="px-2.5 min-h-[34px] rounded-lg bg-white border border-[#E2C98F] hover:border-[#C89D44] text-[11px] font-bold text-[#2E1F14] inline-flex items-center gap-1"
-            >
-              <Printer className="w-3 h-3 text-[#C89D44]" />
-              <span>Print / PDF</span>
             </button>
             <a
               href={buildWhatsAppReconfirmUrl(booking.contact, summaryText)}
               target="_blank"
               rel="noopener noreferrer"
-              className="px-2.5 min-h-[34px] rounded-lg bg-white border border-[#E2C98F] hover:border-[#C89D44] text-[11px] font-bold text-[#2E1F14] inline-flex items-center gap-1"
+              className="px-2.5 min-h-[34px] rounded-lg bg-[#2E1F14] text-sunburst text-[11px] font-bold inline-flex items-center gap-1 hover:opacity-95"
             >
-              <Send className="w-3 h-3 text-[#C89D44]" />
+              <Send className="w-3 h-3" />
               <span>Send WhatsApp</span>
             </a>
             <button
               type="button"
-              onClick={() => void handleCopyText(reviewInviteUrl, 'review')}
+              onClick={() => void handleCopyText(reviewUrl, 'review')}
               className="px-2.5 min-h-[34px] rounded-lg bg-white border border-[#E2C98F] hover:border-[#C89D44] text-[11px] font-bold text-[#2E1F14] inline-flex items-center gap-1"
             >
               {copiedReviewLink ? (
@@ -450,9 +650,17 @@ export function PostBookingCrmPanel({
               ) : (
                 <>
                   <Star className="w-3 h-3 text-[#C89D44]" />
-                  <span>Copy Review Invite</span>
+                  <span>Copy Review Link</span>
                 </>
               )}
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="px-2.5 min-h-[34px] rounded-lg bg-white border border-[#E2C98F] hover:border-[#C89D44] text-[11px] font-bold text-[#2E1F14] inline-flex items-center gap-1"
+            >
+              <Printer className="w-3 h-3 text-[#C89D44]" />
+              <span>Print / PDF</span>
             </button>
           </div>
         </div>
@@ -501,15 +709,15 @@ export function PostBookingCrmPanel({
           </div>
         </div>
 
-        {/* Reschedule & Timestamped Change Notes */}
+        {/* Reschedule & Timestamped Audit Change Notes */}
         <div className="no-print rounded-xl border border-champagne/40 bg-cream/45 p-3 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold text-espresso inline-flex items-center gap-1.5">
               <CalendarClock className="w-3.5 h-3.5 text-champagne" />
               <span>
                 {isService
-                  ? 'Reschedule & Change Notes'
-                  : 'Update Dispatch Window & Change Notes'}
+                  ? 'Reschedule & Audit Change Notes'
+                  : 'Update Dispatch Window & Audit Notes'}
               </span>
             </span>
             <button
@@ -525,23 +733,36 @@ export function PostBookingCrmPanel({
               type="text"
               value={rescheduleDatetime}
               onChange={(e) => setRescheduleDatetime(e.target.value)}
-              placeholder={isService ? 'e.g., Sun 14 Dec · 16:00' : 'e.g., Sun 14 Dec · 14:00–17:00'}
+              placeholder={isService ? 'e.g., 2026-12-20 · 16:00' : 'e.g., 2026-12-20 · 14:00'}
               className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
             />
             <input
               type="text"
               value={rescheduleReason}
               onChange={(e) => setRescheduleReason(e.target.value)}
-              placeholder="Reason or note (logged with timestamp)"
+              placeholder="Reason or note (logged with actor & timestamp)"
               className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
             />
           </div>
           {booking.changeNotes && booking.changeNotes.length > 0 && (
-            <div className="space-y-1 pt-1">
-              {booking.changeNotes.slice(0, 4).map((cn, i) => (
-                <div key={`${cn.time}-${i}`} className="text-[11px] text-slate flex gap-2">
-                  <span className="font-mono text-champagne shrink-0">{cn.time}</span>
-                  <span className="text-espresso">{cn.note}</span>
+            <div className="space-y-1.5 pt-1 max-h-40 overflow-y-auto">
+              {booking.changeNotes.slice(0, 8).map((cn, i) => (
+                <div
+                  key={`${cn.updatedAt || cn.time}-${i}`}
+                  className="text-[11px] bg-white rounded-lg border border-champagne/30 px-2.5 py-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[10px]">
+                    <span className="font-bold text-espresso">
+                      {cn.staff || cn.updatedByEmail || 'Team'}
+                      {cn.updatedByRole ? (
+                        <span className="ml-1 px-1.5 py-0.2 rounded bg-cream text-champagne uppercase">
+                          {cn.updatedByRole.replace('_', ' ')}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="font-mono text-slate shrink-0">{cn.time}</span>
+                  </div>
+                  <div className="text-espresso mt-0.5">{cn.note}</div>
                 </div>
               ))}
             </div>
@@ -667,7 +888,59 @@ export function PostBookingCrmPanel({
             </button>
           </div>
         </div>
+
+        {/* Role-Gated Archive / Root Admin Delete Footer */}
+        {(canArchive || canDelete) && (
+          <div className="no-print pt-3 border-t border-champagne/30 flex flex-wrap items-center justify-between gap-2">
+            {canArchive && (
+              <button
+                type="button"
+                onClick={handleArchiveToggle}
+                className="h-9 px-3 rounded-xl bg-cream border border-champagne/45 text-xs font-bold text-slate hover:text-espresso inline-flex items-center gap-1.5"
+              >
+                <Archive className="w-3.5 h-3.5" />
+                <span>{booking.archived ? 'Restore Record' : 'Archive Record'}</span>
+              </button>
+            )}
+            {canDelete && !confirmDeleteOpen && (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteOpen(true)}
+                className="h-9 px-3 rounded-xl bg-white border border-red-300 text-xs font-bold text-red-700 hover:bg-red-50 inline-flex items-center gap-1.5 ml-auto"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete (Root Admin)</span>
+              </button>
+            )}
+            {canDelete && confirmDeleteOpen && (
+              <div className="w-full rounded-xl bg-red-50 border border-red-300 p-2.5 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-red-900 inline-flex items-center gap-1.5">
+                  <ShieldAlert className="w-4 h-4 shrink-0" />
+                  Permanently delete {booking.code}?
+                </span>
+                <div className="flex items-center gap-2 ml-auto">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteOpen(false)}
+                    className="px-3 h-8 rounded-lg bg-white border border-red-200 text-xs font-bold text-espresso"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => void handleDeleteConfirm()}
+                    className="px-3 h-8 rounded-lg bg-red-700 text-white text-xs font-bold disabled:opacity-60"
+                  >
+                    {deleting ? 'Deleting...' : 'Confirm Delete'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
 }
+

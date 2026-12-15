@@ -5,6 +5,50 @@ import type {
   BusinessProfile,
 } from '../types/hvslot';
 
+export interface BrandModeCapabilities {
+  supportsBooking: boolean;
+  supportsPreorder: boolean;
+  supportsInquiry: boolean;
+  supportsBoth: boolean;
+  defaultRecordMode: 'booking' | 'preorder';
+}
+
+/**
+ * Single source of truth for whether a brand supports Service Booking,
+ * Physical Pre-Order, or both based strictly on its enabledModes configuration.
+ */
+export function getBrandModeCapabilities(
+  brandDoc?: Pick<BrandDocument, 'enabledModes' | 'category' | 'services' | 'products'> | null
+): BrandModeCapabilities {
+  const modes = Array.isArray(brandDoc?.enabledModes) ? brandDoc.enabledModes : [];
+  const hasBookingMode = modes.includes('booking');
+  const hasPreorderMode = modes.includes('preorder');
+  const supportsInquiry = modes.includes('inquiry');
+
+  if (hasBookingMode || hasPreorderMode) {
+    return {
+      supportsBooking: hasBookingMode,
+      supportsPreorder: hasPreorderMode,
+      supportsInquiry,
+      supportsBoth: hasBookingMode && hasPreorderMode,
+      defaultRecordMode: hasBookingMode ? 'booking' : 'preorder',
+    };
+  }
+
+  const isPhysicalGoods = brandDoc?.category === 'Physical Goods / Pre-Order';
+  const hasProducts = (brandDoc?.products?.length || 0) > 0;
+  const hasServices = (brandDoc?.services?.length || 0) > 0;
+  const fallbackPreorder = isPhysicalGoods || (hasProducts && !hasServices);
+  const fallbackBooking = !fallbackPreorder;
+  return {
+    supportsBooking: fallbackBooking,
+    supportsPreorder: fallbackPreorder,
+    supportsInquiry,
+    supportsBoth: false,
+    defaultRecordMode: fallbackBooking ? 'booking' : 'preorder',
+  };
+}
+
 export const HVSLOT_THEME_TOKENS = {
   primaryHex: '#4A3525',
   accentHex: '#C89D44',
@@ -516,7 +560,7 @@ export function buildDefaultBrandDocument(profile: BusinessProfile): BrandDocume
   const isPhysicalGoods = profile.category === 'Physical Goods / Pre-Order';
   const enabledModes: BrandDocument['enabledModes'] =
     profile.enabledModes ||
-    (isPhysicalGoods ? ['preorder', 'inquiry'] : ['booking', 'preorder', 'inquiry']);
+    (isPhysicalGoods ? ['preorder', 'inquiry'] : ['booking', 'inquiry']);
 
   return {
     brandSlug: cleanSlug,

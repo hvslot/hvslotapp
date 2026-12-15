@@ -228,3 +228,189 @@ export function buildTelUrl(phoneRaw: string): string {
   const cleaned = phoneRaw.replace(/[^0-9+]/g, '');
   return `tel:${cleaned}`;
 }
+
+export const BOOKING_SOURCE_OPTIONS = [
+  'Direct Web',
+  'WhatsApp Chat',
+  'Zalo',
+  'Phone Call',
+  'Walk-In',
+  'Website Inquiry Form',
+  'Business Partner / OTA',
+  'Social Media',
+  'Other',
+] as const;
+
+export const COUNTRY_GROUP_OPTIONS = [
+  'Asian (Vietnam)',
+  'Asian (Korea)',
+  'Asian (Japan)',
+  'Asian (Other)',
+  'Europe',
+  'Americas',
+  'Australia / NZ',
+  'Other',
+] as const;
+
+export const PHONE_COUNTRY_CODES = [
+  { code: '+84', label: '+84 (VN)' },
+  { code: '+82', label: '+82 (KR)' },
+  { code: '+81', label: '+81 (JP)' },
+  { code: '+1', label: '+1 (US/CA)' },
+  { code: '+65', label: '+65 (SG)' },
+  { code: '+61', label: '+61 (AU)' },
+  { code: '+44', label: '+44 (UK)' },
+  { code: '+33', label: '+33 (FR)' },
+  { code: '+49', label: '+49 (DE)' },
+  { code: '+66', label: '+66 (TH)' },
+  { code: '+86', label: '+86 (CN)' },
+] as const;
+
+export const TIME_SLOTS_24H: string[] = Array.from({ length: 48 }, (_, idx) => {
+  const hh = String(Math.floor(idx / 2)).padStart(2, '0');
+  const mm = idx % 2 === 0 ? '00' : '30';
+  return `${hh}:${mm}`;
+});
+
+export function detectAdaptiveCategory(
+  categoryRaw?: string,
+  brandSlug?: string,
+  mode?: 'booking' | 'preorder' | 'inquiry'
+): 'spa_wellness' | 'restaurant_dining' | 'retail_preorder' | 'clinic_consulting' {
+  if (mode === 'preorder') return 'retail_preorder';
+  const blob = `${categoryRaw || ''} ${brandSlug || ''}`.toLowerCase();
+  if (blob.includes('spa') || blob.includes('wellness') || blob.includes('massage') || blob.includes('rosie')) {
+    return 'spa_wellness';
+  }
+  if (blob.includes('restaurant') || blob.includes('cafe') || blob.includes('dining') || blob.includes('bistro') || blob.includes('food')) {
+    return 'restaurant_dining';
+  }
+  if (
+    mode !== 'booking' &&
+    (blob.includes('physical') ||
+      blob.includes('pre-order') ||
+      blob.includes('retail') ||
+      blob.includes('goods') ||
+      blob.includes('henryvoselects'))
+  ) {
+    return 'retail_preorder';
+  }
+  return 'clinic_consulting';
+}
+
+export function formatVndAmount(amount: number): string {
+  const safe = Math.max(0, Math.round(Number(amount) || 0));
+  return `${safe.toLocaleString('en-US')}₫`;
+}
+
+export function parseMoneyNumber(raw?: string): number {
+  if (!raw) return 0;
+  const digits = String(raw).replace(/[^0-9]/g, '');
+  if (!digits) return 0;
+  const parsed = Number(digits);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function buildDefaultThankYouNote(businessName: string): string {
+  const cleanName = (businessName || 'our team').trim();
+  return `Thank you for your reservation with ${cleanName}! We look forward to welcoming you. Scan the QR code below to reconfirm or track your reservation.`;
+}
+
+export function buildBookingReconfirmQrUrl(brandSlug: string, bookingCode: string): string {
+  const cleanSlug = (brandSlug || '').trim().toLowerCase();
+  const cleanCode = (bookingCode || '').trim().toUpperCase();
+  return `https://${cleanSlug}.hvslot.com/?code=${encodeURIComponent(cleanCode)}`;
+}
+
+export function buildBrandReviewUrl(brandSlug: string, bookingCode: string): string {
+  const cleanSlug = (brandSlug || '').trim().toLowerCase();
+  const cleanCode = (bookingCode || '').trim().toUpperCase();
+  return `https://${cleanSlug}.hvslot.com/?review=${encodeURIComponent(cleanCode)}`;
+}
+
+export function buildReviewQrUrl(brandSlug: string, bookingCode: string): string {
+  return buildBookingReconfirmQrUrl(brandSlug, bookingCode);
+}
+
+export function buildPreviewAwareReviewUrl(brandSlug: string, bookingCode: string): string {
+  return buildBrandReviewUrl(brandSlug, bookingCode);
+}
+
+export function createAuditChangeNote(params: {
+  action: string;
+  note: string;
+  updatedByEmail: string;
+  updatedByRole: string;
+}): {
+  time: string;
+  staff: string;
+  note: string;
+  action: string;
+  updatedByEmail: string;
+  updatedByRole: string;
+  updatedAt: string;
+} {
+  const now = new Date();
+  const mon = now.toLocaleString('en-US', { month: 'short' });
+  const day = String(now.getDate()).padStart(2, '0');
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  return {
+    time: `${mon} ${day} · ${hh}:${mm}`,
+    staff: params.updatedByEmail || params.updatedByRole || 'Team',
+    note: params.note.trim().slice(0, 320),
+    action: params.action.slice(0, 60),
+    updatedByEmail: (params.updatedByEmail || '').slice(0, 160),
+    updatedByRole: (params.updatedByRole || 'staff').slice(0, 40),
+    updatedAt: now.toISOString(),
+  };
+}
+
+export function buildBookingCardShareText(params: {
+  businessName: string;
+  brandSlug: string;
+  booking: BookingRecord;
+}): string {
+  const { businessName, brandSlug, booking } = params;
+  const isService = isServiceBookingRecord(booking);
+  const reconfirmUrl = buildBookingReconfirmQrUrl(brandSlug, booking.code);
+  const reviewUrl = buildBrandReviewUrl(brandSlug, booking.code);
+  const thankYou = booking.thankYouNote || buildDefaultThankYouNote(businessName);
+  const { dateLabel, timeLabel } = splitBookingDateTime(booking.datetime);
+  const itemsLines =
+    booking.items && booking.items.length > 0
+      ? booking.items.map(
+          (it) =>
+            `  • ${it.name}${it.variantLabel ? ` (${it.variantLabel})` : ''} × ${it.quantity} — ${formatVndAmount(it.lineTotal)}`
+        )
+      : [`  • ${booking.item} — ${booking.total}`];
+
+  return [
+    `${isService ? 'BOOKING CONFIRMATION' : 'PRE-ORDER CONFIRMATION'} • ${businessName.toUpperCase()}`,
+    `Master Ref: ${booking.code}${booking.sourceCode ? ` | Partner Ref: ${booking.sourceCode}` : ''}`,
+    `Status: ${booking.status}`,
+    `Guest: ${booking.guestName} (${booking.contact})`,
+    booking.guestEmail ? `Email: ${booking.guestEmail}` : '',
+    booking.countryGroup ? `Region / Group: ${booking.countryGroup}` : '',
+    `Schedule: ${booking.arrivalDate || dateLabel} • ${booking.arrivalTime || timeLabel}`,
+    booking.guestCount ? `Party Size: ${booking.guestCount} guest${booking.guestCount > 1 ? 's' : ''}` : '',
+    booking.durationMins ? `Duration: ${booking.durationMins} min` : '',
+    booking.seatingArea ? `Seating Area: ${booking.seatingArea}` : '',
+    booking.therapistOrRoom || booking.assignedStationOrTable
+      ? `Therapist / Room: ${booking.therapistOrRoom || booking.assignedStationOrTable}`
+      : '',
+    booking.fulfillmentMethod ? `Fulfillment: ${booking.fulfillmentMethod}` : '',
+    booking.address ? `Delivery Address: ${booking.address}` : '',
+    'Items:',
+    ...itemsLines,
+    `Total: ${booking.total}`,
+    booking.source ? `Source: ${booking.source}` : '',
+    booking.preferences ? `Special Requests: ${booking.preferences}` : '',
+    '',
+    thankYou,
+    `Reconfirm / Track Booking: ${reconfirmUrl}`,
+    `Leave a Review: ${reviewUrl}`,
+  ]
+    .filter((line) => line !== '')
+    .join('\n');
+}

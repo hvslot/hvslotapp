@@ -18,6 +18,40 @@ export const GOOGLE_DRIVE_AND_SHEETS_SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets.readonly',
 ] as const;
 
+export const GOOGLE_DOCS_SCOPES = [
+  'https://www.googleapis.com/auth/documents',
+  'https://www.googleapis.com/auth/documents.readonly',
+  'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/drive.readonly',
+] as const;
+
+export const GOOGLE_GMAIL_SCOPES = [
+  'https://mail.google.com/',
+  'https://www.googleapis.com/auth/gmail.addons.current.action.compose',
+  'https://www.googleapis.com/auth/gmail.addons.current.message.action',
+  'https://www.googleapis.com/auth/gmail.addons.current.message.metadata',
+  'https://www.googleapis.com/auth/gmail.addons.current.message.readonly',
+  'https://www.googleapis.com/auth/gmail.compose',
+  'https://www.googleapis.com/auth/gmail.insert',
+  'https://www.googleapis.com/auth/gmail.labels',
+  'https://www.googleapis.com/auth/gmail.metadata',
+  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/gmail.readonly',
+  'https://www.googleapis.com/auth/gmail.send',
+  'https://www.googleapis.com/auth/gmail.settings.basic',
+  'https://www.googleapis.com/auth/gmail.settings.sharing',
+] as const;
+
+export const GOOGLE_FORMS_SCOPES = [
+  'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/drive.readonly',
+  'https://www.googleapis.com/auth/forms.body',
+  'https://www.googleapis.com/auth/forms.body.readonly',
+  'https://www.googleapis.com/auth/forms.responses.readonly',
+] as const;
+
 export const GOOGLE_CONTACTS_SCOPES = [
   'https://www.googleapis.com/auth/contacts',
   'https://www.googleapis.com/auth/contacts.other.readonly',
@@ -31,11 +65,16 @@ export const GOOGLE_CONTACTS_SCOPES = [
   'https://www.googleapis.com/auth/user.phonenumbers.read',
 ] as const;
 
-export const ALL_GOOGLE_WORKSPACE_SCOPES = [
-  ...GOOGLE_CALENDAR_SCOPES,
-  ...GOOGLE_DRIVE_AND_SHEETS_SCOPES,
-  ...GOOGLE_CONTACTS_SCOPES,
-] as const;
+export const ALL_GOOGLE_WORKSPACE_SCOPES = Array.from(
+  new Set([
+    ...GOOGLE_CALENDAR_SCOPES,
+    ...GOOGLE_DRIVE_AND_SHEETS_SCOPES,
+    ...GOOGLE_DOCS_SCOPES,
+    ...GOOGLE_GMAIL_SCOPES,
+    ...GOOGLE_FORMS_SCOPES,
+    ...GOOGLE_CONTACTS_SCOPES,
+  ])
+);
 
 // In-memory Workspace OAuth access token cache only (never stored in localStorage/sessionStorage).
 let cachedWorkspaceAccessToken: string | null = null;
@@ -70,7 +109,7 @@ export function isGoogleAccountSignedIn(): boolean {
 }
 
 export async function acquireGoogleWorkspaceAccessToken(params: {
-  scopeGroup: 'contacts' | 'sheets' | 'calendar' | 'drive';
+  scopeGroup: 'contacts' | 'sheets' | 'calendar' | 'drive' | 'docs' | 'gmail' | 'forms';
   scopes: readonly string[];
   forceRefresh?: boolean;
 }): Promise<string> {
@@ -129,7 +168,15 @@ export async function signInWithGoogleWorkspacePopup(
   const credential = GoogleAuthProvider.credentialFromResult(result);
   if (credential?.accessToken) {
     cachedWorkspaceAccessToken = credential.accessToken;
-    cachedWorkspaceScopeGroups = new Set(['contacts', 'sheets', 'calendar', 'drive']);
+    cachedWorkspaceScopeGroups = new Set([
+      'contacts',
+      'sheets',
+      'calendar',
+      'drive',
+      'docs',
+      'gmail',
+      'forms',
+    ]);
   }
   return result;
 }

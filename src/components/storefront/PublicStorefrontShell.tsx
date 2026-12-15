@@ -3,6 +3,7 @@ import { Calendar, Mail, MapPin, MessageCircle, Phone, Search, ShieldCheck, X } 
 import { useLanguage } from '../../i18n/LanguageContext';
 import { getLocalizedBusinessInfoText } from '../../i18n/translations';
 import { buildTelUrl, buildWhatsAppReconfirmUrl } from '../../services/bookingService';
+import { getBrandModeCapabilities } from '../../services/catalogService';
 import type { BrandDocument, LangCode } from '../../types/hvslot';
 
 interface PublicStorefrontShellProps {
@@ -43,12 +44,15 @@ export function PublicStorefrontShell({
   const activeLang = controlledLang || contextLang;
   const [activeLegalModal, setActiveLegalModal] = useState<LegalModalId | null>(null);
 
-  const { businessName, brandSlug, businessInfo, media, enabledModes, products } = brandDoc;
+  const { businessName, brandSlug, businessInfo, media } = brandDoc;
+  const { supportsBooking, supportsPreorder } = getBrandModeCapabilities(brandDoc);
   const localizedInfo = getLocalizedBusinessInfoText(businessInfo, activeLang);
 
   const whatsappUrl = buildWhatsAppReconfirmUrl(
     businessInfo.whatsapp || businessInfo.phone,
-    `Hi ${businessName} (${brandSlug}.hvslot.com), I have a question from your booking page.`
+    `Hi ${businessName} (${brandSlug}.hvslot.com), I have a question from your ${
+      supportsPreorder && !supportsBooking ? 'pre-order' : 'booking'
+    } page.`
   );
   const telUrl = buildTelUrl(businessInfo.phone || businessInfo.whatsapp);
 
@@ -64,26 +68,22 @@ export function PublicStorefrontShell({
     }
   };
 
-  const hasPhysicalGoods =
-    enabledModes.includes('preorder') || products.some((p) => p.isActive !== false);
+  const hasPhysicalGoods = supportsPreorder;
 
   const anchorNavItems = [
     { href: '#home', label: t.nav.home },
     {
       href: '#catalog',
       label:
-        brandDoc.services.length > 0 && brandDoc.products.length === 0
+        supportsBooking && !supportsPreorder
           ? t.nav.services
-          : brandDoc.products.length > 0 && brandDoc.services.length === 0
+          : !supportsBooking && supportsPreorder
             ? t.nav.products
             : t.nav.catalog,
     },
     {
       href: '#book',
-      label:
-        enabledModes.includes('preorder') && !enabledModes.includes('booking')
-          ? t.nav.preorder
-          : t.nav.book,
+      label: supportsPreorder && !supportsBooking ? t.nav.preorder : t.nav.book,
     },
     ...(hasUpdates ? [{ href: '#news', label: t.nav.news }] : []),
     { href: '#reviews', label: t.nav.reviews },
@@ -339,7 +339,7 @@ export function PublicStorefrontShell({
         >
           <Calendar className="w-4 h-4 shrink-0" />
           <span className="truncate">
-            {hasPhysicalGoods && !enabledModes.includes('booking')
+            {supportsPreorder && !supportsBooking
               ? t.common.preorderNow
               : t.common.bookNow}
             {cartSummary && cartSummary.count > 0 ? ` (${cartSummary.count})` : ''}

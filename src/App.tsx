@@ -6,15 +6,24 @@ import { AuthModal } from './components/AuthModal';
 import { BusinessDashboard } from './components/BusinessDashboard';
 import { PlatformAdminDashboard } from './components/PlatformAdminDashboard';
 import { PortalLandingView } from './components/PortalLandingView';
+import { PublicReviewVerificationPage } from './components/PublicReviewVerificationPage';
 import { PendingSetupScreen } from './components/storefront/PendingSetupScreen';
 import { WorkspaceAccessDenied } from './components/WorkspaceAccessDenied';
 import { WorkspaceAuthGate } from './components/WorkspaceAuthGate';
+import { createAuditChangeNote } from './services/bookingService';
 import {
   adminUpdateBrandPublishAndTemplateInFirebase,
   resolveEffectiveBrandDocument,
   saveBrandDocumentPatchToFirebase,
 } from './services/brandService';
 import { createBrandNotification } from './services/chatService';
+import {
+  buildLocalCustomerUpsert,
+  fetchAllCustomersForAdminFromFirebase,
+  fetchBrandCustomersFromFirebase,
+  normalizeCustomerKey,
+  syncBookingToCustomerInFirebase,
+} from './services/customerService';
 import { auth } from './services/firebaseClient';
 import type { GoogleContactItem } from './services/googleContacts';
 import { LanguageProvider } from './i18n/LanguageContext';
@@ -27,6 +36,7 @@ import {
 } from './services/teamService';
 import {
   checkAdminAccessFromFirebase,
+  deleteBookingFromFirebase,
   fetchAllUsersForAdminFromFirebase,
   fetchApprovedBrandReviewsFromFirebase,
   fetchBookingByCodeFromFirebase,
@@ -83,6 +93,7 @@ import type {
   BookingIntentMode,
   BookingRecord,
   BookingStatus,
+  BrandCustomerProfile,
   BrandDocument,
   BrandMediaRecord,
   BrandPublishStatus,
@@ -190,6 +201,7 @@ export default function App() {
       ownerBookings,
       ownerReviews,
       ownerFollowUps,
+      ownerCustomers,
       ownerMedia,
       ownerUpdates,
       remoteBrand,
@@ -197,6 +209,7 @@ export default function App() {
       fetchOwnerBookingsFromFirebase(uid, false, cleanSlug).catch(() => []),
       fetchOwnerReviewsFromFirebase(uid, false, cleanSlug).catch(() => []),
       fetchOwnerFollowUpsFromFirebase(uid, false, cleanSlug).catch(() => []),
+      fetchBrandCustomersFromFirebase(cleanSlug).catch(() => []),
       fetchBrandMediaFromFirebase(cleanSlug, false).catch(() => []),
       fetchBrandUpdatesFromFirebase(cleanSlug, true).catch(() => []),
       fetchPublicBrandFromFirebase(cleanSlug).catch(() => null),
@@ -219,6 +232,16 @@ export default function App() {
     const mergedFollowUps = [
       ...ownerFollowUps,
       ...curFollowUps.filter((f) => !ownerFollowUps.some((of) => of.id === f.id)),
+    ];
+    const curCustomers = cur.customers || [];
+    const mergedCustomers = [
+      ...ownerCustomers,
+      ...curCustomers.filter(
+        (c) =>
+          !ownerCustomers.some(
+            (oc) => oc.brandSlug === c.brandSlug && oc.id === c.id
+          )
+      ),
     ];
     const curUpdates = cur.updates || [];
     const mergedUpdates =
@@ -252,6 +275,7 @@ export default function App() {
       bookings: mergedBookings,
       reviews: mergedReviews,
       followUps: mergedFollowUps,
+      customers: mergedCustomers,
       users: {
         ...cur.users,
         businesses: nextBusinesses,
@@ -273,6 +297,7 @@ export default function App() {
         allBookings,
         allReviews,
         allFollowUps,
+        allCustomers,
       ] = await Promise.all([
         fetchAllUsersForAdminFromFirebase().catch(() => ({
           businesses: [] as BusinessProfile[],
@@ -288,6 +313,7 @@ export default function App() {
         fetchOwnerBookingsFromFirebase(fbUser.uid, true).catch(() => [] as BookingRecord[]),
         fetchOwnerReviewsFromFirebase(fbUser.uid, true).catch(() => [] as GuestReview[]),
         fetchOwnerFollowUpsFromFirebase(fbUser.uid, true).catch(() => [] as MemberFollowUpRecord[]),
+        fetchAllCustomersForAdminFromFirebase().catch(() => []),
       ]);
 
       setRegisteredUsers(allUsers.allUsers);
@@ -348,6 +374,16 @@ export default function App() {
         ...allFollowUps,
         ...curFollowUps.filter((f) => !allFollowUps.some((af) => af.id === f.id)),
       ];
+      const curCustomers = cur.customers || [];
+      const mergedCustomers = [
+        ...allCustomers,
+        ...curCustomers.filter(
+          (c) =>
+            !allCustomers.some(
+              (ac) => ac.brandSlug === c.brandSlug && ac.id === c.id
+            )
+        ),
+      ];
 
       updateDb({
         ...cur,
@@ -355,6 +391,7 @@ export default function App() {
         bookings: mergedBookings,
         reviews: mergedReviews,
         followUps: mergedFollowUps,
+        customers: mergedCustomers,
         users: {
           businesses: Array.from(bizMap.values()),
           guests: Array.from(guestMap.values()),
@@ -1002,17 +1039,47 @@ export default function App() {
     updateSession(null);
   };
 
+  const upsertLocalCustomerList = (
+    list: BrandCustomerProfile[],
+    booking: BookingRecord
+  ): BrandCustomerProfile[] => {
+    const slug = sanitizeSlug(booking.brandSlug, true) || booking.brandSlug;
+    const custId = booking.customerKey || normalizeCustomerKey(booking.contact, booking.guestName);
+    const existing = list.find((c) => c.brandSlug === slug && c.id === custId);
+    const nextProfile = buildLocalCustomerUpsert(existing, booking, booking.ownerUid);
+    return [nextProfile, ...list.filter((c) => !(c.brandSlug === slug && c.id === custId))];
+  };
+
   const handleCreateBooking = (record: BookingRecord) => {
     const cur = dbRef.current;
-    const ownerProfile = resolveBrandProfile(cur, record.brandSlug);
+    const normalizedSlug = sanitizeSlug(record.brandSlug, true) || record.brandSlug;
+    const ownerProfile = resolveBrandProfile(cur, normalizedSlug);
+    const customerKey = record.customerKey || normalizeCustomerKey(record.contact || record.guestName);
+    const existingForGuest = cur.bookings.filter(
+      (b) =>
+        b.brandSlug === normalizedSlug &&
+        normalizeCustomerKey(b.contact || b.guestName) === customerKey
+    );
     const enrichedRecord: BookingRecord = {
       ...record,
+      brandSlug: normalizedSlug,
+      customerKey,
+      visits: Math.max(record.visits || 1, existingForGuest.length + 1),
       ownerUid: record.ownerUid || ownerProfile.uid || undefined,
+      source: record.source || 'Direct Web',
     };
-    updateDb({ ...cur, bookings: [enrichedRecord, ...cur.bookings] });
+    const nextCustomers = upsertLocalCustomerList(cur.customers || [], enrichedRecord);
+    updateDb({
+      ...cur,
+      bookings: [enrichedRecord, ...cur.bookings],
+      customers: nextCustomers,
+    });
     dispatchHvslotEvent('booking_created', enrichedRecord.brandSlug, enrichedRecord);
     saveBookingToFirebase(enrichedRecord).catch((err) =>
       console.error('Failed to save booking to Firestore:', err)
+    );
+    syncBookingToCustomerInFirebase(enrichedRecord).catch((err) =>
+      console.error('Failed to sync customer profile to Firestore:', err)
     );
     void createBrandNotification({
       brandSlug: enrichedRecord.brandSlug,
@@ -1155,6 +1222,21 @@ export default function App() {
   });
   const isActiveStaffOnly = activeWorkspaceRole === 'staff';
 
+  const resolveActorAuditIdentity = () => {
+    const email =
+      (session && 'email' in session ? session.email : auth.currentUser?.email) || '';
+    const name =
+      (session && 'name' in session ? session.name : '') ||
+      (session && 'businessName' in session ? session.businessName : '') ||
+      auth.currentUser?.displayName ||
+      email ||
+      'Team';
+    const role: BrandTeamRole | 'platform_admin' = isAdminSession
+      ? 'platform_admin'
+      : activeWorkspaceRole || 'primary_owner';
+    return { email, name, role };
+  };
+
   const handleUpdateBookingStatus = (
     code: string,
     status: BookingStatus,
@@ -1163,15 +1245,37 @@ export default function App() {
     const scopedBrand =
       brandSlugOverride || (!isAdminSession ? activeWorkspaceBrand : undefined);
     if (!hasBrandAccess(scopedBrand)) return;
+    const cur = dbRef.current;
+    const target = cur.bookings.find(
+      (b) => b.code === code && (!scopedBrand || b.brandSlug === scopedBrand)
+    );
+    if (!target) return;
+    const actor = resolveActorAuditIdentity();
+    const auditEntry = createAuditChangeNote({
+      note: `Status changed from ${target.status} to ${status}`,
+      action: 'status_changed',
+      updatedByEmail: actor.email || actor.name,
+      updatedByRole: actor.role,
+    });
+    const nextChangeNotes = [auditEntry, ...(target.changeNotes || [])];
+    const updatedBooking: BookingRecord = {
+      ...target,
+      status,
+      changeNotes: nextChangeNotes,
+    };
+    const nextCustomers = upsertLocalCustomerList(cur.customers || [], updatedBooking);
     updateDb({
-      ...db,
-      bookings: db.bookings.map((b) =>
-        b.code === code && (!scopedBrand || b.brandSlug === scopedBrand) ? { ...b, status } : b
-      ),
+      ...cur,
+      bookings: cur.bookings.map((b) => (b.code === code ? updatedBooking : b)),
+      customers: nextCustomers,
     });
     if (auth.currentUser) {
-      updateBookingInFirebase(code, { status }).catch((err) =>
-        console.error('Failed to update status in Firestore:', err)
+      updateBookingInFirebase(code, {
+        status,
+        changeNotes: nextChangeNotes,
+      }).catch((err) => console.error('Failed to update status in Firestore:', err));
+      syncBookingToCustomerInFirebase(updatedBooking).catch((err) =>
+        console.error('Failed to sync customer status to Firestore:', err)
       );
     }
   };
@@ -1179,17 +1283,84 @@ export default function App() {
   const handleUpdateBookingDetails = (code: string, patch: Partial<BookingRecord>) => {
     const scopedBrand = isAdminSession ? undefined : activeWorkspaceBrand;
     if (!hasBrandAccess(scopedBrand)) return;
+    const cur = dbRef.current;
+    const target = cur.bookings.find(
+      (b) => b.code === code && (!scopedBrand || b.brandSlug === scopedBrand)
+    );
+    if (!target) return;
+    const updatedBooking: BookingRecord = { ...target, ...patch };
+    const nextCustomers = upsertLocalCustomerList(cur.customers || [], updatedBooking);
     updateDb({
-      ...db,
-      bookings: db.bookings.map((b) =>
-        b.code === code && (!scopedBrand || b.brandSlug === scopedBrand)
-          ? { ...b, ...patch }
-          : b
-      ),
+      ...cur,
+      bookings: cur.bookings.map((b) => (b.code === code ? updatedBooking : b)),
+      customers: nextCustomers,
     });
     if (auth.currentUser) {
       updateBookingInFirebase(code, patch).catch((err) =>
         console.error('Failed to update booking details in Firestore:', err)
+      );
+      syncBookingToCustomerInFirebase(updatedBooking).catch((err) =>
+        console.error('Failed to sync customer profile to Firestore:', err)
+      );
+    }
+  };
+
+  const handleUpdateBookingWithAudit = (
+    code: string,
+    patch: Partial<BookingRecord>,
+    auditNote: string,
+    action = 'edited'
+  ) => {
+    const scopedBrand = isAdminSession ? undefined : activeWorkspaceBrand;
+    if (!hasBrandAccess(scopedBrand)) return;
+    const cur = dbRef.current;
+    const target = cur.bookings.find(
+      (b) => b.code === code && (!scopedBrand || b.brandSlug === scopedBrand)
+    );
+    if (!target) return;
+    const actor = resolveActorAuditIdentity();
+    const auditEntry = createAuditChangeNote({
+      note: auditNote || 'Booking updated',
+      action,
+      updatedByEmail: actor.email || actor.name,
+      updatedByRole: actor.role,
+    });
+    // If patch already prepended a changeNote (e.g. from ManualBookingModal or Details modal), keep it; otherwise append our audit entry
+    const nextChangeNotes =
+      patch.changeNotes && patch.changeNotes.length > (target.changeNotes?.length || 0)
+        ? patch.changeNotes
+        : [auditEntry, ...(target.changeNotes || [])];
+    const finalPatch: Partial<BookingRecord> = {
+      ...patch,
+      changeNotes: nextChangeNotes,
+    };
+    const updatedBooking: BookingRecord = { ...target, ...finalPatch };
+    const nextCustomers = upsertLocalCustomerList(cur.customers || [], updatedBooking);
+    updateDb({
+      ...cur,
+      bookings: cur.bookings.map((b) => (b.code === code ? updatedBooking : b)),
+      customers: nextCustomers,
+    });
+    if (auth.currentUser) {
+      updateBookingInFirebase(code, finalPatch).catch((err) =>
+        console.error('Failed to update booking with audit in Firestore:', err)
+      );
+      syncBookingToCustomerInFirebase(updatedBooking).catch((err) =>
+        console.error('Failed to sync customer profile to Firestore:', err)
+      );
+    }
+  };
+
+  const handleDeleteBooking = async (code: string, _brandSlug: string) => {
+    if (!isAdminSession) return;
+    const cur = dbRef.current;
+    updateDb({
+      ...cur,
+      bookings: cur.bookings.filter((b) => b.code !== code),
+    });
+    if (auth.currentUser) {
+      await deleteBookingFromFirebase(code).catch((err) =>
+        console.error('Failed to delete booking from Firestore:', err)
       );
     }
   };
@@ -1683,6 +1854,22 @@ export default function App() {
         return <PendingSetupScreen brandDoc={publicBrandDoc} />;
       }
 
+      if (hostContext.mode === 'brand' && hostContext.reviewRefCode) {
+        return (
+          <PublicReviewVerificationPage
+            brandDoc={publicBrandDoc}
+            refCode={hostContext.reviewRefCode}
+            reviewMode={publicBrandDoc.reviewMode ?? db.reviewMode}
+            gmapsUrl={publicBrandDoc.googleMapsReviewUrl ?? db.gmapsUrl}
+            localBookings={db.bookings.filter((b) => b.brandSlug === publicBrandDoc.brandSlug)}
+            reviews={db.reviews.filter((r) => r.brandSlug === publicBrandDoc.brandSlug)}
+            onSendBookingMessage={handleSendGuestMessage}
+            onSubmitReview={handleSubmitReview}
+            onBackToStorefront={() => navigateToPublicBrand(publicBrandDoc.brandSlug)}
+          />
+        );
+      }
+
       const TemplateComponent = resolveBrandTemplate(publicBrandDoc.templateId);
 
       return (
@@ -1805,6 +1992,7 @@ export default function App() {
           bookings={db.bookings}
           reviews={db.reviews}
           followUps={db.followUps || []}
+          customers={db.customers || []}
           coAdmins={coAdmins}
           adminInvites={adminInvites}
           allUsers={registeredUsers}
@@ -1825,7 +2013,10 @@ export default function App() {
                 }
               : undefined
           }
+          onCreateManualBooking={handleCreateBooking}
           onUpdateBookingStatus={handleUpdateBookingStatus}
+          onUpdateBookingWithAudit={handleUpdateBookingWithAudit}
+          onDeleteBooking={handleDeleteBooking}
           onToggleReviewApproval={handleToggleReviewApproval}
           onAdminUpdateBrandConfig={handleAdminUpdateBrandConfig}
           onGrantCoAdmin={handleGrantCoAdmin}
@@ -1971,6 +2162,11 @@ export default function App() {
                 : (db.followUps || []).filter((f) => f.brandSlug === workspaceBusiness.brand)
             }
             guests={brandScopedGuests}
+            customers={
+              isAdminSession
+                ? db.customers || []
+                : (db.customers || []).filter((c) => c.brandSlug === workspaceBusiness.brand)
+            }
             brandMedia={brandMediaMap[workspaceBusiness.brand] || []}
             isPlatformAdmin={isAdminSession}
             currentBrandRole={workspaceBrandRole}
@@ -1986,8 +2182,11 @@ export default function App() {
             onSignOut={handleSignOut}
             onPreviewBrandPage={(slug) => navigateToPublicBrand(slug)}
             onOpenPortalRoot={navigateToPortalRoot}
+            onCreateManualBooking={handleCreateBooking}
             onUpdateStatus={handleUpdateBookingStatus}
             onUpdateBookingDetails={handleUpdateBookingDetails}
+            onUpdateBookingWithAudit={handleUpdateBookingWithAudit}
+            onDeleteBooking={isAdminSession ? handleDeleteBooking : undefined}
             onOpenChat={handleOpenStaffChat}
             onSendStaffReply={handleSendStaffReply}
             onSaveStaffNote={handleSaveStaffNote}
@@ -2140,6 +2339,7 @@ export default function App() {
           bookings={db.bookings}
           reviews={db.reviews}
           followUps={db.followUps || []}
+          customers={db.customers || []}
           coAdmins={coAdmins}
           adminInvites={adminInvites}
           allUsers={registeredUsers}
@@ -2155,7 +2355,10 @@ export default function App() {
           onSwitchToOwnBusiness={
             signedInBusiness ? () => setShowAdminConsole(false) : undefined
           }
+          onCreateManualBooking={handleCreateBooking}
           onUpdateBookingStatus={handleUpdateBookingStatus}
+          onUpdateBookingWithAudit={handleUpdateBookingWithAudit}
+          onDeleteBooking={handleDeleteBooking}
           onToggleReviewApproval={handleToggleReviewApproval}
           onAdminUpdateBrandConfig={handleAdminUpdateBrandConfig}
           onGrantCoAdmin={handleGrantCoAdmin}
@@ -2237,6 +2440,11 @@ export default function App() {
               : (db.followUps || []).filter((f) => f.brandSlug === rootWorkspaceBiz.brand)
           }
           guests={brandScopedGuests}
+          customers={
+            isAdminSession
+              ? db.customers || []
+              : (db.customers || []).filter((c) => c.brandSlug === rootWorkspaceBiz.brand)
+          }
           brandMedia={brandMediaMap[rootWorkspaceBiz.brand] || []}
           isPlatformAdmin={isAdminSession}
           currentBrandRole={rootWorkspaceRole}
@@ -2252,8 +2460,11 @@ export default function App() {
           onSignOut={handleSignOut}
           onPreviewBrandPage={(slug) => navigateToPublicBrand(slug)}
           onOpenPortalRoot={navigateToPortalRoot}
+          onCreateManualBooking={handleCreateBooking}
           onUpdateStatus={handleUpdateBookingStatus}
           onUpdateBookingDetails={handleUpdateBookingDetails}
+          onUpdateBookingWithAudit={handleUpdateBookingWithAudit}
+          onDeleteBooking={isAdminSession ? handleDeleteBooking : undefined}
           onOpenChat={handleOpenStaffChat}
           onSendStaffReply={handleSendStaffReply}
           onSaveStaffNote={handleSaveStaffNote}

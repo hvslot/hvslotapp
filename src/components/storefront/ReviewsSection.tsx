@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ExternalLink, MessageSquarePlus, Star, X } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
+import { getBrandModeCapabilities } from '../../services/catalogService';
 import type { BookingType, BrandDocument, GuestReview } from '../../types/hvslot';
 
 interface ReviewsSectionProps {
@@ -20,7 +21,8 @@ export function ReviewsSection({
   const brandReviews = reviews.filter(
     (r) => r.brandSlug === brandDoc.brandSlug && r.approved
   );
-  const defaultType: BookingType = brandDoc.services.length > 0 ? 'Service' : 'Pre-Order';
+  const { supportsBooking } = getBrandModeCapabilities(brandDoc);
+  const defaultType: BookingType = supportsBooking ? 'Service' : 'Pre-Order';
 
   const [modalOpen, setModalOpen] = useState(Boolean(initialReviewRefCode));
   const [author, setAuthor] = useState('');

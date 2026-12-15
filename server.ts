@@ -21,7 +21,12 @@ interface FirebaseAppletConfigFile {
 function loadFirebaseAppletConfig(): FirebaseAppletConfigFile {
   try {
     const raw = fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8');
-    return JSON.parse(raw) as FirebaseAppletConfigFile;
+    const parsed = JSON.parse(raw) as FirebaseAppletConfigFile;
+    return {
+      ...parsed,
+      firestoreDatabaseId:
+        parsed.firestoreDatabaseId || 'ai-studio-hvslot-08bdd3df-7e46-4da8-81df-f7e18a443663',
+    };
   } catch {
     return {};
   }
@@ -417,6 +422,21 @@ async function startServer() {
         estimatedTotal: typeof data.estimatedTotal === 'number' ? data.estimatedTotal : undefined,
         total: String(data.total || ''),
         datetime: String(data.datetime || ''),
+        arrivalDate: data.arrivalDate ? String(data.arrivalDate) : undefined,
+        arrivalTime: data.arrivalTime ? String(data.arrivalTime) : undefined,
+        durationMins: typeof data.durationMins === 'number' ? data.durationMins : undefined,
+        guestCount: typeof data.guestCount === 'number' ? data.guestCount : undefined,
+        options: data.options ? String(data.options) : undefined,
+        preferences: data.preferences ? String(data.preferences) : undefined,
+        seatingArea: data.seatingArea ? String(data.seatingArea) : undefined,
+        therapistOrRoom: data.therapistOrRoom ? String(data.therapistOrRoom) : undefined,
+        treatmentPreference: data.treatmentPreference ? String(data.treatmentPreference) : undefined,
+        fulfillmentMethod: data.fulfillmentMethod ? String(data.fulfillmentMethod) : undefined,
+        unitWeight: data.unitWeight ? String(data.unitWeight) : undefined,
+        productRefCode: data.productRefCode ? String(data.productRefCode) : undefined,
+        source: data.source ? String(data.source) : undefined,
+        sourceCode: data.sourceCode ? String(data.sourceCode) : undefined,
+        thankYouNote: data.thankYouNote ? String(data.thankYouNote) : undefined,
         status: String(data.status || 'Pending'),
         visits: Number(data.visits || 1),
         reconfirmChannel: data.reconfirmChannel,

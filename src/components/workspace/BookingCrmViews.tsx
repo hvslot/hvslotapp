@@ -5,6 +5,7 @@ import {
   Package,
   Search,
   Sparkles,
+  Tag,
   Truck,
   UserCheck,
   Users,
@@ -17,9 +18,10 @@ import {
 } from '../../services/bookingService';
 import type { BookingRecord, BookingStatus } from '../../types/hvslot';
 
-export type ServiceFilterTab = 'ALL' | 'Pending' | 'Confirmed' | 'Completed' | 'Cancelled';
+export type ServiceFilterTab = 'ALL' | 'New' | 'Pending' | 'Confirmed' | 'Completed' | 'Cancelled';
 export type PreOrderFilterTab =
   | 'ALL'
+  | 'New'
   | 'Pending'
   | 'Confirmed'
   | 'PACKED_OR_SHIPPED'
@@ -39,10 +41,11 @@ interface ServiceBookingsListViewProps {
 
 const SERVICE_FILTER_TABS: { id: ServiceFilterTab; label: string }[] = [
   { id: 'ALL', label: 'All' },
+  { id: 'New', label: 'New' },
   { id: 'Pending', label: 'Pending' },
   { id: 'Confirmed', label: 'Confirmed' },
   { id: 'Completed', label: 'Completed' },
-  { id: 'Cancelled', label: 'Cancelled' },
+  { id: 'Cancelled', label: 'Cancelled / No-Show' },
 ];
 
 export function ServiceBookingsListView({
@@ -67,7 +70,7 @@ export function ServiceBookingsListView({
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search guest name, phone, service, staff, or HVS-XXXXXX..."
+            placeholder="Search guest name, phone, service, source code, staff, or HVS-XXXXXX..."
             className="w-full h-10 pl-9 pr-3 rounded-xl bg-cream border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
           />
         </div>
@@ -109,9 +112,10 @@ export function ServiceBookingsListView({
         <div className="grid grid-cols-1 gap-2.5">
           {sorted.map((b) => {
             const { dateLabel, timeLabel } = splitBookingDateTime(b.datetime);
-            const isHighlighted = b.status === 'Pending' || b.unreadForStaff;
+            const isHighlighted =
+              b.status === 'New' || b.status === 'Pending' || b.unreadForStaff;
             const channelLabel = formatReconfirmChannelLabel(b.reconfirmChannel);
-            const assignedDisplay = [b.assignedStaff, b.assignedStationOrTable]
+            const assignedDisplay = [b.assignedStaff, b.therapistOrRoom || b.assignedStationOrTable]
               .filter(Boolean)
               .join(' • ');
 
@@ -126,24 +130,35 @@ export function ServiceBookingsListView({
                     : 'bg-white border-champagne/45 hover:border-[#C89D44] hover:bg-cream/40'
                 }`}
               >
-                {/* Row 1: Arrival Pill + Code + Status + Total */}
+                {/* Row 1: Arrival Pill + Code + Status + Source + Total */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F6EBD2] border border-[#E2C98F] text-[11px] font-bold text-[#2E1F14]">
                       <CalendarClock className="w-3 h-3 text-[#C89D44] shrink-0" />
                       <span>
-                        {dateLabel} • {timeLabel}
+                        {b.arrivalDate || dateLabel} • {b.arrivalTime || timeLabel}
                       </span>
                     </span>
                     <span className="font-mono font-bold text-xs text-espresso">{b.code}</span>
                     <span
-                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${statusStyles[b.status]}`}
+                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${statusStyles[b.status] || 'bg-cream text-espresso border-champagne'}`}
                     >
-                      {b.status}
+                      {b.status === 'lead' ? 'Quote' : b.status}
                     </span>
-                    {b.unreadForStaff && (
+                    {b.source && (
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-cream border border-champagne/35 text-espresso">
+                        <Tag className="w-2.5 h-2.5 text-champagne" />
+                        {b.source}
+                      </span>
+                    )}
+                    {b.sourceCode && (
+                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-espresso text-sunburst">
+                        {b.sourceCode}
+                      </span>
+                    )}
+                    {b.unreadForStaff && b.status !== 'New' && (
                       <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-espresso text-sunburst">
-                        New
+                        Unread
                       </span>
                     )}
                   </div>
@@ -162,6 +177,9 @@ export function ServiceBookingsListView({
                     <Sparkles className="w-3.5 h-3.5 text-champagne shrink-0" />
                     <span>{b.item}</span>
                   </span>
+                  {b.durationMins && b.durationMins > 0 && (
+                    <span className="text-[11px] text-slate">• {b.durationMins} min</span>
+                  )}
                   {b.options && (
                     <span className="text-[11px] text-slate">• {b.options}</span>
                   )}
@@ -179,7 +197,8 @@ export function ServiceBookingsListView({
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-champagne/20 text-[11px]">
                   <div className="text-slate truncate">
                     <strong className="text-espresso">{b.guestName}</strong> · {b.contact} ·{' '}
-                    <span className="font-semibold text-champagne">{channelLabel}</span> ·{' '}
+                    <span className="font-semibold text-champagne">{channelLabel}</span>
+                    {b.countryGroup ? ` · ${b.countryGroup}` : ''} ·{' '}
                     <span className="tabular-nums">
                       {b.visits} {b.visits === 1 ? 'visit' : 'visits'}
                     </span>
@@ -218,6 +237,7 @@ interface PreOrdersListViewProps {
 
 const PREORDER_FILTER_TABS: { id: PreOrderFilterTab; label: string }[] = [
   { id: 'ALL', label: 'All' },
+  { id: 'New', label: 'New' },
   { id: 'Pending', label: 'Pending' },
   { id: 'Confirmed', label: 'Confirmed' },
   { id: 'PACKED_OR_SHIPPED', label: 'Packed / Shipped' },
@@ -247,7 +267,7 @@ export function PreOrdersListView({
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search buyer name, phone, HVS-P01, district, or HVS-XXXXXX..."
+            placeholder="Search buyer name, phone, HVS-P01, source code, district, or HVS-XXXXXX..."
             className="w-full h-10 pl-9 pr-3 rounded-xl bg-cream border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
           />
         </div>
@@ -291,7 +311,7 @@ export function PreOrdersListView({
             const { dateLabel, timeLabel } = splitBookingDateTime(b.datetime);
             const fulfillment = deriveFulfillmentBadge(b);
             const isHighlighted =
-              b.status === 'Pending' || b.status === 'lead' || b.unreadForStaff;
+              b.status === 'New' || b.status === 'Pending' || b.status === 'lead' || b.unreadForStaff;
             const paymentTag = /custom quote/i.test(b.total)
               ? b.total
               : `${b.total} • COD`;
@@ -313,7 +333,7 @@ export function PreOrdersListView({
                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F6EBD2] border border-[#E2C98F] text-[11px] font-bold text-[#2E1F14]">
                       <Truck className="w-3 h-3 text-[#C89D44] shrink-0" />
                       <span>
-                        {dateLabel} • {timeLabel}
+                        {b.arrivalDate || dateLabel} • {b.arrivalTime || timeLabel}
                       </span>
                     </span>
                     <span className="font-mono font-bold text-xs text-espresso">{b.code}</span>
@@ -321,13 +341,24 @@ export function PreOrdersListView({
                       {fulfillment}
                     </span>
                     <span
-                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${statusStyles[b.status]}`}
+                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${statusStyles[b.status] || 'bg-cream text-espresso border-champagne'}`}
                     >
                       {b.status === 'lead' ? 'Quote' : b.status}
                     </span>
-                    {b.unreadForStaff && (
+                    {b.source && (
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-cream border border-champagne/35 text-espresso">
+                        <Tag className="w-2.5 h-2.5 text-champagne" />
+                        {b.source}
+                      </span>
+                    )}
+                    {b.sourceCode && (
+                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-espresso text-sunburst">
+                        {b.sourceCode}
+                      </span>
+                    )}
+                    {b.unreadForStaff && b.status !== 'New' && (
                       <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-espresso text-sunburst">
-                        New
+                        Unread
                       </span>
                     )}
                   </div>
@@ -349,6 +380,9 @@ export function PreOrdersListView({
                     </span>
                   )}
                   <span className="font-bold text-espresso">{b.item}</span>
+                  {b.unitWeight && (
+                    <span className="text-[11px] text-slate">· {b.unitWeight}</span>
+                  )}
                 </div>
 
                 {/* Row 3: Buyer Name + Phone & City/District + Assigned Agent */}
@@ -383,3 +417,4 @@ export function PreOrdersListView({
     </div>
   );
 }
+

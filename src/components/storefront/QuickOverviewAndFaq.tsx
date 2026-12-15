@@ -4,6 +4,7 @@ import {
   getLocalizedBusinessInfoText,
   getLocalizedItemText,
 } from '../../i18n/translations';
+import { getBrandModeCapabilities } from '../../services/catalogService';
 import type { BrandDocument, BrandFaqItem, CatalogStockStatus } from '../../types/hvslot';
 import {
   formatCatalogPrice,
@@ -25,8 +26,13 @@ export function QuickOverviewAndFaq({
   onSelectProduct,
 }: QuickOverviewAndFaqProps) {
   const { lang, t } = useLanguage();
-  const activeServices = sortCatalogItems(brandDoc.services.filter(isCatalogItemVisible));
-  const activeProducts = sortCatalogItems(brandDoc.products.filter(isCatalogItemVisible));
+  const { supportsBooking, supportsPreorder } = getBrandModeCapabilities(brandDoc);
+  const activeServices = supportsBooking
+    ? sortCatalogItems(brandDoc.services.filter(isCatalogItemVisible))
+    : [];
+  const activeProducts = supportsPreorder
+    ? sortCatalogItems(brandDoc.products.filter(isCatalogItemVisible))
+    : [];
   const localizedInfo = getLocalizedBusinessInfoText(brandDoc.businessInfo, lang);
 
   const faqs: BrandFaqItem[] = [...localizedInfo.faqs];
@@ -41,8 +47,14 @@ export function QuickOverviewAndFaq({
     });
   }
   if (lang === 'en' && !faqTextLower.includes('confirm')) {
+    const confirmSubject =
+      supportsBooking && !supportsPreorder
+        ? 'booking'
+        : !supportsBooking && supportsPreorder
+          ? 'pre-order'
+          : 'booking or pre-order';
     faqs.push({
-      q: 'How is my booking or pre-order confirmed?',
+      q: `How is my ${confirmSubject} confirmed?`,
       a: 'Every request receives an instant HVS-XXXXXX reference code with zero upfront deposit. Our team reconfirms directly via your chosen WhatsApp Text, WhatsApp Call, or Phone Call channel.',
     });
   }
