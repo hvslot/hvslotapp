@@ -118,8 +118,16 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
+  const isOffline =
+    isOfflineFirestoreError(error) ||
+    (error instanceof Error && error.message.includes('Could not reach Cloud Firestore backend'));
+
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    error: isOffline
+      ? 'Cloud Firestore is operating offline due to network timeout or connectivity. Please check your internet connection.'
+      : error instanceof Error
+        ? error.message
+        : String(error),
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -135,7 +143,7 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  console.warn('Firestore Operation Notice: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
 
@@ -188,11 +196,9 @@ export function formatFirebaseAuthError(error: unknown): string {
 
 async function testConnection() {
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await ensureFirestoreNetwork();
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
+    console.warn('Firestore connection notice:', error);
   }
 }
 
