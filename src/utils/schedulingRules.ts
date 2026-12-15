@@ -250,3 +250,5 @@ export function calculateScheduleOptions(params: {
     requiresGlobalLeadWarning: hasGlobal,
   };
 }
+
+export const getAvailableScheduleOptions = calculateScheduleOptions;
