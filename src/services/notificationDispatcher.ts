@@ -39,6 +39,10 @@ export interface DispatchBookingAlertInput {
   skipEmail?: boolean;
 }
 
+/**
+ * Strictly resolves recipient emails from ONLY the target brand's document
+ * (`brands/{brandSlug}`) so alerts never leak to other brand owners.
+ */
 export function resolveBrandAlertEmails(
   _brandSlug: string,
   brandDoc?: Record<string, any>
@@ -72,6 +76,16 @@ export function resolveBrandAlertEmails(
   return Array.from(emails);
 }
 
+// Backward-compatible alias in case any component imports the earlier helper name
+export const collectBrandRecipientEmails = resolveBrandAlertEmails;
+
+/**
+ * Dispatches a new booking, pre-order, or inquiry alert across:
+ * 1. Cloud Firestore (`brands/{brandSlug}/notifications`) -> triggers real-time In-App Bell/Toast,
+ *    Browser Notification, Web Audio Chime, and Home Screen PWA badge/alerts.
+ * 2. Same-origin Cloudflare Worker (`POST /api/notify`) -> triggers Google Apps Script email
+ *    templates to that brand's owners/admins + Root Admin (`vothanhnien@gmail.com`).
+ */
 export async function dispatchNewBookingAlert(
   input: DispatchBookingAlertInput
 ): Promise<void> {
@@ -93,6 +107,7 @@ export async function dispatchNewBookingAlert(
 
   const summaryText = `${typeLabel} ${input.refCode} • ${input.guestName} (${input.servicesSummary || input.itemName}) [${originTag}]`;
 
+  // 1. Real-time Firestore notification doc (In-App Bell + Browser + Saved Home Screen PWA)
   try {
     await addDoc(collection(db, "brands", brandSlug, "notifications"), {
       type: "new_booking",
@@ -111,45 +126,59 @@ export async function dispatchNewBookingAlert(
       summary: summaryText,
       targetUrl,
       readBy: input.actorUid ? [input.actorUid] : [],
-      createdAt: serverTimestamp()
+      createdAt: serverTimestamp(),
     });
   } catch (err) {
     console.warn("Notification Firestore write skipped:", err);
   }
 
-  const webhookUrl = import.meta.env.VITE_NOTIFY_WEBHOOK_URL;
+  // 2. Email webhook dispatch (Primary: same-origin /api/notify Worker; Fallback: VITE_NOTIFY_WEBHOOK_URL)
   const emailEnabled = input.brandData?.notificationSettings?.emailOnNewBooking !== false;
 
-  if (webhookUrl && emailEnabled && !input.skipEmail) {
+  if (emailEnabled && !input.skipEmail) {
     const adminEmails = resolveBrandAlertEmails(brandSlug, input.brandData);
-    fetch(webhookUrl, {
-      method: "POST",
-      mode: "no-cors",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({
-        alertType: "new_booking",
-        mode: input.mode,
-        entryChannel: input.entryChannel,
-        brandSlug,
-        brandName: input.brandName || brandSlug,
-        adminEmails,
-        notifyRootAdmin: true,
-        firstName: input.firstName || "",
-        lastName: input.lastName || "",
-        guestName: input.guestName,
-        phone: input.phone || input.guestContact,
-        email: input.email || input.guestEmail || "",
-        date: input.date || "",
-        time: input.time || input.timeWindow || "",
-        guests: input.guests || input.quantityOrGuests || "1",
-        code: input.refCode,
-        servicesSummary: input.servicesSummary || input.itemName,
-        fulfillmentOrVenue: input.fulfillmentOrVenue || "",
-        deliveryAddress: input.deliveryAddress || "",
-        totalAmount: input.totalAmount || "",
-        balanceNote: input.balanceNote || "",
-        note: input.note || input.notes || ""
-      })
-    }).catch(() => {});
+    const emailPayload = {
+      alertType: "new_booking",
+      mode: input.mode,
+      entryChannel: input.entryChannel,
+      brandSlug,
+      brandName: input.brandName || brandSlug,
+      adminEmails,
+      notifyRootAdmin: true,
+      firstName: input.firstName || "",
+      lastName: input.lastName || "",
+      guestName: input.guestName,
+      phone: input.phone || input.guestContact,
+      email: input.email || input.guestEmail || "",
+      date: input.date || "",
+      time: input.time || input.timeWindow || "",
+      guests: input.guests || input.quantityOrGuests || "1",
+      code: input.refCode,
+      servicesSummary: input.servicesSummary || input.itemName,
+      fulfillmentOrVenue: input.fulfillmentOrVenue || "",
+      deliveryAddress: input.deliveryAddress || "",
+      totalAmount: input.totalAmount || "",
+      balanceNote: input.balanceNote || "",
+      note: input.note || input.notes || "",
+    };
+
+    try {
+      const res = await fetch("/api/notify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(emailPayload),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch {
+      const fallbackUrl = import.meta.env.VITE_NOTIFY_WEBHOOK_URL;
+      if (fallbackUrl) {
+        fetch(fallbackUrl, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(emailPayload),
+        }).catch(() => {});
+      }
+    }
   }
 }
