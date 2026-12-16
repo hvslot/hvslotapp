@@ -23,6 +23,7 @@ self.addEventListener("message", (event) => {
   }
 });
 
+// Opens or focuses the exact booking, pre-order, or chat thread on alert tap
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const targetUrl = (event.notification.data && event.notification.data.url) || "/";
@@ -31,11 +32,10 @@ self.addEventListener("notificationclick", (event) => {
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
         if ("focus" in client) {
-          client.focus();
           if ("navigate" in client) {
-            return client.navigate(targetUrl);
+            client.navigate(targetUrl).catch(() => {});
           }
-          return client;
+          return client.focus();
         }
       }
       if (self.clients.openWindow) {
