@@ -1085,46 +1085,71 @@ async function startServer() {
 
       const ai = new GoogleGenAI({
         apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+        httpOptions: {
+          timeout: 25000,
+          headers: { 'User-Agent': 'aistudio-build' },
+        },
       });
 
       const promptContent = historySummary
         ? `Recent conversation:\n${historySummary}\n\nLatest guest message (${String(body.guestName || 'Guest')}): ${message}`
         : `Guest (${String(body.guestName || 'Guest')}) asks: ${message}`;
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
-        input: promptContent,
-        system_instruction: systemInstruction,
-        store: false,
-        response_format: {
-          type: 'object',
-          properties: {
-            reply: {
-              type: 'string',
-              description: `Concise grounded answer in ${langLabel}.`,
-            },
-            suggestedChips: {
-              type: 'array',
-              items: { type: 'string' },
-              description: `2-3 short follow-up prompt chips in ${langLabel}.`,
-            },
-            shouldEscalate: {
-              type: 'boolean',
-              description: 'True when human staff follow-up is requested or needed.',
+      const createChatInteraction = () =>
+        ai.interactions.create({
+          model: 'gemini-4-hydrogen',
+          input: promptContent,
+          system_instruction: systemInstruction,
+          generation_config: { thinking_level: 'low' },
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                reply: {
+                  type: 'string',
+                  description: `Concise grounded answer in ${langLabel}.`,
+                },
+                suggestedChips: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: `2-3 short follow-up prompt chips in ${langLabel}.`,
+                },
+                shouldEscalate: {
+                  type: 'boolean',
+                  description: 'True when human staff follow-up is requested or needed.',
+                },
+              },
+              required: ['reply', 'suggestedChips', 'shouldEscalate'],
             },
           },
-          required: ['reply', 'suggestedChips', 'shouldEscalate'],
-        },
-      });
+        });
 
-      const interactionOutputs = (
-        interaction as unknown as { outputs?: Array<{ type?: string; text?: string }> }
-      ).outputs;
-      const textOutput = Array.isArray(interactionOutputs)
-        ? interactionOutputs.find((o) => o?.type === 'text' && typeof o.text === 'string')
-        : undefined;
-      const rawText = (textOutput?.text || '').trim();
+      let interaction;
+      try {
+        interaction = await createChatInteraction();
+      } catch (firstErr) {
+        const statusCode = Number(
+          (firstErr as { statusCode?: number; status?: number })?.statusCode ||
+            (firstErr as { status?: number })?.status ||
+            0
+        );
+        if (statusCode >= 500 && statusCode < 600) {
+          await new Promise((resolve) => setTimeout(resolve, 900));
+          interaction = await createChatInteraction();
+        } else {
+          throw firstErr;
+        }
+      }
+
+      const rawText = (interaction.output_text || '')
+        .trim()
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
       let parsed: { reply?: string; suggestedChips?: unknown[]; shouldEscalate?: boolean } = {};
       try {
         parsed = JSON.parse(rawText) as typeof parsed;
@@ -1152,8 +1177,24 @@ async function startServer() {
         clientPersistBot: true,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Live concierge request failed.';
-      res.status(500).json({ error: msg });
+      const apiErr = err as {
+        statusCode?: number;
+        status?: number;
+        message?: string;
+        data$?: { error?: { message?: string } };
+      };
+      const rawMsg =
+        apiErr?.data$?.error?.message ||
+        (err instanceof Error ? err.message : 'Live concierge request failed.');
+      const status = Number(apiErr?.statusCode || apiErr?.status || 500);
+      const isQuotaError =
+        status === 429 || /429|rate limit|resource_exhausted|quota/i.test(rawMsg);
+      const safeStatus = isQuotaError ? 429 : status >= 400 && status < 600 ? status : 500;
+      const msg = isQuotaError
+        ? 'Daily AI quota limit reached for the current API key. Please try again later or select a billing-enabled API key in Settings > Secrets.'
+        : rawMsg;
+      console.error(`POST /api/chat error (${safeStatus}): ${msg}`);
+      res.status(safeStatus).json({ error: msg });
     }
   });
 
@@ -1622,22 +1663,42 @@ STRICT RULES:
       const ai = new GoogleGenAI({
         apiKey,
         httpOptions: {
+          timeout: 35000,
           headers: {
             'User-Agent': 'aistudio-build',
           },
         },
       });
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
-        store: false,
-        system_instruction: systemInstruction,
-        input: JSON.stringify(sourcePayload),
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-        },
-      });
+      const createTranslateInteraction = () =>
+        ai.interactions.create({
+          model: 'gemini-4-hydrogen',
+          store: false,
+          system_instruction: systemInstruction,
+          input: JSON.stringify(sourcePayload),
+          generation_config: { thinking_level: 'low' },
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+          },
+        });
+
+      let interaction;
+      try {
+        interaction = await createTranslateInteraction();
+      } catch (firstErr) {
+        const statusCode = Number(
+          (firstErr as { statusCode?: number; status?: number })?.statusCode ||
+            (firstErr as { status?: number })?.status ||
+            0
+        );
+        if (statusCode >= 500 && statusCode < 600) {
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          interaction = await createTranslateInteraction();
+        } else {
+          throw firstErr;
+        }
+      }
 
       const textOutput = (interaction.output_text || '').trim();
 
@@ -1660,9 +1721,24 @@ STRICT RULES:
         translations: parsed,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'AI translation request failed.';
-      console.error('POST /api/translate-brand error:', err);
-      res.status(500).json({ error: msg });
+      const apiErr = err as {
+        statusCode?: number;
+        status?: number;
+        message?: string;
+        data$?: { error?: { message?: string } };
+      };
+      const rawMsg =
+        apiErr?.data$?.error?.message ||
+        (err instanceof Error ? err.message : 'AI translation request failed.');
+      const status = Number(apiErr?.statusCode || apiErr?.status || 500);
+      const isQuotaError =
+        status === 429 || /429|rate limit|resource_exhausted|quota/i.test(rawMsg);
+      const safeStatus = isQuotaError ? 429 : status >= 400 && status < 600 ? status : 500;
+      const msg = isQuotaError
+        ? 'Daily AI quota limit reached for the current API key. Please try again later or select a billing-enabled API key in Settings > Secrets.'
+        : rawMsg;
+      console.error(`POST /api/translate-brand error (${safeStatus}): ${msg}`);
+      res.status(safeStatus).json({ error: msg });
     }
   });
 
