@@ -1,8 +1,7 @@
 {
-  "id": "/",
-  "name": "HVSlot Admin",
+  "name": "HVSlot — Booking & Pre-Order Manager",
   "short_name": "HVSlot",
-  "description": "Manage service bookings, pre-orders, and live guest chat.",
+  "description": "Manage service bookings, pre-orders, and live guest chats on HVSlot.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -14,19 +13,13 @@
       "src": "/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any"
+      "purpose": "any maskable"
     },
     {
       "src": "/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "/icon-maskable-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
+      "purpose": "any maskable"
     }
   ]
 }
