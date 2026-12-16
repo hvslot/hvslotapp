@@ -1145,6 +1145,32 @@ export default function App() {
         ? auth.currentUser?.uid || session?.uid || ''
         : '';
 
+    const formatServicesSummary = (rec: BookingRecord): string => {
+      if (Array.isArray(rec.items) && rec.items.length > 0) {
+        return rec.items
+          .map((it) => {
+            const label = it.variantLabel
+              ? `${it.name} ${it.variantLabel.replace(/\bmin\b/i, 'm')}`
+              : it.name;
+            return `${label.trim()} x ${Math.max(1, Number(it.quantity) || 1)}`;
+          })
+          .join(', ')
+          .slice(0, 320);
+      }
+      return (rec.item || 'Booking').trim().slice(0, 320);
+    };
+
+    const nameParts = (enrichedRecord.guestName || '').trim().split(/\s+/).filter(Boolean);
+    const resolvedFirstName =
+      (enrichedRecord.firstName || '').trim() || nameParts[0] || enrichedRecord.guestName || 'Guest';
+    const resolvedLastName =
+      (enrichedRecord.lastName || '').trim() ||
+      (nameParts.length > 1 ? nameParts.slice(1).join(' ') : '');
+    const servicesSummary = formatServicesSummary(enrichedRecord);
+    const resolvedBalanceNote =
+      enrichedRecord.balanceNote ||
+      (resolvedMode === 'preorder' ? 'COD / Pay upon confirmation' : '');
+
     saveBookingToFirebase(enrichedRecord)
       .then(() => {
         void dispatchNewBookingAlert({
@@ -1158,24 +1184,38 @@ export default function App() {
           sourceCode: enrichedRecord.sourceCode,
           addedBy: actorEmail || undefined,
           actorUid: actorUid || undefined,
-          itemName: enrichedRecord.item,
+          firstName: resolvedFirstName,
+          lastName: resolvedLastName,
+          guestName: enrichedRecord.guestName,
+          phone: enrichedRecord.contact,
+          guestContact: enrichedRecord.contact,
+          email: enrichedRecord.guestEmail,
+          guestEmail: enrichedRecord.guestEmail,
+          countryGroup: enrichedRecord.countryGroup,
+          date: enrichedRecord.arrivalDate || enrichedRecord.datetime,
+          time: enrichedRecord.arrivalTime || undefined,
+          timeWindow: enrichedRecord.arrivalTime || undefined,
+          guests: enrichedRecord.guestCount
+            ? String(enrichedRecord.guestCount)
+            : enrichedRecord.items?.length
+              ? String(enrichedRecord.items.reduce((s, it) => s + (it.quantity || 1), 0))
+              : '1',
           quantityOrGuests: enrichedRecord.guestCount
             ? `${enrichedRecord.guestCount} guest(s)`
             : enrichedRecord.options || undefined,
-          totalCost: enrichedRecord.total,
+          servicesSummary,
+          itemName: servicesSummary || enrichedRecord.item,
           fulfillmentOrVenue:
             enrichedRecord.fulfillmentMethod ||
             enrichedRecord.seatingArea ||
             enrichedRecord.therapistOrRoom ||
-            enrichedRecord.address ||
             undefined,
-          date: enrichedRecord.arrivalDate || enrichedRecord.datetime,
-          timeWindow: enrichedRecord.arrivalTime || undefined,
-          guestName: enrichedRecord.guestName,
-          guestContact: enrichedRecord.contact,
-          guestEmail: enrichedRecord.guestEmail,
-          countryGroup: enrichedRecord.countryGroup,
+          deliveryAddress: enrichedRecord.address || undefined,
+          totalAmount: enrichedRecord.total,
+          totalCost: enrichedRecord.total,
+          balanceNote: resolvedBalanceNote || undefined,
           contactMethod: enrichedRecord.reconfirmChannel || enrichedRecord.channel || 'whatsapp_text',
+          note: enrichedRecord.preferences || enrichedRecord.staffNote || undefined,
           notes: enrichedRecord.preferences || enrichedRecord.staffNote || undefined,
         });
       })

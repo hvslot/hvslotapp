@@ -19,6 +19,8 @@ import {
   buildTelUrl,
   buildWhatsAppReconfirmUrl,
 } from '../../services/bookingService';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { db } from '../../services/firebaseClient';
 import {
   ensureGuestChatThread,
   escalateChatThreadToStaff,
@@ -68,10 +70,10 @@ interface VerifiedTrackBooking {
 }
 
 const DEFAULT_FAQ_CHIPS: Record<LangCode, string[]> = {
-  en: ['Prices & services', 'Hours & location', 'Zero deposit policy', 'Talk to staff'],
-  vi: ['Bảng giá & dịch vụ', 'Giờ mở cửa & địa chỉ', 'Chính sách không đặt cọc', 'Nói chuyện với nhân viên'],
-  ko: ['가격 및 서비스', '운영시간 및 위치', '보증금 없는 정책', '직원 연결하기'],
-  ja: ['料金・メニュー', '営業時間・場所', 'デポジット不要', 'スタッフと話す'],
+  en: ['Prices & services', 'Hours & location', 'Book with zero deposit', 'Talk to staff'],
+  vi: ['Bảng giá & dịch vụ', 'Giờ mở cửa & địa chỉ', 'Đặt lịch không cần đặt cọc', 'Nói chuyện với nhân viên'],
+  ko: ['가격 및 서비스', '운영시간 및 위치', '보증금 없이 예약하기', '직원 연결하기'],
+  ja: ['料金・メニュー', '営業時間・場所', 'デポジットなしで予約', 'スタッフと話す'],
 };
 
 const TALK_TO_STAFF_CHIP_SET = new Set([
@@ -147,6 +149,7 @@ export function GuestChatDrawer({
     if (!open) return;
     let cancelled = false;
     let unsub: (() => void) | null = null;
+    let unsubThread: (() => void) | null = null;
 
     setThreadLoading(true);
     setChatError('');
@@ -170,6 +173,24 @@ export function GuestChatDrawer({
         if (thread.guestContact) {
           setGuestPhone((prev) => prev || thread.guestContact);
         }
+
+        // Live-sync parent thread metadata (agentPaused & needsHumanReply) so staff takeover updates immediately
+        unsubThread = onSnapshot(
+          doc(db, 'brands', normalizedSlug, 'chatThreads', resolvedThreadId),
+          (snap) => {
+            if (cancelled || !snap.exists()) return;
+            const d = snap.data() as {
+              agentPaused?: boolean;
+              needsHumanReply?: boolean;
+            };
+            setAgentPaused(Boolean(d.agentPaused));
+            setEscalatedNotice(Boolean(d.needsHumanReply));
+          },
+          () => {
+            // Non-blocking fallback — message listener handles surfaced errors
+          }
+        );
+
         unsub = subscribeToThreadMessages(
           normalizedSlug,
           resolvedThreadId,
@@ -197,6 +218,7 @@ export function GuestChatDrawer({
     return () => {
       cancelled = true;
       if (unsub) unsub();
+      if (unsubThread) unsubThread();
     };
   }, [open, normalizedSlug, lang, initRetryNonce]);
 

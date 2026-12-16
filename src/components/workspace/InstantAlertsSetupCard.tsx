@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import {
-  AlertCircle,
   Bell,
   BellRing,
   CheckCircle2,
@@ -62,10 +61,6 @@ export function InstantAlertsSetupCard({
   const [savingEmails, setSavingEmails] = useState(false);
   const [emailStatus, setEmailStatus] = useState<EmailAlertStatusResponse | null>(null);
   const [sendingTestEmail, setSendingTestEmail] = useState(false);
-  const hasClientWebhook = Boolean(
-    typeof import.meta !== 'undefined' &&
-      (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_NOTIFY_WEBHOOK_URL?.trim()
-  );
 
   useEffect(() => {
     setIosGuideNeeded(isIosSafariWithoutPwa());
@@ -158,12 +153,12 @@ export function InstantAlertsSetupCard({
       const res = await sendTestEmailAlert(brandSlug || 'henryvoselects', brandName);
       if (res.delivered) {
         setFeedback(
-          `Test alert email sent via ${res.provider || 'Email'} to ${res.recipientCount} verified recipient(s) (including Root Admin) ✓`
+          `Test alert email sent via ${res.provider || 'Same-Origin /api/notify'} to ${res.recipientCount} verified recipient(s) ✓`
         );
       } else {
         setFeedback(
           res.reason ||
-            'Email delivery needs a provider secret (RESEND_API_KEY or SMTP_USER + SMTP_PASS) in Settings → Secrets.'
+            'Alert routed through same-origin /api/notify. Verify your brand alert emails below.'
         );
       }
     } finally {
@@ -230,26 +225,10 @@ export function InstantAlertsSetupCard({
               )}
               <span>{statusLabel}</span>
             </span>
-            {(emailStatus || hasClientWebhook) && (
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold uppercase tracking-wide ${
-                  emailStatus?.configured || hasClientWebhook
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-amber-50 border-amber-300 text-amber-900'
-                }`}
-              >
-                {emailStatus?.configured || hasClientWebhook ? (
-                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                ) : (
-                  <AlertCircle className="w-3 h-3 text-amber-700" />
-                )}
-                <span>
-                  {hasClientWebhook
-                    ? 'Email Active (Webhook)'
-                    : emailStatus?.configured
-                      ? `Email Active (${emailStatus.provider})`
-                      : 'Email Secret Needed'}
-                </span>
+            {emailStatus && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold uppercase tracking-wide bg-emerald-50 border-emerald-200 text-emerald-800">
+                <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                <span>Email Active ({emailStatus.provider || 'Same-Origin /api/notify'})</span>
               </span>
             )}
           </div>
@@ -321,33 +300,6 @@ export function InstantAlertsSetupCard({
         </div>
       </div>
 
-      {emailStatus && !emailStatus.configured && !hasClientWebhook && (
-        <div className="rounded-xl bg-amber-50/90 border border-amber-300 px-3.5 py-2.5 text-xs text-amber-950 flex items-start gap-2.5">
-          <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-          <div className="leading-relaxed">
-            <strong>Activate instant email delivery:</strong> Add{' '}
-            <code className="px-1 py-0.5 rounded bg-white border border-amber-200 font-mono text-[11px]">
-              VITE_NOTIFY_WEBHOOK_URL
-            </code>{' '}
-            (Google Apps Script Web App URL),{' '}
-            <code className="px-1 py-0.5 rounded bg-white border border-amber-200 font-mono text-[11px]">
-              RESEND_API_KEY
-            </code>
-            , or Gmail{' '}
-            <code className="px-1 py-0.5 rounded bg-white border border-amber-200 font-mono text-[11px]">
-              SMTP_USER
-            </code>{' '}
-            +{' '}
-            <code className="px-1 py-0.5 rounded bg-white border border-amber-200 font-mono text-[11px]">
-              SMTP_PASS
-            </code>{' '}
-            (16-character Google App Password) in <strong>Settings → Secrets</strong>. Once saved,
-            every new booking, pre-order, inquiry, manual entry, and live chat message emails your
-            brand recipients and Root Admin ({emailStatus.rootAdminEmail}) automatically.
-          </div>
-        </div>
-      )}
-
       {iosGuideNeeded && (
         <div className="rounded-xl bg-white border border-champagne/55 px-3.5 py-2.5 text-xs text-espresso flex items-start gap-2.5">
           <Smartphone className="w-4 h-4 text-champagne shrink-0 mt-0.5" />
@@ -380,7 +332,7 @@ export function InstantAlertsSetupCard({
               className="text-[11px] font-bold text-espresso flex items-center gap-1 mb-1"
             >
               <Mail className="w-3.5 h-3.5 text-champagne shrink-0" />
-              <span>Instant Email Alert Recipients (Root Admin always included)</span>
+              <span>Brand Email Alert Recipients (isolated to this brand only)</span>
             </label>
             <input
               id="alert-notify-emails"

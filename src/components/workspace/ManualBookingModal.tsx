@@ -94,6 +94,29 @@ const EDITABLE_STATUS_OPTIONS: BookingStatus[] = [
 const FULFILLMENT_OPTIONS = ['Store Pickup', 'Local Delivery', 'Vietnam Shipping'] as const;
 const SEATING_AREA_OPTIONS = ['Indoor', 'Outdoor', 'Counter', 'Private Room'] as const;
 const DURATION_PRESETS = [30, 45, 60, 75, 90, 120, 150];
+const BALANCE_NOTE_CHIPS = [
+  'COD',
+  'Deposited',
+  'Partial Deposit',
+  'Pay on Pickup',
+  'Pay upon confirmation',
+] as const;
+
+function splitGuestFullName(fullName?: string, existingFirst?: string, existingLast?: string): {
+  firstName: string;
+  lastName: string;
+} {
+  if (existingFirst || existingLast) {
+    return {
+      firstName: (existingFirst || '').trim(),
+      lastName: (existingLast || '').trim(),
+    };
+  }
+  const parts = (fullName || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { firstName: '', lastName: '' };
+  if (parts.length === 1) return { firstName: parts[0], lastName: '' };
+  return { firstName: parts[0], lastName: parts.slice(1).join(' ') };
+}
 
 function getTodayIsoDate(): string {
   const now = new Date();
@@ -199,7 +222,8 @@ export function ManualBookingModal({
     if (defaultRecordMode === 'booking' && supportsBooking) return 'booking';
     return brandDefaultMode;
   });
-  const [guestName, setGuestName] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
   const [countryPrefix, setCountryPrefix] = useState('+84');
   const [phoneLocal, setPhoneLocal] = useState('');
   const [guestEmail, setGuestEmail] = useState('');
@@ -254,6 +278,7 @@ export function ManualBookingModal({
   const [seatingArea, setSeatingArea] = useState<string>('Indoor');
   const [productRefCode, setProductRefCode] = useState('');
   const [unitWeight, setUnitWeight] = useState('');
+  const [balanceNote, setBalanceNote] = useState('COD / Pay upon confirmation');
 
   // Tracking, Source & Audit
   const [source, setSource] = useState<BookingSource>('WhatsApp Chat');
@@ -333,7 +358,13 @@ export function ManualBookingModal({
       setSelectedBrandSlug(slug);
       const isSvc = isServiceBookingRecord(editingBooking);
       setRecordMode(isSvc ? 'booking' : 'preorder');
-      setGuestName(editingBooking.guestName || '');
+      const parsedName = splitGuestFullName(
+        editingBooking.guestName,
+        editingBooking.firstName,
+        editingBooking.lastName
+      );
+      setFirstName(parsedName.firstName);
+      setLastName(parsedName.lastName);
       const split = splitPhoneCountryCode(editingBooking.contact || '');
       setCountryPrefix(editingBooking.countryCode || split.prefix);
       setPhoneLocal(split.localNumber);
@@ -353,6 +384,9 @@ export function ManualBookingModal({
       setUnitWeight(editingBooking.unitWeight || '');
       setFulfillmentMethod(editingBooking.fulfillmentMethod || 'Store Pickup');
       setDeliveryAddress(editingBooking.address || '');
+      setBalanceNote(
+        editingBooking.balanceNote ?? (!isSvc ? 'COD / Pay upon confirmation' : '')
+      );
       setSource(editingBooking.source || 'Direct Web');
       setSourceCode(editingBooking.sourceCode || '');
       setReconfirmChannel(
@@ -425,7 +459,8 @@ export function ManualBookingModal({
           ? 'booking'
           : initialCaps.defaultRecordMode;
     setRecordMode(initMode);
-    setGuestName('');
+    setFirstName('');
+    setLastName('');
     setCountryPrefix('+84');
     setPhoneLocal('');
     setGuestEmail('');
@@ -438,6 +473,7 @@ export function ManualBookingModal({
     setTreatmentPreference('');
     setSeatingArea('Indoor');
     setDeliveryAddress('');
+    setBalanceNote(initMode === 'preorder' ? 'COD / Pay upon confirmation' : '');
     setSource('WhatsApp Chat');
     setSourceCode('');
     setReconfirmChannel('whatsapp_text');
@@ -599,15 +635,17 @@ export function ManualBookingModal({
     e.preventDefault();
     setFormError('');
 
-    const cleanName = guestName.trim();
+    const cleanFirstName = firstName.trim();
+    const cleanLastName = lastName.trim();
+    const cleanName = [cleanFirstName, cleanLastName].filter(Boolean).join(' ').trim();
     const cleanLocalPhone = phoneLocal.trim();
     const cleanEmail = guestEmail.trim();
     const isEmailRequired = recordMode === 'preorder' || reconfirmChannel === 'email';
     const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     if (!isStaffEditing) {
-      if (!cleanName) {
-        setFormError('Guest Full Name is required.');
+      if (!cleanFirstName) {
+        setFormError('Guest First Name is required.');
         return;
       }
       if (!cleanLocalPhone || cleanLocalPhone.replace(/\D/g, '').length < 6) {
@@ -710,6 +748,8 @@ export function ManualBookingModal({
       const fullPatch: Partial<BookingRecord> = {
         mode: recordMode as BookingIntentMode,
         type: recordMode === 'preorder' ? 'Pre-Order' : 'Service',
+        firstName: cleanFirstName,
+        lastName: cleanLastName,
         guestName: cleanName,
         contact: fullPhone,
         countryCode: countryPrefix,
@@ -727,6 +767,7 @@ export function ManualBookingModal({
         items: cartItems,
         estimatedTotal: totalCost,
         total: totalLabel,
+        balanceNote: recordMode === 'preorder' ? balanceNote.trim() : '',
         options: optionsDisplay,
         durationMins: recordMode === 'booking' ? durationMins : undefined,
         seatingArea: adaptiveCategory === 'restaurant_dining' ? seatingArea : undefined,
@@ -774,6 +815,8 @@ export function ManualBookingModal({
       refCode: code,
       brandSlug: activeBrandDoc.brandSlug.trim().toLowerCase(),
       ownerUid: activeBrandDoc.ownerUid || activeBusiness.uid,
+      firstName: cleanFirstName,
+      lastName: cleanLastName || undefined,
       guestName: cleanName,
       contact: fullPhone,
       countryCode: countryPrefix,
@@ -810,6 +853,10 @@ export function ManualBookingModal({
           ? deliveryAddress.trim() || undefined
           : undefined,
       total: totalLabel,
+      balanceNote:
+        recordMode === 'preorder'
+          ? balanceNote.trim() || 'COD / Pay upon confirmation'
+          : undefined,
       status: 'Pending',
       visits: priorVisits + 1,
       staffNote: staffNote.trim(),
@@ -997,50 +1044,65 @@ export function ManualBookingModal({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label htmlFor="mb-guest-name" className="text-xs font-bold text-espresso block mb-1">
-                  Guest Full Name <span className="text-champagne">*</span>
+                <label htmlFor="mb-guest-first-name" className="text-xs font-bold text-espresso block mb-1">
+                  First Name <span className="text-champagne">*</span>
                 </label>
                 <input
-                  id="mb-guest-name"
+                  id="mb-guest-first-name"
                   type="text"
                   required
                   disabled={isStaffEditing}
-                  value={guestName}
-                  onChange={(e) => setGuestName(e.target.value)}
-                  placeholder="e.g., Linh Nguyen"
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.target.value)}
+                  placeholder="e.g., Linh"
                   className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne disabled:opacity-60"
                 />
               </div>
 
               <div>
-                <label htmlFor="mb-guest-phone" className="text-xs font-bold text-espresso block mb-1">
-                  Phone / WhatsApp <span className="text-champagne">*</span>
+                <label htmlFor="mb-guest-last-name" className="text-xs font-bold text-espresso block mb-1">
+                  Last Name
                 </label>
-                <div className="flex gap-1.5">
-                  <select
-                    aria-label="Country calling code"
-                    disabled={isStaffEditing}
-                    value={countryPrefix}
-                    onChange={(e) => setCountryPrefix(e.target.value)}
-                    className="h-10 px-2 rounded-xl bg-cream border border-champagne/45 text-xs font-bold text-espresso focus:outline-none w-28 shrink-0 disabled:opacity-60"
-                  >
-                    {PHONE_COUNTRY_CODES.map((c) => (
-                      <option key={c.code} value={c.code}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    id="mb-guest-phone"
-                    type="tel"
-                    required
-                    disabled={isStaffEditing}
-                    value={phoneLocal}
-                    onChange={(e) => setPhoneLocal(e.target.value)}
-                    placeholder="90 123 4567"
-                    className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne disabled:opacity-60"
-                  />
-                </div>
+                <input
+                  id="mb-guest-last-name"
+                  type="text"
+                  disabled={isStaffEditing}
+                  value={lastName}
+                  onChange={(e) => setLastName(e.target.value)}
+                  placeholder="e.g., Nguyen"
+                  className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne disabled:opacity-60"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="mb-guest-phone" className="text-xs font-bold text-espresso block mb-1">
+                Phone / WhatsApp <span className="text-champagne">*</span>
+              </label>
+              <div className="flex gap-1.5">
+                <select
+                  aria-label="Country calling code"
+                  disabled={isStaffEditing}
+                  value={countryPrefix}
+                  onChange={(e) => setCountryPrefix(e.target.value)}
+                  className="h-10 px-2 rounded-xl bg-cream border border-champagne/45 text-xs font-bold text-espresso focus:outline-none w-28 shrink-0 disabled:opacity-60"
+                >
+                  {PHONE_COUNTRY_CODES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  id="mb-guest-phone"
+                  type="tel"
+                  required
+                  disabled={isStaffEditing}
+                  value={phoneLocal}
+                  onChange={(e) => setPhoneLocal(e.target.value)}
+                  placeholder="90 123 4567"
+                  className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne disabled:opacity-60"
+                />
               </div>
             </div>
 
@@ -1570,6 +1632,44 @@ export function ManualBookingModal({
                     />
                   </div>
                 )}
+
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="mb-balance-note" className="text-xs font-bold text-espresso">
+                      Balance Note (Pre-Order Payment Status)
+                    </label>
+                    <span className="text-[11px] font-semibold text-champagne">
+                      Total Amount (excl. VAT &amp; shipping): {formatVndAmount(totalCost)}
+                    </span>
+                  </div>
+                  <input
+                    id="mb-balance-note"
+                    type="text"
+                    disabled={isStaffEditing}
+                    value={balanceNote}
+                    onChange={(e) => setBalanceNote(e.target.value)}
+                    placeholder="COD / Pay upon confirmation"
+                    className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne disabled:opacity-60"
+                  />
+                  {!isStaffEditing && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {BALANCE_NOTE_CHIPS.map((chip) => (
+                        <button
+                          key={chip}
+                          type="button"
+                          onClick={() => setBalanceNote(chip)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                            balanceNote === chip
+                              ? 'bg-sunburst border-champagne text-espresso font-bold'
+                              : 'bg-cream/60 border-champagne/35 text-slate hover:text-espresso'
+                          }`}
+                        >
+                          {chip}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 

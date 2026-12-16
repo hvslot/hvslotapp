@@ -1,6 +1,7 @@
 import {
   CalendarClock,
   ChevronRight,
+  Clock,
   MapPin,
   Package,
   Search,
@@ -12,11 +13,20 @@ import {
 } from 'lucide-react';
 import {
   deriveFulfillmentBadge,
+  evaluateAttendanceReportingWindow,
   formatReconfirmChannelLabel,
   sortBookingsNewestFirst,
   splitBookingDateTime,
 } from '../../services/bookingService';
 import type { BookingRecord, BookingStatus } from '../../types/hvslot';
+
+const FINALIZED_OUTCOME_STATUSES = new Set<BookingStatus>([
+  'Completed',
+  'Completed / Delivered',
+  'Cancelled',
+  'No-Show',
+  'Partial Show',
+]);
 
 export type ServiceFilterTab =
   | 'ALL'
@@ -122,6 +132,9 @@ export function ServiceBookingsListView({
             const assignedDisplay = [b.assignedStaff, b.therapistOrRoom || b.assignedStationOrTable]
               .filter(Boolean)
               .join(' • ');
+            const reportWin = !FINALIZED_OUTCOME_STATUSES.has(b.status)
+              ? evaluateAttendanceReportingWindow(b)
+              : null;
 
             return (
               <button
@@ -163,6 +176,12 @@ export function ServiceBookingsListView({
                     {b.unreadForStaff && (
                       <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-espresso text-sunburst">
                         Unread
+                      </span>
+                    )}
+                    {reportWin?.state === 'open' && (
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#FFD166] text-[#2E1F14]">
+                        <Clock className="w-2.5 h-2.5" />
+                        <span>48h Report ({reportWin.hoursRemaining}h)</span>
                       </span>
                     )}
                   </div>
@@ -245,7 +264,7 @@ const PREORDER_FILTER_TABS: { id: PreOrderFilterTab; label: string }[] = [
   { id: 'Confirmed', label: 'Confirmed' },
   { id: 'PACKED_OR_SHIPPED', label: 'Packed / Shipped' },
   { id: 'Completed', label: 'Completed' },
-  { id: 'Cancelled', label: 'Cancelled' },
+  { id: 'Cancelled', label: 'Cancelled / No-Show' },
 ];
 
 export function PreOrdersListView({
@@ -315,9 +334,13 @@ export function PreOrdersListView({
             const fulfillment = deriveFulfillmentBadge(b);
             const isHighlighted =
               b.status === 'Pending' || b.status === 'lead' || b.unreadForStaff;
+            const shortBalance = (b.balanceNote || 'COD').split('/')[0].trim();
             const paymentTag = /custom quote/i.test(b.total)
               ? b.total
-              : `${b.total} • COD`;
+              : `${b.total} • ${shortBalance || 'COD'}`;
+            const reportWin = !FINALIZED_OUTCOME_STATUSES.has(b.status)
+              ? evaluateAttendanceReportingWindow(b)
+              : null;
 
             return (
               <button
@@ -362,6 +385,12 @@ export function PreOrdersListView({
                     {b.unreadForStaff && (
                       <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-espresso text-sunburst">
                         Unread
+                      </span>
+                    )}
+                    {reportWin?.state === 'open' && (
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#FFD166] text-[#2E1F14]">
+                        <Clock className="w-2.5 h-2.5" />
+                        <span>48h Report ({reportWin.hoursRemaining}h)</span>
                       </span>
                     )}
                   </div>

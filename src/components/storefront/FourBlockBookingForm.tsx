@@ -273,7 +273,8 @@ export function FourBlockBookingForm({
   const [inquiryMessage, setInquiryMessage] = useState('');
 
   // Contact & Reconfirm
-  const [guestName, setGuestName] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
   const [countryCode, setCountryCode] = useState('+84');
   const [phoneInput, setPhoneInput] = useState('');
   const [guestEmail, setGuestEmail] = useState('');
@@ -558,7 +559,11 @@ export function FourBlockBookingForm({
     e.preventDefault();
     setFormError('');
 
-    if (!guestName.trim() || !phoneInput.trim() || phoneInput.trim().length < 6) {
+    const cleanFirstName = firstName.trim();
+    const cleanLastName = lastName.trim();
+    const fullGuestName = [cleanFirstName, cleanLastName].filter(Boolean).join(' ').trim();
+
+    if (!cleanFirstName || !phoneInput.trim() || phoneInput.trim().length < 6) {
       setFormError(t.booking.errMissingContact);
       return;
     }
@@ -615,7 +620,9 @@ export function FourBlockBookingForm({
           brandSlug: brandDoc.brandSlug,
           ownerUid: brandDoc.ownerUid,
           guestUid: undefined,
-          guestName: guestName.trim(),
+          firstName: cleanFirstName,
+          lastName: cleanLastName || undefined,
+          guestName: fullGuestName,
           contact: formattedPhone,
           countryCode,
           guestEmail: cleanEmail || undefined,
@@ -680,7 +687,9 @@ export function FourBlockBookingForm({
           brandSlug: brandDoc.brandSlug,
           ownerUid: brandDoc.ownerUid,
           guestUid: undefined,
-          guestName: guestName.trim(),
+          firstName: cleanFirstName,
+          lastName: cleanLastName || undefined,
+          guestName: fullGuestName,
           contact: formattedPhone,
           countryCode,
           guestEmail: cleanEmail || undefined,
@@ -703,12 +712,16 @@ export function FourBlockBookingForm({
           guestCount: isPreorderMode ? undefined : guestCount,
           preferences: prefsParts.join(' · ') || undefined,
           datetime: `${selectedDateIso} · ${selectedTime24h} (GMT+7)`,
+          arrivalDate: selectedDateIso,
+          arrivalTime: selectedTime24h,
+          fulfillmentMethod: isPreorderMode ? fulfillmentLabel : undefined,
           address: isPreorderMode
             ? fulfillmentType === 'pickup'
               ? `${brandDoc.businessName} · ${t.booking.fulfillmentPickup}`
               : deliveryAddress.trim() || fulfillmentLabel
             : undefined,
           total: totalEstimateStr,
+          balanceNote: isPreorderMode ? 'COD / Pay upon confirmation' : undefined,
           status: 'Pending',
           visits: 1,
           staffNote:
@@ -1232,47 +1245,63 @@ export function FourBlockBookingForm({
       <div className="space-y-3 border-t border-champagne/25 pt-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
-            <label htmlFor="guest-name-input" className="block text-xs font-bold text-espresso mb-1">
-              {t.booking.guestNameLabel} *
+            <label htmlFor="guest-first-name-input" className="block text-xs font-bold text-espresso mb-1">
+              First Name *
             </label>
             <input
-              id="guest-name-input"
+              id="guest-first-name-input"
               type="text"
+              autoComplete="given-name"
               required
-              value={guestName}
-              onChange={(e) => setGuestName(e.target.value)}
-              placeholder={t.booking.guestNamePlaceholder}
+              value={firstName}
+              onChange={(e) => setFirstName(e.target.value)}
+              placeholder="e.g., Linh"
               className="w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
             />
           </div>
 
-          <div className="min-w-0">
-            <label htmlFor="guest-phone-input" className="block text-xs font-bold text-espresso mb-1">
-              {t.booking.contactLabel} *
+          <div>
+            <label htmlFor="guest-last-name-input" className="block text-xs font-bold text-espresso mb-1">
+              Last Name
             </label>
-            <div className="flex gap-1.5 min-w-0 w-full">
-              <select
-                aria-label="Country dial code"
-                value={countryCode}
-                onChange={(e) => setCountryCode(e.target.value)}
-                className="w-[88px] sm:w-24 min-h-[44px] px-1.5 rounded-xl bg-cream border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne shrink-0"
-              >
-                {COUNTRY_CODES.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-              <input
-                id="guest-phone-input"
-                type="tel"
-                required
-                value={phoneInput}
-                onChange={(e) => setPhoneInput(e.target.value)}
-                placeholder={t.booking.contactPlaceholder}
-                className="flex-1 min-w-0 min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
-              />
-            </div>
+            <input
+              id="guest-last-name-input"
+              type="text"
+              autoComplete="family-name"
+              value={lastName}
+              onChange={(e) => setLastName(e.target.value)}
+              placeholder="e.g., Nguyen"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+            />
+          </div>
+        </div>
+
+        <div className="min-w-0">
+          <label htmlFor="guest-phone-input" className="block text-xs font-bold text-espresso mb-1">
+            {t.booking.contactLabel} *
+          </label>
+          <div className="flex gap-1.5 min-w-0 w-full">
+            <select
+              aria-label="Country dial code"
+              value={countryCode}
+              onChange={(e) => setCountryCode(e.target.value)}
+              className="w-[88px] sm:w-24 min-h-[44px] px-1.5 rounded-xl bg-cream border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne shrink-0"
+            >
+              {COUNTRY_CODES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            <input
+              id="guest-phone-input"
+              type="tel"
+              required
+              value={phoneInput}
+              onChange={(e) => setPhoneInput(e.target.value)}
+              placeholder={t.booking.contactPlaceholder}
+              className="flex-1 min-w-0 min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+            />
           </div>
         </div>
 
@@ -1429,9 +1458,13 @@ export function FourBlockBookingForm({
 
       {/* BLOCK 4: Submit & Live Estimate */}
       <div className="space-y-2.5 border-t border-champagne/25 pt-4">
-        <div className="flex items-center justify-between text-xs">
-          <span className="text-slate font-medium">{t.booking.estimatedTotal}</span>
-          <span className="text-lg font-bold text-espresso tabular-nums">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <div className="min-w-0">
+            <span className="text-slate font-medium">
+              {isPreorderFlow ? 'Total Amount (excl. VAT & shipping)' : t.booking.estimatedTotal}
+            </span>
+          </div>
+          <span className="text-lg font-bold text-espresso tabular-nums shrink-0">
             {activeMode === 'inquiry' ||
             (activeMode === 'preorder' && fulfillmentType === 'crossborder')
               ? t.common.freeInquiry

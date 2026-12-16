@@ -5,11 +5,13 @@ import {
   CalendarClock,
   Camera,
   Check,
+  Clock,
   Copy,
   Edit3,
   ExternalLink,
   Globe,
   History,
+  Lock,
   Mail,
   MapPin,
   Package,
@@ -22,9 +24,11 @@ import {
   Trash2,
   User,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
+  PREORDER_BALANCE_NOTE_CHIPS,
   buildBookingCardShareText,
   buildBookingReconfirmQrUrl,
   buildBrandReviewUrl,
@@ -32,6 +36,7 @@ import {
   buildWhatsAppReconfirmUrl,
   createAuditChangeNote,
   deriveFulfillmentBadge,
+  evaluateAttendanceReportingWindow,
   formatVndAmount,
   isServiceBookingRecord,
   splitBookingDateTime,
@@ -81,8 +86,10 @@ const PREORDER_STATUSES: BookingStatus[] = [
   'In Progress / Packed',
   'Packed / Ready',
   'Shipped',
+  'Partial Show',
   'Completed / Delivered',
   'Completed',
+  'No-Show',
   'Cancelled',
 ];
 
@@ -103,8 +110,9 @@ export function BookingDetailsCardModal({
   onOpenBrandWorkspace,
 }: BookingDetailsCardModalProps) {
   const isService = isServiceBookingRecord(booking);
+  const isRootAdmin = actorRole === 'platform_admin';
   const canArchiveOrCancel = actorRole !== 'staff';
-  const canDeleteRecord = actorRole === 'platform_admin' && Boolean(onDeleteBooking);
+  const canDeleteRecord = isRootAdmin && Boolean(onDeleteBooking);
 
   const [screenshotMode, setScreenshotMode] = useState(false);
   const [copiedCard, setCopiedCard] = useState(false);
@@ -114,6 +122,23 @@ export function BookingDetailsCardModal({
   const [noteAddedToast, setNoteAddedToast] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  // Pre-Order Balance Note inline editor
+  const [balanceNoteDraft, setBalanceNoteDraft] = useState(
+    booking.balanceNote || (!isService ? 'COD / Pay upon confirmation' : '')
+  );
+  const [balanceSavedToast, setBalanceSavedToast] = useState(false);
+
+  // 48-hour No-Show / Partial-Show reporting state
+  const [attendanceNote, setAttendanceNote] = useState(booking.noShowNote || '');
+  const [attendanceSavedToast, setAttendanceSavedToast] = useState<string | null>(null);
+
+  const attendanceWindow = evaluateAttendanceReportingWindow(booking);
+  const isAttendanceLocked = attendanceWindow.state === 'expired' && !isRootAdmin;
+  const canReportAttendance =
+    isRootAdmin ||
+    attendanceWindow.state === 'open' ||
+    attendanceWindow.state === 'unscheduled';
 
   const { dateLabel, timeLabel } = splitBookingDateTime(booking.datetime);
   const displayDate = booking.arrivalDate || dateLabel;
@@ -133,6 +158,60 @@ export function BookingDetailsCardModal({
   const statusOptions = baseStatusList.includes(booking.status)
     ? baseStatusList
     : [booking.status, ...baseStatusList];
+
+  const handleSaveBalanceNote = (nextValue?: string) => {
+    const clean = (nextValue ?? balanceNoteDraft).trim().slice(0, 200);
+    if (!clean) return;
+    setBalanceNoteDraft(clean);
+    const entry = createAuditChangeNote({
+      note: `Updated Balance Note → ${clean}`,
+      action: 'balance_note_updated',
+      updatedByEmail: actorEmail || actorName || brandName,
+      updatedByRole: actorRole,
+    });
+    onUpdateBookingWithAudit(
+      booking.code,
+      {
+        balanceNote: clean,
+        changeNotes: [entry, ...(booking.changeNotes || [])],
+      },
+      `Balance note updated to "${clean}"`,
+      'balance_note_updated'
+    );
+    setBalanceSavedToast(true);
+    setTimeout(() => setBalanceSavedToast(false), 2200);
+  };
+
+  const handleReportAttendanceOutcome = (targetStatus: 'Partial Show' | 'No-Show') => {
+    if (!canReportAttendance) return;
+    const cleanNote = attendanceNote.trim().slice(0, 400);
+    const reportedAt = new Date().toISOString();
+    const reportedBy = actorEmail || actorName || brandName;
+    const auditLabel = cleanNote
+      ? `Marked ${targetStatus}${isRootAdmin && attendanceWindow.state === 'expired' ? ' (Root Admin override)' : ''}: ${cleanNote}`
+      : `Marked ${targetStatus}${isRootAdmin && attendanceWindow.state === 'expired' ? ' (Root Admin override)' : ''}`;
+    const entry = createAuditChangeNote({
+      note: auditLabel,
+      action: targetStatus === 'No-Show' ? 'marked_no_show' : 'marked_partial_show',
+      updatedByEmail: reportedBy,
+      updatedByRole: actorRole,
+    });
+    onUpdateBookingWithAudit(
+      booking.code,
+      {
+        status: targetStatus,
+        noShowNote: cleanNote || undefined,
+        attendanceReportedAt: reportedAt,
+        attendanceReportedBy: reportedBy,
+        unreadForStaff: false,
+        changeNotes: [entry, ...(booking.changeNotes || [])],
+      },
+      auditLabel,
+      targetStatus === 'No-Show' ? 'marked_no_show' : 'marked_partial_show'
+    );
+    setAttendanceSavedToast(targetStatus);
+    setTimeout(() => setAttendanceSavedToast(null), 2600);
+  };
 
   const handleCopy = async (value: string, kind: 'card' | 'qr' | 'review') => {
     try {
@@ -303,13 +382,25 @@ export function BookingDetailsCardModal({
                 </div>
               )}
 
-              <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-[#F6EBD2]/70 border border-[#C89D44]/60">
-                <span className="text-xs font-bold text-[#2E1F14]">
-                  Estimated Total (Zero Deposit)
-                </span>
-                <span className="text-base font-extrabold text-[#2E1F14] tabular-nums">
-                  {booking.total}
-                </span>
+              <div className="px-3 py-2.5 rounded-xl bg-[#F6EBD2]/70 border border-[#C89D44]/60 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#2E1F14]">
+                    {isService
+                      ? 'Estimated Total (Zero Deposit)'
+                      : 'Total Amount (excl. VAT & shipping)'}
+                  </span>
+                  <span className="text-base font-extrabold text-[#2E1F14] tabular-nums">
+                    {booking.total}
+                  </span>
+                </div>
+                {!isService && (
+                  <div className="flex items-center justify-between gap-2 text-[11px] border-t border-[#C89D44]/30 pt-1">
+                    <span className="text-slate font-semibold">Balance Note</span>
+                    <span className="font-bold text-[#2E1F14]">
+                      {booking.balanceNote || 'COD / Pay upon confirmation'}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -431,16 +522,33 @@ export function BookingDetailsCardModal({
             <select
               aria-label={`Change status for ${booking.code}`}
               value={booking.status}
-              onChange={(e) =>
-                onUpdateStatus(booking.code, e.target.value as BookingStatus, booking.brandSlug)
-              }
+              onChange={(e) => {
+                const nextStatus = e.target.value as BookingStatus;
+                if (
+                  isAttendanceLocked &&
+                  (nextStatus === 'Partial Show' ||
+                    nextStatus === 'No-Show' ||
+                    booking.status === 'Partial Show' ||
+                    booking.status === 'No-Show')
+                ) {
+                  return;
+                }
+                onUpdateStatus(booking.code, nextStatus, booking.brandSlug);
+              }}
               className="h-10 px-3 rounded-xl bg-[#FAF8F5] border border-[#C89D44] text-xs font-bold text-[#2E1F14] focus:outline-none"
             >
-              {statusOptions.map((s) => (
-                <option key={s} value={s}>
-                  Status: {s}
-                </option>
-              ))}
+              {statusOptions.map((s) => {
+                const optionLocked =
+                  isAttendanceLocked &&
+                  (s === 'Partial Show' || s === 'No-Show') &&
+                  booking.status !== s;
+                return (
+                  <option key={s} value={s} disabled={optionLocked}>
+                    Status: {s}
+                    {optionLocked ? ' (48h window closed)' : ''}
+                  </option>
+                );
+              })}
             </select>
 
             <button
@@ -612,14 +720,21 @@ export function BookingDetailsCardModal({
 
           {/* Itemized Services / Products × Quantity */}
           <div className="rounded-2xl border border-[#E2C98F] overflow-hidden">
-            <div className="px-3.5 py-2.5 bg-[#FAF8F5] border-b border-[#E2C98F]/70 flex items-center justify-between">
+            <div className="px-3.5 py-2.5 bg-[#FAF8F5] border-b border-[#E2C98F]/70 flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-bold uppercase tracking-wider text-[#C89D44] inline-flex items-center gap-1.5">
                 {isService ? <Sparkles className="w-3.5 h-3.5" /> : <Package className="w-3.5 h-3.5" />}
                 <span>{isService ? 'Services × Quantity' : 'Products × Quantity'}</span>
               </span>
-              <span className="text-sm font-extrabold text-[#2E1F14] tabular-nums">
-                {booking.total}
-              </span>
+              <div className="text-right">
+                {!isService && (
+                  <div className="text-[10px] font-semibold text-slate">
+                    Total Amount (excl. VAT &amp; shipping)
+                  </div>
+                )}
+                <span className="text-sm font-extrabold text-[#2E1F14] tabular-nums">
+                  {booking.total}
+                </span>
+              </div>
             </div>
 
             {booking.items && booking.items.length > 0 ? (
@@ -653,6 +768,164 @@ export function BookingDetailsCardModal({
                 {booking.options ? (
                   <span className="font-normal text-slate"> · {booking.options}</span>
                 ) : null}
+              </div>
+            )}
+          </div>
+
+          {/* Pre-Order Balance Note (Editable by Owner / Brand Admin / Root Admin) */}
+          {!isService && (
+            <div className="no-print rounded-2xl border border-[#C89D44]/60 bg-[#FAF8F5] p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#C89D44] inline-flex items-center gap-1.5">
+                  <Wallet className="w-3.5 h-3.5" />
+                  <span>Pre-Order Balance Note</span>
+                </span>
+                {balanceSavedToast ? (
+                  <span className="text-[11px] font-bold text-[#C89D44]">Saved ✓</span>
+                ) : (
+                  <span className="text-[11px] font-semibold text-slate">
+                    Excludes VAT, shipping &amp; arising fees
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {PREORDER_BALANCE_NOTE_CHIPS.map((chip) => {
+                  const active = balanceNoteDraft.trim().toLowerCase() === chip.toLowerCase();
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      disabled={actorRole === 'staff'}
+                      onClick={() => handleSaveBalanceNote(chip)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition disabled:opacity-50 ${
+                        active
+                          ? 'bg-[#2E1F14] text-[#FFD166] border-[#2E1F14]'
+                          : 'bg-white text-[#2E1F14] border-[#E2C98F] hover:border-[#C89D44]'
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={balanceNoteDraft}
+                  onChange={(e) => setBalanceNoteDraft(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleSaveBalanceNote()}
+                  disabled={actorRole === 'staff'}
+                  placeholder="e.g., Deposited 500,000₫, remaining COD on delivery..."
+                  className="flex-1 h-9 px-3 rounded-xl bg-white border border-[#E2C98F] text-xs text-[#2E1F14] focus:outline-none focus:border-[#C89D44] disabled:opacity-60"
+                />
+                {actorRole !== 'staff' && (
+                  <button
+                    type="button"
+                    onClick={() => handleSaveBalanceNote()}
+                    className="px-3.5 h-9 rounded-xl bg-[#2E1F14] text-[#FFD166] font-bold text-xs shrink-0"
+                  >
+                    Save Note
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 48-Hour Partial Show / No-Show Reporting Window (Service Bookings & Pre-Orders) */}
+          <div className="no-print rounded-2xl border border-[#E2C98F] bg-white p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#2E1F14] inline-flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-[#C89D44]" />
+                <span>Attendance &amp; Outcome Reporting (48h Window)</span>
+              </span>
+
+              {attendanceWindow.state === 'open' && (
+                <span className="px-2.5 py-0.5 rounded-md bg-[#FFD166] text-[#2E1F14] text-[10px] font-bold">
+                  48h window open · {attendanceWindow.hoursRemaining}h left
+                </span>
+              )}
+              {attendanceWindow.state === 'before_window' && (
+                <span className="px-2.5 py-0.5 rounded-md bg-[#FAF8F5] border border-[#E2C98F] text-slate text-[10px] font-bold">
+                  Opens 1h after scheduled time ({attendanceWindow.hoursUntilOpen}h)
+                </span>
+              )}
+              {attendanceWindow.state === 'expired' && !isRootAdmin && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-[#FAF8F5] border border-[#E2C98F] text-slate text-[10px] font-bold">
+                  <Lock className="w-3 h-3" />
+                  <span>48h Window Closed</span>
+                </span>
+              )}
+              {attendanceWindow.state === 'expired' && isRootAdmin && (
+                <span className="px-2.5 py-0.5 rounded-md bg-[#2E1F14] text-[#FFD166] text-[10px] font-bold">
+                  Root Admin Override Active
+                </span>
+              )}
+            </div>
+
+            {attendanceSavedToast && (
+              <div className="rounded-xl bg-[#F6EBD2] border border-[#C89D44] px-3 py-1.5 text-[11px] font-bold text-[#2E1F14]">
+                Outcome saved as {attendanceSavedToast} ✓
+              </div>
+            )}
+
+            {(booking.noShowNote || booking.attendanceReportedAt) && (
+              <div className="rounded-xl bg-[#FAF8F5] border border-[#E2C98F]/70 px-3 py-2 text-[11px] text-[#2E1F14] space-y-0.5">
+                {booking.noShowNote && (
+                  <div>
+                    <span className="font-bold text-slate">Recorded Note:</span>{' '}
+                    <span className="font-semibold">{booking.noShowNote}</span>
+                  </div>
+                )}
+                {booking.attendanceReportedAt && (
+                  <div className="text-[10px] text-slate">
+                    Reported by <strong className="text-[#2E1F14]">{booking.attendanceReportedBy || 'Team'}</strong> ·{' '}
+                    {new Date(booking.attendanceReportedAt).toLocaleString()}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {isAttendanceLocked ? (
+              <p className="text-[11px] text-slate">
+                The 48-hour reporting window (starting 1 hour after the scheduled{' '}
+                {isService ? 'arrival' : 'delivery/pickup'} time) has closed. Partial Show / No-Show edits are now locked to Root Admin.
+              </p>
+            ) : attendanceWindow.state === 'before_window' && !isRootAdmin ? (
+              <p className="text-[11px] text-slate">
+                Quick Partial Show and No-Show reporting unlocks 1 hour after the scheduled{' '}
+                {isService ? 'arrival' : 'delivery/pickup'} time and stays open for 48 hours.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  value={attendanceNote}
+                  onChange={(e) => setAttendanceNote(e.target.value)}
+                  placeholder={
+                    isService
+                      ? 'Optional note (e.g., 2 of 4 guests arrived, unreachable on WhatsApp)...'
+                      : 'Optional note (e.g., recipient declined partial box, unreachable at delivery)...'
+                  }
+                  className="w-full h-9 px-3 rounded-xl bg-[#FAF8F5] border border-[#E2C98F] text-xs text-[#2E1F14] focus:outline-none focus:border-[#C89D44]"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleReportAttendanceOutcome('Partial Show')}
+                    className="h-9 px-3.5 rounded-xl bg-[#F6EBD2] border border-[#C89D44] hover:brightness-95 text-xs font-bold text-[#2E1F14]"
+                  >
+                    Mark Partial Show
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleReportAttendanceOutcome('No-Show')}
+                    className="h-9 px-3.5 rounded-xl bg-[#2E1F14] hover:opacity-95 text-xs font-bold text-[#FFD166]"
+                  >
+                    Mark No-Show
+                  </button>
+                </div>
               </div>
             )}
           </div>

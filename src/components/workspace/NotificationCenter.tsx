@@ -28,6 +28,7 @@ export interface UseRealtimeNotificationsOptions {
   soundEnabled?: boolean;
   extraUnreadCount?: number;
   brandNameMap?: Record<string, string>;
+  enabled?: boolean;
 }
 
 export function resolveNotificationTargetUrl(notif: BrandNotificationRecord): string {
@@ -66,6 +67,7 @@ export function useRealtimeNotifications({
   soundEnabled = true,
   extraUnreadCount = 0,
   brandNameMap,
+  enabled = true,
 }: UseRealtimeNotificationsOptions) {
   const [notifications, setNotifications] = useState<BrandNotificationRecord[]>([]);
   const [latestToast, setLatestToast] = useState<BrandNotificationRecord | null>(null);
@@ -97,6 +99,7 @@ export function useRealtimeNotifications({
     setLatestToast(null);
     setNotifications([]);
 
+    if (!enabled) return;
     if (scope === 'brand' && !cleanBrand) return;
 
     let unsubSnap: (() => void) | null = null;
@@ -199,7 +202,7 @@ export function useRealtimeNotifications({
       unsubAuth();
       unsubSnap?.();
     };
-  }, [scope, cleanBrand]);
+  }, [scope, cleanBrand, enabled]);
 
   const effectiveUid = currentUserUid || auth.currentUser?.uid || '';
 

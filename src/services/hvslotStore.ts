@@ -990,6 +990,7 @@ export async function onHvslotAuth(
             brand,
             brandSlug: brand,
             ownerUid: uid,
+            ownerEmail: email.slice(0, 160),
             adminUids: [uid],
             teamMembers: { [uid]: ownerTeamEntry },
             businessName: payload.businessName.trim(),
@@ -1005,6 +1006,9 @@ export async function onHvslotAuth(
             reviewMode: 'builtin',
             gmapsUrl: defaultGmaps,
             googleMapsReviewUrl: defaultGmaps,
+            notificationSettings: {
+              notifyEmails: email ? [email.slice(0, 160)] : [],
+            },
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -1184,6 +1188,7 @@ export async function onHvslotAuth(
           brand,
           brandSlug: brand,
           ownerUid: uid,
+          ownerEmail: email.slice(0, 160),
           adminUids: [uid],
           teamMembers: { [uid]: ownerTeamEntry },
           businessName: payload.businessName.trim(),
@@ -1199,6 +1204,9 @@ export async function onHvslotAuth(
           reviewMode: 'builtin',
           gmapsUrl: defaultGmaps,
           googleMapsReviewUrl: defaultGmaps,
+          notificationSettings: {
+            notifyEmails: email ? [email.slice(0, 160)] : [],
+          },
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -1339,10 +1347,12 @@ export async function onHvslotAuth(
               const isCreatorAdmin =
                 Boolean(auth.currentUser.emailVerified) &&
                 (auth.currentUser.email || '').toLowerCase() === PLATFORM_ADMIN_EMAIL;
+              const ownerEmailClean = (auth.currentUser.email || payload.email || '').trim().toLowerCase().slice(0, 160);
               await setDoc(doc(firestoreDb, 'brands', newBrand), {
                 brand: newBrand,
                 brandSlug: newBrand,
                 ownerUid: uid,
+                ...(ownerEmailClean ? { ownerEmail: ownerEmailClean } : {}),
                 businessName: payload.businessName.trim(),
                 category: payload.category || existing?.category || 'Spa & Wellness',
                 templateId: 'default',
@@ -1351,6 +1361,9 @@ export async function onHvslotAuth(
                 reviewMode: existing?.reviewMode || db.reviewMode,
                 gmapsUrl: existing?.gmapsUrl || db.gmapsUrl,
                 googleMapsReviewUrl: existing?.gmapsUrl || db.gmapsUrl,
+                notificationSettings: {
+                  notifyEmails: ownerEmailClean ? [ownerEmailClean] : [],
+                },
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),
               });

@@ -215,16 +215,18 @@ service cloud.firestore {
     function isValidBrandStorefront(data, slug) {
       return data.keys().hasAll(['brand', 'ownerUid', 'businessName', 'category', 'reviewMode', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'brand', 'brandSlug', 'ownerUid', 'adminUids', 'teamMembers',
-          'businessName', 'category', 'templateId', 'status', 'subdomainStatus',
+          'brand', 'brandSlug', 'ownerUid', 'ownerEmail', 'adminUids', 'teamMembers',
+          'businessName', 'category', 'pageType', 'templateId', 'status', 'subdomainStatus',
           'enabledModes', 'themeTokens', 'businessInfo', 'services', 'products',
           'media', 'reviewMode', 'gmapsUrl', 'googleMapsReviewUrl', 'logoUrl',
           'logoAttachment', 'catalogMedia', 'catalogUrls', 'notificationSettings',
+          'schedulingConfig', 'i18n',
           'createdAt', 'updatedAt'
         ])
         && isValidBrandSlug(data.brand) && data.brand == slug
         && (!('brandSlug' in data) || (isValidBrandSlug(data.brandSlug) && data.brandSlug == slug))
         && data.ownerUid is string && data.ownerUid.size() <= 128
+        && (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160))
         && (!('adminUids' in data) || (
           data.adminUids is list
           && data.adminUids.size() <= 50
@@ -233,7 +235,11 @@ service cloud.firestore {
         && (!('teamMembers' in data) || (data.teamMembers is map && data.teamMembers.size() <= 50))
         && data.businessName is string && data.businessName.size() <= 120
         && data.category is string && data.category.size() <= 60
-        && (!('templateId' in data) || data.templateId in ['default', 'rosiewellnessspa', 'henryvoselects'])
+        && (!('pageType' in data) || data.pageType in ['service', 'preorder', 'hybrid'])
+        && (!('templateId' in data) || data.templateId in [
+          'default', 'rosiewellnessspa', 'henryvoselects',
+          'spa-default', 'preorder-default', 'spa-wellness', 'product-preorder'
+        ])
         && (!('status' in data) || data.status in ['active', 'pending_setup'])
         && (!('subdomainStatus' in data) || data.subdomainStatus in ['active', 'pending'])
         && (!('enabledModes' in data) || (data.enabledModes is list && data.enabledModes.size() <= 3))
@@ -250,6 +256,8 @@ service cloud.firestore {
         && (!('catalogMedia' in data) || (data.catalogMedia is map && data.catalogMedia.size() <= 30))
         && (!('catalogUrls' in data) || (data.catalogUrls is map && data.catalogUrls.size() <= 30))
         && (!('notificationSettings' in data) || (data.notificationSettings is map && data.notificationSettings.size() <= 10))
+        && (!('schedulingConfig' in data) || (data.schedulingConfig is map && data.schedulingConfig.size() <= 20))
+        && (!('i18n' in data) || (data.i18n is map && data.i18n.size() <= 8))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -262,7 +270,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'brandSlug', 'ownerUid', 'title', 'summary', 'body',
           'ctaType', 'ctaLabel', 'linkedItemId', 'externalUrl', 'imageUrl',
-          'pinned', 'published', 'expiresAt', 'createdAt', 'updatedAt'
+          'pinned', 'published', 'expiresAt', 'i18n', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id) && data.id == updateId
         && isValidBrandSlug(data.brandSlug) && data.brandSlug == brandSlug
@@ -278,6 +286,7 @@ service cloud.firestore {
         && data.pinned is bool
         && data.published is bool
         && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 64))
+        && (!('i18n' in data) || (data.i18n is map && data.i18n.size() <= 8))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -409,12 +418,13 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'code', 'refCode', 'brandSlug', 'brandName', 'ownerUid', 'guestUid', 'guestSessionUid',
-          'guestName', 'contact', 'countryCode', 'guestEmail', 'countryGroup',
+          'firstName', 'lastName', 'guestName', 'contact', 'countryCode', 'guestEmail', 'countryGroup',
           'channel', 'reconfirmChannel', 'source', 'sourceCode', 'mode',
           'type', 'item', 'items', 'estimatedTotal', 'productRefCode', 'options',
           'guestCount', 'preferences', 'datetime', 'arrivalDate', 'arrivalTime',
           'durationMins', 'seatingArea', 'therapistOrRoom', 'treatmentPreference',
-          'fulfillmentMethod', 'paymentMethod', 'unitWeight', 'address', 'total', 'status', 'visits',
+          'fulfillmentMethod', 'paymentMethod', 'unitWeight', 'address', 'total', 'balanceNote',
+          'status', 'noShowNote', 'attendanceReportedAt', 'attendanceReportedBy', 'visits',
           'staffNote', 'assignedStaff', 'assignedStationOrTable', 'confirmedTimeWindow',
           'bookedByAgent', 'salesAgent',
           'thankYouNote', 'archived', 'customerKey', 'createdByEmail', 'createdByRole',
@@ -427,6 +437,8 @@ service cloud.firestore {
         && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128))
         && (!('guestUid' in data) || (data.guestUid is string && data.guestUid.size() <= 128))
         && (!('guestSessionUid' in data) || (data.guestSessionUid is string && data.guestSessionUid.size() <= 128))
+        && (!('firstName' in data) || (data.firstName is string && data.firstName.size() <= 80))
+        && (!('lastName' in data) || (data.lastName is string && data.lastName.size() <= 80))
         && data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 100
         && data.contact is string && data.contact.size() >= 1 && data.contact.size() <= 80
         && (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 16))
@@ -460,11 +472,15 @@ service cloud.firestore {
         && (!('unitWeight' in data) || (data.unitWeight is string && data.unitWeight.size() <= 60))
         && (!('address' in data) || (data.address is string && data.address.size() <= 240))
         && data.total is string && data.total.size() <= 40
+        && (!('balanceNote' in data) || (data.balanceNote is string && data.balanceNote.size() <= 200))
         && data.status in [
           'Pending', 'Reconfirmed', 'Confirmed', 'In Progress / Packed',
           'Packed / Ready', 'Shipped', 'Completed / Delivered', 'Completed',
           'Partial Show', 'Rescheduled', 'Cancelled', 'No-Show', 'lead'
         ]
+        && (!('noShowNote' in data) || (data.noShowNote is string && data.noShowNote.size() <= 400))
+        && (!('attendanceReportedAt' in data) || (data.attendanceReportedAt is string && data.attendanceReportedAt.size() <= 64))
+        && (!('attendanceReportedBy' in data) || (data.attendanceReportedBy is string && data.attendanceReportedBy.size() <= 160))
         && data.visits is number && data.visits >= 1 && data.visits <= 10000
         && data.staffNote is string && data.staffNote.size() <= 500
         && (!('assignedStaff' in data) || (data.assignedStaff is string && data.assignedStaff.size() <= 100))
@@ -592,9 +608,27 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // 3. Startup Connection Check Document
+    function isValidPlatformAlertsConfig(data) {
+      return data.keys().hasAll(['rootEmailOnBooking', 'rootEmailOnChat', 'updatedAt'])
+        && data.keys().hasOnly(['rootEmailOnBooking', 'rootEmailOnChat', 'updatedBy', 'updatedAt'])
+        && data.rootEmailOnBooking is bool
+        && data.rootEmailOnChat is bool
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 160))
+        && data.updatedAt is timestamp;
+    }
+
+    // 3. Startup Connection Check Document & Non-PII Platform Alert Flags
     match /test/connection {
       allow get: if true;
+    }
+
+    match /platformConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'alerts';
+      allow create, update: if isPrimaryAdmin()
+        && isValidId(configId)
+        && configId == 'alerts'
+        && isValidPlatformAlertsConfig(incoming())
+        && incoming().updatedAt == request.time;
     }
 
     // 4. Private User Profiles (Owner-Only + Verified Platform Admin Console)
@@ -709,7 +743,7 @@ service cloud.firestore {
     }
 
     match /{path=**}/notifications/{notificationId} {
-      allow get, list: if isPrimaryAdmin() || isAdmin();
+      allow get, list: if isPrimaryAdmin();
     }
 
     match /{path=**}/customers/{customerId} {
@@ -734,7 +768,7 @@ service cloud.firestore {
           || (
             (!('status' in incoming()) || incoming().status == 'pending_setup')
             && (!('subdomainStatus' in incoming()) || incoming().subdomainStatus == 'pending')
-            && (!('templateId' in incoming()) || incoming().templateId == 'default')
+            && (!('templateId' in incoming()) || incoming().templateId in ['default', 'spa-default', 'preorder-default'])
           )
         );
       allow update: if isSignedIn()
@@ -748,13 +782,13 @@ service cloud.firestore {
           (
             isPrimaryAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'ownerUid', 'adminUids', 'teamMembers',
-              'brandSlug', 'businessName', 'category', 'templateId',
+              'ownerUid', 'ownerEmail', 'adminUids', 'teamMembers',
+              'brandSlug', 'businessName', 'category', 'pageType', 'templateId',
               'status', 'subdomainStatus', 'enabledModes', 'themeTokens',
               'businessInfo', 'services', 'products', 'media',
               'reviewMode', 'gmapsUrl', 'googleMapsReviewUrl',
               'logoUrl', 'logoAttachment', 'catalogMedia', 'catalogUrls',
-              'notificationSettings', 'updatedAt'
+              'notificationSettings', 'schedulingConfig', 'i18n', 'updatedAt'
             ])
           )
           // Primary Owner can manage storefront copy/catalog AND teamMembers / adminUids (keeping ownerUid immutable)
@@ -762,12 +796,12 @@ service cloud.firestore {
             isBrandPrimaryOwner(brandSlug)
             && incoming().ownerUid == existing().ownerUid
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'adminUids', 'teamMembers',
+              'ownerEmail', 'adminUids', 'teamMembers',
               'brandSlug', 'businessName', 'category', 'enabledModes',
               'themeTokens', 'businessInfo', 'services', 'products', 'media',
               'reviewMode', 'gmapsUrl', 'googleMapsReviewUrl',
               'logoUrl', 'logoAttachment', 'catalogMedia', 'catalogUrls',
-              'notificationSettings', 'updatedAt'
+              'notificationSettings', 'schedulingConfig', 'i18n', 'updatedAt'
             ])
           )
           // Brand Admin can manage storefront copy/catalog/media/reviews (cannot alter ownerUid, adminUids, teamMembers, or publish gates)
@@ -779,7 +813,7 @@ service cloud.firestore {
               'themeTokens', 'businessInfo', 'services', 'products', 'media',
               'reviewMode', 'gmapsUrl', 'googleMapsReviewUrl',
               'logoUrl', 'logoAttachment', 'catalogMedia', 'catalogUrls',
-              'notificationSettings', 'updatedAt'
+              'notificationSettings', 'schedulingConfig', 'i18n', 'updatedAt'
             ])
           )
           // Invited user atomically adding ONLY themselves when claiming a matching pending invite
@@ -1196,12 +1230,13 @@ service cloud.firestore {
               || isBrandAdminOrOwner(existing().brandSlug)
             )
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'guestName', 'contact', 'countryCode', 'guestEmail', 'countryGroup',
+              'firstName', 'lastName', 'guestName', 'contact', 'countryCode', 'guestEmail', 'countryGroup',
               'channel', 'reconfirmChannel', 'source', 'sourceCode', 'mode', 'type',
               'item', 'items', 'estimatedTotal', 'productRefCode', 'options',
               'guestCount', 'preferences', 'datetime', 'arrivalDate', 'arrivalTime',
               'durationMins', 'seatingArea', 'therapistOrRoom', 'treatmentPreference',
-              'fulfillmentMethod', 'unitWeight', 'address', 'total', 'status', 'visits',
+              'fulfillmentMethod', 'unitWeight', 'address', 'total', 'balanceNote', 'status',
+              'noShowNote', 'attendanceReportedAt', 'attendanceReportedBy', 'visits',
               'staffNote', 'assignedStaff', 'assignedStationOrTable', 'confirmedTimeWindow',
               'thankYouNote', 'archived', 'customerKey', 'changeNotes', 'unreadForStaff',
               'messages', 'attachments', 'updatedAt'
@@ -1213,7 +1248,8 @@ service cloud.firestore {
             isSignedIn()
             && isBrandTeamMember(existing().brandSlug)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'staffNote', 'unreadForStaff', 'messages',
+              'status', 'noShowNote', 'attendanceReportedAt', 'attendanceReportedBy',
+              'staffNote', 'unreadForStaff', 'messages',
               'datetime', 'arrivalDate', 'arrivalTime', 'assignedStaff',
               'assignedStationOrTable', 'therapistOrRoom', 'confirmedTimeWindow',
               'changeNotes', 'updatedAt'

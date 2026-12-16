@@ -144,6 +144,8 @@ export interface BookingRecord {
   ownerUid?: string;
   guestUid?: string;
   guestSessionUid?: string;
+  firstName?: string;
+  lastName?: string;
   guestName: string;
   contact: string;
   countryCode?: string;
@@ -174,7 +176,11 @@ export interface BookingRecord {
   unitWeight?: string;
   address?: string;
   total: string;
+  balanceNote?: string;
   status: BookingStatus;
+  noShowNote?: string;
+  attendanceReportedAt?: string;
+  attendanceReportedBy?: string;
   visits: number;
   staffNote: string;
   assignedStaff?: string;
@@ -429,6 +435,7 @@ export interface BrandInviteRecord {
 export interface BrandDocument {
   brandSlug: string;
   ownerUid?: string;
+  ownerEmail?: string;
   adminUids?: string[];
   teamMembers?: Record<string, BrandTeamMember>;
   businessName: string;
@@ -548,6 +555,13 @@ export interface BrandNotificationRecord {
   read?: boolean;
   readBy?: string[];
   createdAt: string;
+}
+
+export interface RootAdminAlertSettings {
+  rootEmailOnBooking: boolean;
+  rootEmailOnChat: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface BusinessProfile {

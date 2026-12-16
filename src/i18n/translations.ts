@@ -498,7 +498,7 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
       bookingTypePreorder: 'Pre-Order',
     },
     chatExtra: {
-      pausedWithBrand: 'Connected with {brand} staff — AI assistant paused',
+      pausedWithBrand: 'Connected with {brand} team — AI assistant paused',
       retry: 'Retry',
       errInvalidCode: 'Please enter a 6-digit reference code like HVS-849201.',
       errPhoneMismatch: 'Verification failed: the last 4 digits of your phone number do not match.',

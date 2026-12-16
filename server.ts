@@ -3,8 +3,7 @@ import type { Request, Response } from 'express';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { GoogleGenAI, Type } from '@google/genai';
-import nodemailer from 'nodemailer';
+import { GoogleGenAI } from '@google/genai';
 
 const PORT = Number(process.env.PORT || 3000);
 const UPLOADS_DIR = path.resolve(process.cwd(), '.hvslot-uploads');
@@ -183,12 +182,19 @@ function resolveEmailProviderStatus(): {
   configured: boolean;
   provider: string | null;
 } {
+  const webhookUrl = (process.env.NOTIFY_WEBHOOK_URL || '').trim();
+  if (webhookUrl) {
+    try {
+      const parsed = new URL(webhookUrl);
+      if (parsed.protocol === 'https:') {
+        return { configured: true, provider: 'Same-Origin /api/notify' };
+      }
+    } catch {
+      // Ignore invalid webhook URL
+    }
+  }
   if ((process.env.RESEND_API_KEY || '').trim()) {
     return { configured: true, provider: 'Resend' };
-  }
-  if ((process.env.SMTP_USER || '').trim() && (process.env.SMTP_PASS || '').trim()) {
-    const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim().toLowerCase();
-    return { configured: true, provider: host.includes('gmail') ? 'Gmail SMTP' : 'SMTP' };
   }
   if ((process.env.BREVO_API_KEY || '').trim()) {
     return { configured: true, provider: 'Brevo' };
@@ -196,28 +202,55 @@ function resolveEmailProviderStatus(): {
   if ((process.env.SENDGRID_API_KEY || '').trim()) {
     return { configured: true, provider: 'SendGrid' };
   }
-  const webhookUrl = (process.env.NOTIFY_WEBHOOK_URL || '').trim();
-  if (webhookUrl) {
-    try {
-      const parsed = new URL(webhookUrl);
-      if (parsed.protocol === 'https:') {
-        return { configured: true, provider: 'HTTPS Webhook' };
-      }
-    } catch {
-      // Ignore invalid webhook URL
-    }
-  }
-  return { configured: false, provider: null };
+  return { configured: true, provider: 'Same-Origin /api/notify' };
 }
 
-async function resolveAuthoritativeBrandRecipients(brandSlug: string): Promise<{
+async function fetchRootAdminAlertSettingsServer(): Promise<{
+  rootEmailOnBooking: boolean;
+  rootEmailOnChat: boolean;
+}> {
+  const defaults = { rootEmailOnBooking: true, rootEmailOnChat: true };
+  const fbCfg = loadFirebaseAppletConfig();
+  if (!fbCfg.projectId || !fbCfg.firestoreDatabaseId) return defaults;
+  try {
+    const restUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      fbCfg.projectId
+    )}/databases/${encodeURIComponent(fbCfg.firestoreDatabaseId)}/documents/platformConfig/alerts`;
+    const fbRes = await fetch(restUrl);
+    if (!fbRes.ok) return defaults;
+    const docJson = (await fbRes.json()) as { fields?: Record<string, unknown> };
+    const data: Record<string, unknown> = {};
+    Object.entries(docJson.fields || {}).forEach(([k, val]) => {
+      data[k] = decodeFirestoreValue(val);
+    });
+    return {
+      rootEmailOnBooking: data.rootEmailOnBooking !== false,
+      rootEmailOnChat: data.rootEmailOnChat !== false,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+async function resolveAuthoritativeBrandRecipients(
+  brandSlug: string,
+  alertKind: 'booking' | 'chat' = 'booking'
+): Promise<{
   recipients: string[];
+  brandAdminEmails: string[];
+  notifyRootAdmin: boolean;
   brandName?: string;
 }> {
-  const candidates: string[] = [ROOT_ADMIN_EMAIL];
+  const brandCandidates: string[] = [];
   let brandName: string | undefined;
 
-  const fbCfg = loadFirebaseAppletConfig();
+  const [rootSettings, fbCfg] = await Promise.all([
+    fetchRootAdminAlertSettingsServer(),
+    Promise.resolve(loadFirebaseAppletConfig()),
+  ]);
+  const notifyRootAdmin =
+    alertKind === 'chat' ? rootSettings.rootEmailOnChat : rootSettings.rootEmailOnBooking;
+
   if (fbCfg.projectId && fbCfg.firestoreDatabaseId && /^[a-z0-9-]+$/.test(brandSlug)) {
     try {
       const restUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
@@ -237,45 +270,60 @@ async function resolveAuthoritativeBrandRecipients(brandSlug: string): Promise<{
           brandName = data.businessName.trim().slice(0, 120);
         }
 
+        if (typeof data.ownerEmail === 'string') {
+          brandCandidates.push(data.ownerEmail);
+        }
+
         const notifSettings = data.notificationSettings as Record<string, unknown> | undefined;
         if (notifSettings && Array.isArray(notifSettings.notifyEmails)) {
           notifSettings.notifyEmails.forEach((e) => {
-            if (typeof e === 'string') candidates.push(e);
+            if (typeof e === 'string') brandCandidates.push(e);
           });
         }
         if (notifSettings && typeof notifSettings.webhookEmail === 'string') {
-          candidates.push(notifSettings.webhookEmail);
+          brandCandidates.push(notifSettings.webhookEmail);
         }
 
         const bizInfo = data.businessInfo as Record<string, unknown> | undefined;
         if (bizInfo && typeof bizInfo.email === 'string') {
-          candidates.push(bizInfo.email);
+          brandCandidates.push(bizInfo.email);
         }
 
         const teamMembers = data.teamMembers as Record<string, unknown> | undefined;
         if (teamMembers && typeof teamMembers === 'object') {
           Object.values(teamMembers).forEach((member) => {
             if (member && typeof member === 'object') {
-              const memberEmail = (member as Record<string, unknown>).email;
-              if (typeof memberEmail === 'string') candidates.push(memberEmail);
+              const rec = member as Record<string, unknown>;
+              const role = String(rec.brandRole || rec.role || '');
+              if (role === 'primary_owner' || role === 'brand_admin') {
+                const memberEmail = rec.email;
+                if (typeof memberEmail === 'string') brandCandidates.push(memberEmail);
+              }
             }
           });
         }
       }
     } catch (err) {
-      console.warn('Firestore brand recipient lookup fallback to Root Admin:', err);
+      console.warn('Firestore brand recipient lookup fallback:', err);
     }
   }
 
-  const recipients = Array.from(
+  const brandAdminEmails = Array.from(
     new Set(
-      candidates
+      brandCandidates
         .map((e) => String(e || '').trim().toLowerCase())
         .filter((e) => isValidEmailAddress(e))
     )
+  ).slice(0, 14);
+
+  const recipients = Array.from(
+    new Set([
+      ...brandAdminEmails,
+      ...(notifyRootAdmin ? [ROOT_ADMIN_EMAIL] : []),
+    ])
   ).slice(0, 15);
 
-  return { recipients, brandName };
+  return { recipients, brandAdminEmails, notifyRootAdmin, brandName };
 }
 
 interface AlertEmailPayload {
@@ -285,6 +333,8 @@ interface AlertEmailPayload {
   isTest?: boolean;
   bookingCode?: string;
   threadId?: string;
+  firstName?: string;
+  lastName?: string;
   guestName: string;
   guestContact?: string;
   guestEmail?: string;
@@ -298,6 +348,7 @@ interface AlertEmailPayload {
     item?: string;
     datetime?: string;
     total?: string;
+    balanceNote?: string;
     source?: string;
     sourceCode?: string;
     reconfirmChannel?: string;
@@ -350,16 +401,24 @@ function buildAlertEmailMessage(payload: AlertEmailPayload): {
   ];
   if (payload.bookingCode) rows.push({ label: 'Booking Code', value: payload.bookingCode });
   if (details.status) rows.push({ label: 'Status', value: details.status });
+  if (payload.firstName) rows.push({ label: 'First Name', value: payload.firstName });
+  if (payload.lastName) rows.push({ label: 'Last Name', value: payload.lastName });
   rows.push({ label: 'Guest Name', value: payload.guestName });
   if (payload.guestContact) rows.push({ label: 'Phone / WhatsApp', value: payload.guestContact });
   if (payload.guestEmail) rows.push({ label: 'Guest Email', value: payload.guestEmail });
   if (details.reconfirmChannel) rows.push({ label: 'Confirmation Via', value: details.reconfirmChannel });
-  if (details.item) rows.push({ label: 'Items / Services', value: details.item });
+  if (details.item) rows.push({ label: 'Services / Items', value: details.item });
   if (details.datetime) rows.push({ label: 'Schedule / Date', value: details.datetime });
   if (typeof details.guestCount === 'number' && details.guestCount > 0) {
     rows.push({ label: 'Guests / Party Size', value: String(details.guestCount) });
   }
-  if (details.total) rows.push({ label: 'Estimated Total', value: details.total });
+  if (details.total) {
+    rows.push({
+      label: modeLower === 'preorder' ? 'Total Amount (excl. VAT & shipping)' : 'Estimated Total',
+      value: details.total,
+    });
+  }
+  if (details.balanceNote) rows.push({ label: 'Balance Note', value: details.balanceNote });
   if (details.fulfillmentMethod) rows.push({ label: 'Fulfillment', value: details.fulfillmentMethod });
   if (details.address) rows.push({ label: 'Delivery Address', value: details.address });
   if (details.source) {
@@ -438,7 +497,7 @@ async function dispatchOutboundAlertEmail(params: {
   }
 
   const fromEmail = stripHeaderCrlf(
-    process.env.ALERT_FROM_EMAIL || process.env.SMTP_USER || 'HVSlot Alerts <onboarding@resend.dev>'
+    process.env.ALERT_FROM_EMAIL || 'HVSlot Alerts <onboarding@resend.dev>'
   );
 
   // 1. Resend REST API
@@ -469,41 +528,7 @@ async function dispatchOutboundAlertEmail(params: {
     return { delivered: true, provider: 'Resend' };
   }
 
-  // 2. SMTP (Gmail App Password or custom SMTP via nodemailer)
-  const smtpUser = (process.env.SMTP_USER || '').trim();
-  const smtpPass = (process.env.SMTP_PASS || '').trim();
-  if (smtpUser && smtpPass) {
-    const smtpHost = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
-    const smtpPort = Number(process.env.SMTP_PORT || 465);
-    const smtpSecure =
-      process.env.SMTP_SECURE !== undefined
-        ? process.env.SMTP_SECURE === 'true'
-        : smtpPort === 465;
-
-    const transporter = nodemailer.createTransport({
-      host: smtpHost,
-      port: smtpPort,
-      secure: smtpSecure,
-      auth: {
-        user: smtpUser,
-        pass: smtpPass,
-      },
-    });
-
-    await transporter.sendMail({
-      from: stripHeaderCrlf(process.env.ALERT_FROM_EMAIL || `HVSlot Alerts <${smtpUser}>`),
-      to: recipients.join(', '),
-      subject,
-      text,
-      html,
-    });
-    return {
-      delivered: true,
-      provider: smtpHost.toLowerCase().includes('gmail') ? 'Gmail SMTP' : 'SMTP',
-    };
-  }
-
-  // 3. Brevo transactional API
+  // 2. Brevo transactional API
   const brevoKey = (process.env.BREVO_API_KEY || '').trim();
   if (brevoKey) {
     const senderMatch = fromEmail.match(/<([^>]+)>/);
@@ -533,7 +558,7 @@ async function dispatchOutboundAlertEmail(params: {
     return { delivered: true, provider: 'Brevo' };
   }
 
-  // 4. SendGrid API
+  // 3. SendGrid API
   const sendgridKey = (process.env.SENDGRID_API_KEY || '').trim();
   if (sendgridKey) {
     const senderMatch = fromEmail.match(/<([^>]+)>/);
@@ -565,7 +590,7 @@ async function dispatchOutboundAlertEmail(params: {
     return { delivered: true, provider: 'SendGrid' };
   }
 
-  // 5. Optional server-side HTTPS webhook
+  // 4. Optional server-side HTTPS webhook (Google Apps Script / Cloudflare Worker)
   const webhookUrl = (process.env.NOTIFY_WEBHOOK_URL || '').trim();
   if (webhookUrl) {
     try {
@@ -573,7 +598,7 @@ async function dispatchOutboundAlertEmail(params: {
       if (parsed.protocol === 'https:') {
         const res = await fetch(parsed.toString(), {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({
             recipients,
             subject,
@@ -586,16 +611,16 @@ async function dispatchOutboundAlertEmail(params: {
         if (!res.ok) {
           return {
             delivered: false,
-            provider: 'HTTPS Webhook',
+            provider: 'Same-Origin /api/notify',
             reason: `Webhook HTTP ${res.status}`,
           };
         }
-        return { delivered: true, provider: 'HTTPS Webhook' };
+        return { delivered: true, provider: 'Same-Origin /api/notify' };
       }
     } catch (err) {
       return {
         delivered: false,
-        provider: 'HTTPS Webhook',
+        provider: 'Same-Origin /api/notify',
         reason: err instanceof Error ? err.message : 'Webhook request failed.',
       };
     }
@@ -605,7 +630,7 @@ async function dispatchOutboundAlertEmail(params: {
     delivered: false,
     provider: null,
     reason:
-      'No outbound email secret configured yet. Add RESEND_API_KEY or SMTP_USER + SMTP_PASS (Gmail App Password) in Settings → Secrets.',
+      'Same-origin /api/notify received the alert. Configure NOTIFY_WEBHOOK_URL (or RESEND_API_KEY) on your deployment Worker to forward external emails.',
   };
 }
 
@@ -648,33 +673,157 @@ async function startServer() {
     });
   });
 
-  // Same-origin webhook forwarder for Google Apps Script email notifications
+  // Same-origin notification & email dispatch route (honors per-brand isolation + Root Admin global toggles)
   app.post('/api/notify', express.json({ limit: '32kb' }), async (req: Request, res: Response) => {
     try {
-      const webhookUrl = (
-        process.env.NOTIFY_WEBHOOK_URL ||
-        process.env.VITE_NOTIFY_WEBHOOK_URL ||
-        ''
-      ).trim();
-      if (!webhookUrl) {
-        res.status(200).json({ ok: true, forwarded: false });
+      const clientIp =
+        String(req.headers['x-forwarded-for'] || req.ip || req.socket.remoteAddress || 'unknown')
+          .split(',')[0]
+          .trim();
+      if (!checkEmailRateLimit(clientIp)) {
+        res.status(429).json({
+          ok: false,
+          delivered: false,
+          forwarded: false,
+          recipientCount: 0,
+          reason: 'Too many alert requests from this client. Please wait a few minutes.',
+        });
         return;
       }
-      const upstream = await fetch(webhookUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(req.body || {}),
+
+      const body = (req.body || {}) as Record<string, unknown>;
+      const rawBrandSlug = String(body.brandSlug || '').trim().toLowerCase();
+      const alertTypeRaw = String(body.alertType || body.type || 'new_booking').trim().toLowerCase();
+      const isChat = alertTypeRaw === 'chat_alert' || alertTypeRaw === 'escalation' || alertTypeRaw === 'new_message';
+      const alertKind: 'booking' | 'chat' = isChat ? 'chat' : 'booking';
+
+      const authoritative =
+        /^[a-z0-9-]+$/.test(rawBrandSlug) && rawBrandSlug.length <= 80
+          ? await resolveAuthoritativeBrandRecipients(rawBrandSlug, alertKind)
+          : {
+              recipients: [],
+              brandAdminEmails: [],
+              notifyRootAdmin: true,
+              brandName: undefined,
+            };
+
+      const incomingAdminEmails = Array.isArray(body.adminEmails)
+        ? body.adminEmails
+            .map((e) => String(e || '').trim().toLowerCase())
+            .filter((e) => isValidEmailAddress(e))
+        : [];
+
+      const isolatedAdminEmails =
+        authoritative.brandAdminEmails.length > 0
+          ? authoritative.brandAdminEmails
+          : incomingAdminEmails;
+
+      const finalRecipients = Array.from(
+        new Set([
+          ...isolatedAdminEmails,
+          ...(authoritative.notifyRootAdmin ? [ROOT_ADMIN_EMAIL] : []),
+        ])
+      ).slice(0, 15);
+
+      const enrichedBody = {
+        ...body,
+        brandSlug: rawBrandSlug || body.brandSlug,
+        brandName: authoritative.brandName || body.brandName || rawBrandSlug,
+        adminEmails: isolatedAdminEmails,
+        notifyRootAdmin: authoritative.notifyRootAdmin,
+      };
+
+      const webhookUrl = (process.env.NOTIFY_WEBHOOK_URL || '').trim();
+      if (webhookUrl) {
+        try {
+          const parsed = new URL(webhookUrl);
+          if (parsed.protocol === 'https:') {
+            const upstream = await fetch(parsed.toString(), {
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify(enrichedBody),
+            });
+            res.status(upstream.ok ? 200 : 502).json({
+              ok: upstream.ok,
+              delivered: upstream.ok,
+              forwarded: true,
+              provider: 'Same-Origin /api/notify',
+              recipientCount: finalRecipients.length,
+              status: upstream.status,
+            });
+            return;
+          }
+        } catch {
+          // Fall through to transactional email provider if configured
+        }
+      }
+
+      // Fallback to Resend / Brevo / SendGrid if configured server-side
+      const emailPayload: AlertEmailPayload = {
+        brandSlug: rawBrandSlug || 'hvslot',
+        brandName: String(enrichedBody.brandName || rawBrandSlug || 'HVSlot').slice(0, 120),
+        type: isChat
+          ? alertTypeRaw === 'escalation'
+            ? 'escalation'
+            : 'chat_alert'
+          : 'booking_alert',
+        isTest: Boolean(body.isTest),
+        bookingCode: body.refCode
+          ? String(body.refCode).slice(0, 32)
+          : body.code
+            ? String(body.code).slice(0, 32)
+            : undefined,
+        threadId: body.threadId ? String(body.threadId).slice(0, 80) : undefined,
+        firstName: body.firstName ? String(body.firstName).slice(0, 80) : undefined,
+        lastName: body.lastName ? String(body.lastName).slice(0, 80) : undefined,
+        guestName: String(body.guestName || 'Website Guest').slice(0, 100),
+        guestContact: String(body.phone || body.guestContact || '').slice(0, 80) || undefined,
+        guestEmail: String(body.email || body.guestEmail || '').slice(0, 120) || undefined,
+        messagePreview: body.messagePreview ? String(body.messagePreview).slice(0, 400) : undefined,
+        guestMessage: body.guestMessage ? String(body.guestMessage).slice(0, 1000) : undefined,
+        botReply: body.botReply ? String(body.botReply).slice(0, 1000) : undefined,
+        bookingDetails: {
+          mode: body.mode ? String(body.mode).slice(0, 32) : undefined,
+          item: String(body.servicesSummary || body.itemName || '').slice(0, 400) || undefined,
+          datetime: [body.date, body.time].filter(Boolean).join(' · ').slice(0, 100) || undefined,
+          total: String(body.totalAmount || body.totalCost || '').slice(0, 80) || undefined,
+          balanceNote: body.balanceNote ? String(body.balanceNote).slice(0, 160) : undefined,
+          source: body.source ? String(body.source).slice(0, 80) : undefined,
+          sourceCode: body.sourceCode ? String(body.sourceCode).slice(0, 80) : undefined,
+          reconfirmChannel: body.contactMethod ? String(body.contactMethod).slice(0, 40) : undefined,
+          fulfillmentMethod: body.fulfillmentOrVenue
+            ? String(body.fulfillmentOrVenue).slice(0, 80)
+            : undefined,
+          address: body.deliveryAddress ? String(body.deliveryAddress).slice(0, 300) : undefined,
+          specialRequests: String(body.note || body.notes || '').slice(0, 500) || undefined,
+          isManual: body.entryChannel === 'manual_app_entry',
+        },
+      };
+
+      const { subject, text, html } = buildAlertEmailMessage(emailPayload);
+      const outcome = await dispatchOutboundAlertEmail({
+        recipients: finalRecipients,
+        subject,
+        text,
+        html,
+        payload: emailPayload,
       });
-      res.status(upstream.ok ? 200 : 502).json({
-        ok: upstream.ok,
-        forwarded: true,
-        status: upstream.status,
+
+      res.status(200).json({
+        ok: true,
+        delivered: outcome.delivered,
+        forwarded: outcome.delivered,
+        provider: outcome.provider || 'Same-Origin /api/notify',
+        recipientCount: finalRecipients.length,
+        reason: outcome.reason,
       });
     } catch (err) {
       res.status(502).json({
         ok: false,
+        delivered: false,
         forwarded: false,
-        error: err instanceof Error ? err.message : 'Notification webhook forward failed.',
+        recipientCount: 0,
+        error: err instanceof Error ? err.message : 'Notification dispatch failed.',
       });
     }
   });
@@ -715,7 +864,10 @@ async function startServer() {
         rawType === 'chat_alert' || rawType === 'escalation' ? rawType : 'booking_alert';
 
       const { recipients, brandName: firestoreBrandName } =
-        await resolveAuthoritativeBrandRecipients(rawBrandSlug);
+        await resolveAuthoritativeBrandRecipients(
+          rawBrandSlug,
+          alertType === 'booking_alert' ? 'booking' : 'chat'
+        );
 
       const resolvedBrandName =
         firestoreBrandName ||
@@ -940,35 +1092,39 @@ async function startServer() {
         ? `Recent conversation:\n${historySummary}\n\nLatest guest message (${String(body.guestName || 'Guest')}): ${message}`
         : `Guest (${String(body.guestName || 'Guest')}) asks: ${message}`;
 
-      const response = await ai.models.generateContent({
+      const interaction = await ai.interactions.create({
         model: 'gemini-4-hydrogen',
-        contents: promptContent,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              reply: {
-                type: Type.STRING,
-                description: `Concise grounded answer in ${langLabel}.`,
-              },
-              suggestedChips: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: `2-3 short follow-up prompt chips in ${langLabel}.`,
-              },
-              shouldEscalate: {
-                type: Type.BOOLEAN,
-                description: 'True when human staff follow-up is requested or needed.',
-              },
+        input: promptContent,
+        system_instruction: systemInstruction,
+        store: false,
+        response_format: {
+          type: 'object',
+          properties: {
+            reply: {
+              type: 'string',
+              description: `Concise grounded answer in ${langLabel}.`,
             },
-            required: ['reply', 'suggestedChips', 'shouldEscalate'],
+            suggestedChips: {
+              type: 'array',
+              items: { type: 'string' },
+              description: `2-3 short follow-up prompt chips in ${langLabel}.`,
+            },
+            shouldEscalate: {
+              type: 'boolean',
+              description: 'True when human staff follow-up is requested or needed.',
+            },
           },
+          required: ['reply', 'suggestedChips', 'shouldEscalate'],
         },
       });
 
-      const rawText = (response.text || '').trim();
+      const interactionOutputs = (
+        interaction as unknown as { outputs?: Array<{ type?: string; text?: string }> }
+      ).outputs;
+      const textOutput = Array.isArray(interactionOutputs)
+        ? interactionOutputs.find((o) => o?.type === 'text' && typeof o.text === 'string')
+        : undefined;
+      const rawText = (textOutput?.text || '').trim();
       let parsed: { reply?: string; suggestedChips?: unknown[]; shouldEscalate?: boolean } = {};
       try {
         parsed = JSON.parse(rawText) as typeof parsed;

@@ -369,6 +369,143 @@ export function createAuditChangeNote(params: {
   };
 }
 
+export const PREORDER_BALANCE_NOTE_CHIPS = [
+  'COD',
+  'Deposited',
+  'Partial Deposit',
+  'Pay on Pickup',
+  'Pay upon confirmation',
+] as const;
+
+export interface AttendanceWindowEvaluation {
+  state: 'before_window' | 'open' | 'expired' | 'unscheduled';
+  scheduledAtMs: number | null;
+  opensAtMs: number | null;
+  closesAtMs: number | null;
+  hoursRemaining: number;
+  hoursUntilOpen: number;
+}
+
+/**
+ * Computes the 48-hour No-Show / Partial-Show reporting window starting 1 hour
+ * after the booking/pre-order scheduled arrival or delivery time.
+ * Window: [scheduledMs + 1h, scheduledMs + 49h].
+ */
+export function evaluateAttendanceReportingWindow(
+  booking: Pick<BookingRecord, 'arrivalDate' | 'arrivalTime' | 'datetime' | 'createdAt'>,
+  nowMs: number = Date.now()
+): AttendanceWindowEvaluation {
+  let scheduledMs: number | null = null;
+
+  const cleanDate = (booking.arrivalDate || '').trim();
+  const cleanTime = (booking.arrivalTime || '').trim();
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+    const [y, m, d] = cleanDate.split('-').map(Number);
+    const timeMatch = cleanTime.match(/(\d{1,2}):(\d{2})/);
+    const hh = timeMatch ? Math.min(23, Number(timeMatch[1])) : 12;
+    const mm = timeMatch ? Math.min(59, Number(timeMatch[2])) : 0;
+    const candidate = new Date(y, m - 1, d, hh, mm, 0, 0).getTime();
+    if (!Number.isNaN(candidate)) {
+      scheduledMs = candidate;
+    }
+  }
+
+  if (scheduledMs === null) {
+    const dt = (booking.datetime || '').trim();
+    const timeMatch = dt.match(/(\d{1,2}):(\d{2})/);
+    const hh = timeMatch ? Math.min(23, Number(timeMatch[1])) : 12;
+    const mm = timeMatch ? Math.min(59, Number(timeMatch[2])) : 0;
+
+    const isoMatch = dt.match(/(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) {
+      const candidate = new Date(
+        Number(isoMatch[1]),
+        Number(isoMatch[2]) - 1,
+        Number(isoMatch[3]),
+        hh,
+        mm,
+        0,
+        0
+      ).getTime();
+      if (!Number.isNaN(candidate)) {
+        scheduledMs = candidate;
+      }
+    } else if (/^today\b/i.test(dt)) {
+      const d = new Date(nowMs);
+      d.setHours(hh, mm, 0, 0);
+      scheduledMs = d.getTime();
+    } else if (/^tomorrow\b/i.test(dt)) {
+      const d = new Date(nowMs);
+      d.setDate(d.getDate() + 1);
+      d.setHours(hh, mm, 0, 0);
+      scheduledMs = d.getTime();
+    } else {
+      const dayMonthMatch = dt.match(
+        /\b(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/i
+      );
+      if (dayMonthMatch) {
+        const day = Number(dayMonthMatch[1]);
+        const month = MONTH_INDEX[dayMonthMatch[2].toLowerCase()] ?? 0;
+        const refYear = booking.createdAt
+          ? new Date(booking.createdAt).getFullYear()
+          : new Date(nowMs).getFullYear();
+        const validYear = Number.isNaN(refYear) ? new Date(nowMs).getFullYear() : refYear;
+        const candidate = new Date(validYear, month, day, hh, mm, 0, 0).getTime();
+        if (!Number.isNaN(candidate)) {
+          scheduledMs = candidate;
+        }
+      }
+    }
+  }
+
+  if (scheduledMs === null) {
+    return {
+      state: 'unscheduled',
+      scheduledAtMs: null,
+      opensAtMs: null,
+      closesAtMs: null,
+      hoursRemaining: 48,
+      hoursUntilOpen: 0,
+    };
+  }
+
+  const ONE_HOUR_MS = 60 * 60 * 1000;
+  const opensAtMs = scheduledMs + ONE_HOUR_MS;
+  const closesAtMs = scheduledMs + 49 * ONE_HOUR_MS;
+
+  if (nowMs < opensAtMs) {
+    return {
+      state: 'before_window',
+      scheduledAtMs: scheduledMs,
+      opensAtMs,
+      closesAtMs,
+      hoursRemaining: 48,
+      hoursUntilOpen: Math.max(1, Math.ceil((opensAtMs - nowMs) / ONE_HOUR_MS)),
+    };
+  }
+
+  if (nowMs <= closesAtMs) {
+    return {
+      state: 'open',
+      scheduledAtMs: scheduledMs,
+      opensAtMs,
+      closesAtMs,
+      hoursRemaining: Math.max(1, Math.ceil((closesAtMs - nowMs) / ONE_HOUR_MS)),
+      hoursUntilOpen: 0,
+    };
+  }
+
+  return {
+    state: 'expired',
+    scheduledAtMs: scheduledMs,
+    opensAtMs,
+    closesAtMs,
+    hoursRemaining: 0,
+    hoursUntilOpen: 0,
+  };
+}
+
 export function buildBookingCardShareText(params: {
   businessName: string;
   brandSlug: string;
@@ -406,7 +543,12 @@ export function buildBookingCardShareText(params: {
     booking.address ? `Delivery Address: ${booking.address}` : '',
     'Items:',
     ...itemsLines,
-    `Total: ${booking.total}`,
+    isService
+      ? `Total: ${booking.total}`
+      : `Total Amount (excl. VAT & shipping): ${booking.total}`,
+    !isService && (booking.balanceNote || 'COD / Pay upon confirmation')
+      ? `Balance Note: ${booking.balanceNote || 'COD / Pay upon confirmation'}`
+      : '',
     booking.source ? `Source: ${booking.source}` : '',
     booking.preferences ? `Special Requests: ${booking.preferences}` : '',
     '',

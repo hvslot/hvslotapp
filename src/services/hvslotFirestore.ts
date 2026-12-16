@@ -40,6 +40,7 @@ import type {
   MediaFolder,
   MemberFollowUpRecord,
   RegisteredUserSummary,
+  RootAdminAlertSettings,
   SubdomainStatus,
 } from '../types/hvslot';
 import { buildDefaultBrandDocument } from './catalogService';
@@ -206,6 +207,10 @@ function hydrateBrandProfileFromFirestoreData(
       ...defaultDoc,
       brandSlug: slug,
       ownerUid: baseProfile.uid || defaultDoc.ownerUid,
+      ownerEmail:
+        typeof d.ownerEmail === 'string' && d.ownerEmail.trim()
+          ? d.ownerEmail.trim().toLowerCase()
+          : defaultDoc.ownerEmail,
       adminUids: adminUids || defaultDoc.adminUids,
       teamMembers: teamMembers || defaultDoc.teamMembers,
       businessName: baseProfile.businessName,
@@ -714,6 +719,8 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
       ownerUid: cleanOwnerUid,
       guestUid: resolvedGuestUid,
       guestSessionUid: resolvedGuestSessionUid,
+      firstName: record.firstName ? String(record.firstName).trim().slice(0, 80) : undefined,
+      lastName: record.lastName ? String(record.lastName).trim().slice(0, 80) : undefined,
       guestName: cleanGuestName,
       contact: cleanContact,
       countryCode: record.countryCode ? String(record.countryCode).slice(0, 16) : undefined,
@@ -764,7 +771,11 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
       unitWeight: record.unitWeight ? String(record.unitWeight).slice(0, 60) : undefined,
       address: record.address !== undefined ? String(record.address).slice(0, 240) : undefined,
       total: String(record.total || '0₫').slice(0, 40),
+      balanceNote: record.balanceNote !== undefined ? String(record.balanceNote).trim().slice(0, 160) : undefined,
       status: normalizeBookingStatus(record.status),
+      noShowNote: record.noShowNote !== undefined ? String(record.noShowNote).trim().slice(0, 400) : undefined,
+      attendanceReportedAt: record.attendanceReportedAt ? String(record.attendanceReportedAt).slice(0, 64) : undefined,
+      attendanceReportedBy: record.attendanceReportedBy ? String(record.attendanceReportedBy).slice(0, 160) : undefined,
       visits: Math.min(10000, Math.max(1, Number(record.visits) || 1)),
       staffNote: String(record.staffNote || '').slice(0, 500),
       assignedStaff: record.assignedStaff
@@ -813,6 +824,8 @@ export async function updateBookingInFirebase(
     const snap = await getDoc(doc(db, 'bookings', code));
     if (!snap.exists()) return;
     const cleanPatch: Record<string, unknown> = {};
+    if (patch.firstName !== undefined) cleanPatch.firstName = String(patch.firstName).trim().slice(0, 80);
+    if (patch.lastName !== undefined) cleanPatch.lastName = String(patch.lastName).trim().slice(0, 80);
     if (patch.guestName !== undefined) cleanPatch.guestName = String(patch.guestName).slice(0, 100);
     if (patch.contact !== undefined) cleanPatch.contact = String(patch.contact).slice(0, 80);
     if (patch.countryCode !== undefined) cleanPatch.countryCode = String(patch.countryCode).slice(0, 16);
@@ -855,7 +868,15 @@ export async function updateBookingInFirebase(
     if (patch.unitWeight !== undefined) cleanPatch.unitWeight = String(patch.unitWeight).slice(0, 60);
     if (patch.address !== undefined) cleanPatch.address = String(patch.address).slice(0, 240);
     if (patch.total !== undefined) cleanPatch.total = String(patch.total).slice(0, 40);
+    if (patch.balanceNote !== undefined) cleanPatch.balanceNote = String(patch.balanceNote).trim().slice(0, 160);
     if (patch.status !== undefined) cleanPatch.status = normalizeBookingStatus(patch.status);
+    if (patch.noShowNote !== undefined) cleanPatch.noShowNote = String(patch.noShowNote).trim().slice(0, 400);
+    if (patch.attendanceReportedAt !== undefined) {
+      cleanPatch.attendanceReportedAt = String(patch.attendanceReportedAt).slice(0, 64);
+    }
+    if (patch.attendanceReportedBy !== undefined) {
+      cleanPatch.attendanceReportedBy = String(patch.attendanceReportedBy).slice(0, 160);
+    }
     if (patch.visits !== undefined) cleanPatch.visits = Math.min(10000, Math.max(1, Number(patch.visits) || 1));
     if (patch.staffNote !== undefined) cleanPatch.staffNote = String(patch.staffNote).slice(0, 500);
     if (patch.unreadForStaff !== undefined) cleanPatch.unreadForStaff = Boolean(patch.unreadForStaff);
@@ -1347,3 +1368,52 @@ export async function revokeCoAdminAccessInFirebase(params: {
     }
   }
 }
+
+export async function fetchRootAdminAlertSettings(): Promise<RootAdminAlertSettings> {
+  const defaults: RootAdminAlertSettings = {
+    rootEmailOnBooking: true,
+    rootEmailOnChat: true,
+  };
+  try {
+    const snap = await getDoc(doc(db, 'platformConfig', 'alerts'));
+    if (!snap.exists()) return defaults;
+    const d = snap.data() as Record<string, unknown>;
+    return {
+      rootEmailOnBooking: d.rootEmailOnBooking !== false,
+      rootEmailOnChat: d.rootEmailOnChat !== false,
+      updatedBy: typeof d.updatedBy === 'string' ? d.updatedBy : undefined,
+      updatedAt:
+        d.updatedAt instanceof Timestamp ? d.updatedAt.toDate().toISOString() : undefined,
+    };
+  } catch (err) {
+    if (!isOfflineFirestoreError(err)) {
+      console.warn('Could not load Root Admin alert settings:', err);
+    }
+    return defaults;
+  }
+}
+
+export async function saveRootAdminAlertSettings(
+  settings: Pick<RootAdminAlertSettings, 'rootEmailOnBooking' | 'rootEmailOnChat'>
+): Promise<RootAdminAlertSettings> {
+  const path = 'platformConfig/alerts';
+  const updatedBy = (auth.currentUser?.email || PLATFORM_ADMIN_EMAIL).toLowerCase().slice(0, 160);
+  const payload = {
+    rootEmailOnBooking: Boolean(settings.rootEmailOnBooking),
+    rootEmailOnChat: Boolean(settings.rootEmailOnChat),
+    updatedBy,
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'platformConfig', 'alerts'), payload, { merge: true });
+    return {
+      rootEmailOnBooking: payload.rootEmailOnBooking,
+      rootEmailOnChat: payload.rootEmailOnChat,
+      updatedBy,
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+

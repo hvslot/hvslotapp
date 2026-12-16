@@ -87,10 +87,21 @@ function buildSeededBrandCreatePayload(
       ? overrides.adminUids
       : [ownerUid];
 
+  const resolvedOwnerEmail = String(
+    overrides.ownerEmail ||
+      (overrides.teamMembers && overrides.teamMembers[ownerUid]?.email) ||
+      ''
+  )
+    .trim()
+    .toLowerCase();
+
+  const isolatedNotifyEmails = resolvedOwnerEmail ? [resolvedOwnerEmail] : [];
+
   const payload: Record<string, unknown> = {
     brand: cleanSlug,
     brandSlug: cleanSlug,
     ownerUid,
+    ...(resolvedOwnerEmail ? { ownerEmail: resolvedOwnerEmail } : {}),
     adminUids: resolvedAdminUids,
     ...(overrides.teamMembers ? { teamMembers: overrides.teamMembers } : {}),
     businessName: merged.businessName.slice(0, 120),
@@ -107,6 +118,9 @@ function buildSeededBrandCreatePayload(
     reviewMode: merged.reviewMode || 'builtin',
     gmapsUrl: merged.googleMapsReviewUrl || 'https://maps.google.com',
     googleMapsReviewUrl: merged.googleMapsReviewUrl || 'https://maps.google.com',
+    notificationSettings: {
+      notifyEmails: isolatedNotifyEmails,
+    },
   };
 
   if (merged.media?.logoUrl && /^https?:\/\/.+/i.test(merged.media.logoUrl)) {

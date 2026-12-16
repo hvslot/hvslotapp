@@ -76,7 +76,8 @@ export function resolveUserBrandRole(params: {
 
 export async function ensureBrandDocumentExistsForTeamAction(
   brandSlug: string,
-  fallbackOwnerUid: string
+  fallbackOwnerUid: string,
+  fallbackOwnerEmail?: string
 ): Promise<boolean> {
   const cleanSlug = sanitizeBrandSlug(brandSlug, true);
   if (!cleanSlug || !auth.currentUser) return false;
@@ -104,10 +105,15 @@ export async function ensureBrandDocumentExistsForTeamAction(
       templateId: 'default',
     });
 
+  const cleanOwnerEmail = String(fallbackOwnerEmail || '')
+    .trim()
+    .toLowerCase();
+
   await setDoc(ref, {
     brand: cleanSlug,
     brandSlug: cleanSlug,
     ownerUid: fallbackOwnerUid,
+    ...(cleanOwnerEmail ? { ownerEmail: cleanOwnerEmail } : {}),
     adminUids: [fallbackOwnerUid],
     businessName: baseDoc.businessName.slice(0, 120),
     category: baseDoc.category,
@@ -123,6 +129,9 @@ export async function ensureBrandDocumentExistsForTeamAction(
     reviewMode: baseDoc.reviewMode || 'builtin',
     gmapsUrl: baseDoc.googleMapsReviewUrl || 'https://maps.google.com',
     googleMapsReviewUrl: baseDoc.googleMapsReviewUrl || 'https://maps.google.com',
+    notificationSettings: {
+      notifyEmails: cleanOwnerEmail ? [cleanOwnerEmail] : [],
+    },
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -311,14 +320,29 @@ export async function removeBrandTeamMember(params: {
   const path = `brands/${cleanSlug}`;
   try {
     const snap = await getDoc(doc(db, 'brands', cleanSlug));
-    if (snap.exists() && snap.data().ownerUid === params.memberUid) {
-      throw new Error('Cannot remove Primary Owner from this brand.');
+    let removedEmailVariants: string[] = [];
+    if (snap.exists()) {
+      const data = snap.data() as Record<string, unknown>;
+      if (data.ownerUid === params.memberUid) {
+        throw new Error('Cannot remove Primary Owner from this brand.');
+      }
+      const rawTeam = (data.teamMembers as Record<string, Record<string, unknown>>) || {};
+      const memberEmailRaw = String(rawTeam[params.memberUid]?.email || '').trim();
+      if (memberEmailRaw) {
+        removedEmailVariants = Array.from(
+          new Set([memberEmailRaw, memberEmailRaw.toLowerCase()])
+        );
+      }
     }
-    await updateDoc(doc(db, 'brands', cleanSlug), {
+    const patch: Record<string, unknown> = {
       adminUids: arrayRemove(params.memberUid),
       [`teamMembers.${params.memberUid}`]: deleteField(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (removedEmailVariants.length > 0) {
+      patch['notificationSettings.notifyEmails'] = arrayRemove(...removedEmailVariants);
+    }
+    await updateDoc(doc(db, 'brands', cleanSlug), patch);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -515,7 +539,11 @@ export async function adminAssignUserToBrand(params: {
 
   const brandPath = `brands/${cleanSlug}`;
   try {
-    await ensureBrandDocumentExistsForTeamAction(cleanSlug, targetUser.uid);
+    await ensureBrandDocumentExistsForTeamAction(
+      cleanSlug,
+      targetUser.uid,
+      brandRole === 'primary_owner' ? targetUser.email : undefined
+    );
 
     const memberEntry: BrandTeamMember = {
       uid: targetUser.uid,
@@ -533,6 +561,7 @@ export async function adminAssignUserToBrand(params: {
     };
     if (brandRole === 'primary_owner') {
       brandPatch.ownerUid = targetUser.uid;
+      brandPatch.ownerEmail = targetUser.email.toLowerCase();
     }
 
     await updateDoc(doc(db, 'brands', cleanSlug), brandPatch);
@@ -570,11 +599,26 @@ export async function adminRevokeUserFromBrand(params: {
           `Assign another Primary Owner to ${cleanSlug} before removing ${targetUser.email}.`
         );
       }
-      await updateDoc(brandRef, {
+      const rawTeam = (d.teamMembers as Record<string, Record<string, unknown>>) || {};
+      const emailCandidates = Array.from(
+        new Set(
+          [
+            String(rawTeam[targetUser.uid]?.email || '').trim(),
+            String(targetUser.email || '').trim(),
+          ]
+            .filter(Boolean)
+            .flatMap((em) => [em, em.toLowerCase()])
+        )
+      );
+      const revokePatch: Record<string, unknown> = {
         adminUids: arrayRemove(targetUser.uid),
         [`teamMembers.${targetUser.uid}`]: deleteField(),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (emailCandidates.length > 0) {
+        revokePatch['notificationSettings.notifyEmails'] = arrayRemove(...emailCandidates);
+      }
+      await updateDoc(brandRef, revokePatch);
     }
 
     const userRef = doc(db, 'users', targetUser.uid);
@@ -622,11 +666,26 @@ export async function adminSetUserAsGuestFromBrand(params: {
             `Assign another Primary Owner to ${cleanSlug} before revoking ${targetUser.email} to Guest.`
           );
         }
-        await updateDoc(brandRef, {
+        const rawTeam = (d.teamMembers as Record<string, Record<string, unknown>>) || {};
+        const emailCandidates = Array.from(
+          new Set(
+            [
+              String(rawTeam[targetUser.uid]?.email || '').trim(),
+              String(targetUser.email || '').trim(),
+            ]
+              .filter(Boolean)
+              .flatMap((em) => [em, em.toLowerCase()])
+          )
+        );
+        const demotePatch: Record<string, unknown> = {
           adminUids: arrayRemove(targetUser.uid),
           [`teamMembers.${targetUser.uid}`]: deleteField(),
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (emailCandidates.length > 0) {
+          demotePatch['notificationSettings.notifyEmails'] = arrayRemove(...emailCandidates);
+        }
+        await updateDoc(brandRef, demotePatch);
       }
     }
 

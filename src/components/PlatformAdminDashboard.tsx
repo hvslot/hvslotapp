@@ -55,7 +55,11 @@ import {
   buildBookingFollowUpEmailDraft,
 } from '../services/googleGmail';
 import { buildAdminPlatformSheetRows, buildBookingSheetRows } from '../services/googleSheets';
-import { fetchBrandMediaFromFirebase } from '../services/hvslotFirestore';
+import {
+  fetchBrandMediaFromFirebase,
+  fetchRootAdminAlertSettings,
+  saveRootAdminAlertSettings,
+} from '../services/hvslotFirestore';
 import { buildPrivateWorkspaceUrl, buildPublicBrandUrl } from '../services/hvslotStore';
 import type {
   AdminInviteRecord,
@@ -76,6 +80,7 @@ import type {
   MediaAttachment,
   MemberFollowUpRecord,
   RegisteredUserSummary,
+  RootAdminAlertSettings,
   SubdomainStatus,
 } from '../types/hvslot';
 import {
@@ -315,6 +320,11 @@ export function PlatformAdminDashboard({
   const [userManagerNotice, setUserManagerNotice] = useState<{ ok: boolean; text: string } | null>(
     null
   );
+  const [rootAlertSettings, setRootAlertSettings] = useState<RootAdminAlertSettings>({
+    rootEmailOnBooking: true,
+    rootEmailOnChat: true,
+  });
+  const [rootAlertSaving, setRootAlertSaving] = useState(false);
 
   // Google Contacts & Sheets modals
   const [contactsImportOpen, setContactsImportOpen] = useState(false);
@@ -388,7 +398,52 @@ export function PlatformAdminDashboard({
     soundEnabled,
     extraUnreadCount: totalAdminBadgeCount,
     brandNameMap: adminBrandNameMap,
+    enabled: isPrimaryAdmin,
   });
+
+  useEffect(() => {
+    if (!isPrimaryAdmin) return;
+    let mounted = true;
+    void fetchRootAdminAlertSettings().then((cfg) => {
+      if (mounted) setRootAlertSettings(cfg);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [isPrimaryAdmin]);
+
+  const handleToggleRootAlertSetting = async (
+    key: 'rootEmailOnBooking' | 'rootEmailOnChat'
+  ) => {
+    if (!isPrimaryAdmin || rootAlertSaving) return;
+    const next: RootAdminAlertSettings = {
+      ...rootAlertSettings,
+      [key]: !rootAlertSettings[key],
+    };
+    setRootAlertSettings(next);
+    setRootAlertSaving(true);
+    try {
+      const saved = await saveRootAdminAlertSettings({
+        rootEmailOnBooking: next.rootEmailOnBooking,
+        rootEmailOnChat: next.rootEmailOnChat,
+      });
+      setRootAlertSettings(saved);
+      setUserManagerNotice({
+        ok: true,
+        text: `Root Admin email alerts updated (${
+          saved.rootEmailOnBooking ? 'Bookings ON' : 'Bookings OFF'
+        }, ${saved.rootEmailOnChat ? 'Live Chat ON' : 'Live Chat OFF'}) ✓`,
+      });
+    } catch (err) {
+      setRootAlertSettings(rootAlertSettings);
+      setUserManagerNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Could not save Root Admin email toggles.',
+      });
+    } finally {
+      setRootAlertSaving(false);
+    }
+  };
 
   const handleSelectAdminNotification = (notif: BrandNotificationRecord) => {
     void markAdminNotifRead(notif);
@@ -2392,6 +2447,81 @@ export function PlatformAdminDashboard({
       {/* TAB 7: PRIMARY ADMIN GLOBAL USERS & BRAND ADMINS MANAGER */}
       {tab === 'users_admin' && isPrimaryAdmin && (
         <div className="space-y-4">
+          <div className="bg-white border border-champagne/55 rounded-2xl p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-espresso flex items-center gap-1.5">
+                  <Mail className="w-4 h-4 text-champagne" />
+                  <span>Root Admin Global Email Alert Toggles</span>
+                </h2>
+                <p className="text-xs text-slate mt-0.5">
+                  Control whether <span className="font-mono font-semibold text-espresso">vothanhnien@gmail.com</span> receives platform-wide copies of brand booking and live chat email alerts via <span className="font-mono">/api/notify</span>.
+                </p>
+              </div>
+              <span className="text-[11px] font-bold uppercase tracking-wide px-2.5 py-1 rounded-lg bg-cream border border-champagne/50 text-espresso shrink-0">
+                Root Admin Only
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                disabled={rootAlertSaving}
+                onClick={() => void handleToggleRootAlertSetting('rootEmailOnBooking')}
+                className={`flex items-center justify-between gap-3 p-3.5 rounded-xl border text-left transition ${
+                  rootAlertSettings.rootEmailOnBooking
+                    ? 'bg-cream border-champagne text-espresso'
+                    : 'bg-white border-champagne/35 text-slate'
+                }`}
+              >
+                <div>
+                  <div className="text-xs font-bold text-espresso">
+                    Bookings, Pre-Orders &amp; Inquiries Email
+                  </div>
+                  <div className="text-[11px] text-slate mt-0.5">
+                    Copy Root Admin on new live &amp; manual bookings across all brands.
+                  </div>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 ${
+                    rootAlertSettings.rootEmailOnBooking
+                      ? 'bg-espresso text-sunburst'
+                      : 'bg-cream border border-champagne/40 text-slate'
+                  }`}
+                >
+                  {rootAlertSettings.rootEmailOnBooking ? 'ON' : 'OFF'}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={rootAlertSaving}
+                onClick={() => void handleToggleRootAlertSetting('rootEmailOnChat')}
+                className={`flex items-center justify-between gap-3 p-3.5 rounded-xl border text-left transition ${
+                  rootAlertSettings.rootEmailOnChat
+                    ? 'bg-cream border-champagne text-espresso'
+                    : 'bg-white border-champagne/35 text-slate'
+                }`}
+              >
+                <div>
+                  <div className="text-xs font-bold text-espresso">
+                    Live Chat &amp; Escalation Email
+                  </div>
+                  <div className="text-[11px] text-slate mt-0.5">
+                    Copy Root Admin on guest chat messages &amp; human handoffs.
+                  </div>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 ${
+                    rootAlertSettings.rootEmailOnChat
+                      ? 'bg-espresso text-sunburst'
+                      : 'bg-cream border border-champagne/40 text-slate'
+                  }`}
+                >
+                  {rootAlertSettings.rootEmailOnChat ? 'ON' : 'OFF'}
+                </span>
+              </button>
+            </div>
+          </div>
+
           <div className="bg-white border border-champagne/55 rounded-2xl p-4 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
