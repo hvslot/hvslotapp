@@ -1,4 +1,4 @@
-export interface SystemAlertPayload {
+export interface AlertPayload {
   id: string;
   title: string;
   body: string;
@@ -6,6 +6,8 @@ export interface SystemAlertPayload {
   tag?: string;
   soundEnabled?: boolean;
 }
+
+export type SystemAlertPayload = AlertPayload;
 
 export interface IncomingNotificationDoc {
   id: string;
@@ -31,42 +33,56 @@ export async function registerHvslotServiceWorker(): Promise<ServiceWorkerRegist
   }
 }
 
+export function isRunningStandalonePwa(): boolean {
+  if (typeof window === "undefined") return false;
+  return (
+    window.matchMedia?.("(display-mode: standalone)").matches ||
+    (window.navigator as Navigator & { standalone?: boolean }).standalone === true
+  );
+}
+
 export function isIosSafariWithoutPwa(): boolean {
   if (typeof window === "undefined") return false;
   const ua = window.navigator.userAgent || "";
   const isIos = /iPad|iPhone|iPod/.test(ua);
-  const isStandalone =
-    window.matchMedia?.("(display-mode: standalone)").matches ||
-    (window.navigator as any).standalone === true;
-  return isIos && !isStandalone;
+  return isIos && !isRunningStandalonePwa();
 }
 
-export async function requestBrowserAndHomeScreenAlerts(): Promise<NotificationPermission | "unsupported"> {
-  if (typeof window === "undefined" || !("Notification" in window)) return "unsupported";
-  await registerHvslotServiceWorker();
-  if (Notification.permission === "granted") return "granted";
-  return await Notification.requestPermission();
-}
-
-export async function syncHomeScreenBadge(unreadCount: number): Promise<void> {
-  if (typeof navigator === "undefined") return;
-  try {
-    const nav = navigator as any;
-    if (unreadCount > 0 && typeof nav.setAppBadge === "function") {
-      await nav.setAppBadge(unreadCount);
-    } else if (unreadCount <= 0 && typeof nav.clearAppBadge === "function") {
-      await nav.clearAppBadge();
-    }
-  } catch {
-    // Ignore on browsers that do not support Badging API
+// Must be triggered from a user button click ("Enable Browser & Home Screen Alerts")
+export async function requestBrowserAndHomeScreenAlerts(): Promise<
+  NotificationPermission | "unsupported"
+> {
+  if (typeof window === "undefined" || !("Notification" in window)) {
+    return "unsupported";
   }
+  await registerHvslotServiceWorker();
+  const permission =
+    Notification.permission === "granted"
+      ? "granted"
+      : await Notification.requestPermission();
+
+  if (permission === "granted") {
+    playAlertChime();
+    await triggerSystemAlert({
+      id: "hvslot-setup-test",
+      title: "HVSlot Alerts Enabled",
+      body: "You will now receive instant alerts when guests book, pre-order, or chat.",
+      url: window.location.pathname || "/",
+      tag: "hvslot-setup-test",
+      soundEnabled: false,
+    });
+  }
+  return permission;
 }
 
 export function playAlertChime(): void {
   if (typeof window === "undefined") return;
   try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
+
     const ctx = new AudioCtx();
     const now = ctx.currentTime;
 
@@ -83,45 +99,67 @@ export function playAlertChime(): void {
       osc.start(now + idx * 0.14);
       osc.stop(now + idx * 0.14 + 0.25);
     });
+
+    window.setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 800);
   } catch {
-    // Ignore autoplay audio restrictions before first user gesture
+    // Ignore autoplay audio restrictions prior to first user interaction
   }
 }
 
-export async function triggerSystemAlert(payload: SystemAlertPayload): Promise<void> {
-  if (payload.soundEnabled !== false) {
+export function syncHomeScreenBadge(unreadCount: number): void {
+  if (typeof navigator === "undefined") return;
+  const nav = navigator as Navigator & {
+    setAppBadge?: (count?: number) => Promise<void>;
+    clearAppBadge?: () => Promise<void>;
+  };
+
+  if (typeof nav.setAppBadge === "function") {
+    if (unreadCount > 0) {
+      nav.setAppBadge(unreadCount).catch(() => {});
+    } else if (typeof nav.clearAppBadge === "function") {
+      nav.clearAppBadge().catch(() => {});
+    }
+  }
+}
+
+export async function triggerSystemAlert(alert: AlertPayload): Promise<void> {
+  if (alert.soundEnabled !== false) {
     playAlertChime();
   }
 
   if (typeof window === "undefined" || !("Notification" in window)) return;
   if (Notification.permission !== "granted") return;
 
+  const options: NotificationOptions & { renotify?: boolean } = {
+    body: alert.body,
+    icon: "/icon-192.png",
+    badge: "/icon-192.png",
+    tag: alert.tag || alert.id,
+    renotify: true,
+    data: { url: alert.url },
+  };
+
   try {
     const reg = await navigator.serviceWorker?.getRegistration("/");
-    if (reg?.active) {
-      reg.active.postMessage({
-        type: "SHOW_NOTIFICATION",
-        payload: {
-          title: payload.title,
-          body: payload.body,
-          url: payload.url,
-          tag: payload.tag || payload.id
-        }
-      });
+    if (reg && "showNotification" in reg) {
+      await reg.showNotification(alert.title, options);
       return;
     }
+  } catch {
+    // Fallback to standard Window Notification
+  }
 
-    const n = new Notification(payload.title, {
-      body: payload.body,
-      icon: "/icon-192.png",
-      tag: payload.tag || payload.id
-    });
+  try {
+    const n = new Notification(alert.title, options);
     n.onclick = () => {
       window.focus();
-      window.location.href = payload.url;
+      window.location.href = alert.url;
+      n.close();
     };
   } catch {
-    // Ignore notification display errors
+    // Ignore notification display errors on restricted mobile webviews
   }
 }
 
@@ -130,6 +168,7 @@ export async function dispatchIncomingNotificationToDevice(
   currentUserUid?: string,
   soundEnabled = true
 ): Promise<void> {
+  // Skip duplicate system alert on the exact device that just created a manual booking
   if (notif.actorUid && currentUserUid && notif.actorUid === currentUserUid) {
     return;
   }
@@ -155,6 +194,6 @@ export async function dispatchIncomingNotificationToDevice(
     body: notif.summary || `${notif.guestName || "Guest"} submitted a new request.`,
     url: notif.targetUrl || defaultUrl,
     tag: isChat ? `chat-${notif.threadId || notif.id}` : `booking-${notif.refCode || notif.id}`,
-    soundEnabled
+    soundEnabled,
   });
 }
