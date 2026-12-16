@@ -2,8 +2,11 @@
 
 @theme {
   --color-espresso: #4A3525;
+  --color-espresso-dark: #2E1F14;
   --color-champagne: #C89D44;
+  --color-gold-soft: #F6EBD2;
   --color-sunburst: #F4C430;
+  --color-sunburst-hover: #E3B31E;
   --color-cream: #FAF8F5;
   --color-slate: #6E737B;
 
