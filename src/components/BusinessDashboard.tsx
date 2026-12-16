@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Bell,
   BellOff,
   BookOpen,
@@ -14,8 +15,10 @@ import {
   Mail,
   MessageCircle,
   Plus,
+  ShieldCheck,
   Sparkles,
   Star,
+  Trash2,
   Volume2,
   VolumeX,
   X,
@@ -64,7 +67,9 @@ import type {
   BrandDocument,
   BrandMediaRecord,
   BrandNotificationRecord,
+  BrandPublishStatus,
   BrandTeamRole,
+  BrandTemplateId,
   BrandUpdatePost,
   BusinessCategory,
   BusinessProfile,
@@ -74,7 +79,9 @@ import type {
   MediaAttachment,
   MemberFollowUpRecord,
   ReviewMode,
+  SubdomainStatus,
 } from '../types/hvslot';
+import { isRootAdmin, ROOT_ADMIN_EMAIL } from '../utils/permissions';
 import { AuthenticatedAppShell } from './AuthenticatedAppShell';
 import type { WorkspaceTabId } from './AuthenticatedAppShell';
 import { GmailWorkspaceModal } from './GmailWorkspaceModal';
@@ -102,6 +109,7 @@ import { PostBookingCrmPanel } from './workspace/PostBookingCrmPanel';
 import { SeoAndLlmsCard } from './workspace/SeoAndLlmsCard';
 import { TeamAndBrandAdminsPanel } from './workspace/TeamAndBrandAdminsPanel';
 import { UpdatesCmsPanel } from './workspace/UpdatesCmsPanel';
+import { ConfirmDeleteModal } from './workspace/ConfirmDeleteModal';
 import { translateFullBrandContent } from '../services/translationService';
 
 interface BusinessDashboardProps {
@@ -159,6 +167,20 @@ interface BusinessDashboardProps {
   }) => void;
   onMediaUploaded?: (record: BrandMediaRecord) => void;
   onUpsertFollowUp?: (record: MemberFollowUpRecord) => void;
+  onUpsertCustomer?: (profile: BrandCustomerProfile) => Promise<void> | void;
+  onDeleteCustomer?: (params: {
+    brandSlug: string;
+    customerId?: string;
+    followUpId?: string;
+  }) => Promise<void> | void;
+  onAdminUpdateBrandConfig?: (params: {
+    brandSlug: string;
+    status?: BrandPublishStatus;
+    subdomainStatus?: SubdomainStatus;
+    templateId?: BrandTemplateId;
+  }) => Promise<void>;
+  onDeleteBrand?: (brandSlug: string) => Promise<void>;
+  onOpenCreateBrandModal?: () => void;
   onOpenAdminConsole?: () => void;
 }
 
@@ -218,14 +240,67 @@ export function BusinessDashboard({
   onUpdateBrandMedia,
   onMediaUploaded,
   onUpsertFollowUp,
+  onUpsertCustomer,
+  onDeleteCustomer,
+  onAdminUpdateBrandConfig,
+  onDeleteBrand,
+  onOpenCreateBrandModal,
   onOpenAdminConsole,
 }: BusinessDashboardProps) {
-  const resolvedRole: BrandTeamRole | 'platform_admin' =
-    currentBrandRole || (isPlatformAdmin ? 'platform_admin' : 'primary_owner');
-  const isStaffRole = resolvedRole === 'staff';
-  const canViewTeamTab = !isStaffRole;
+  const isRootAdminMode = isRootAdmin(currentUserEmail);
+  const resolvedRole: BrandTeamRole | 'platform_admin' = isRootAdminMode
+    ? 'platform_admin'
+    : currentBrandRole || (isPlatformAdmin ? 'platform_admin' : 'primary_owner');
+  const isStaffRole = !isRootAdminMode && resolvedRole === 'staff';
+  const canViewTeamTab = isRootAdminMode || !isStaffRole;
   const canEditBrandSlug =
-    resolvedRole === 'primary_owner' || resolvedRole === 'platform_admin';
+    isRootAdminMode || resolvedRole === 'primary_owner' || resolvedRole === 'platform_admin';
+
+  const [workspaceToast, setWorkspaceToast] = useState('');
+  const [pendingDeleteBooking, setPendingDeleteBooking] = useState<BookingRecord | null>(null);
+  const [deletingBooking, setDeletingBooking] = useState(false);
+  const [brandConfigSaving, setBrandConfigSaving] = useState(false);
+  const [deleteBrandModalOpen, setDeleteBrandModalOpen] = useState(false);
+  const [deletingBrand, setDeletingBrand] = useState(false);
+  const [deleteBrandError, setDeleteBrandError] = useState<string | null>(null);
+
+  const showWorkspaceToast = (msg: string) => {
+    setWorkspaceToast(msg);
+    setTimeout(() => setWorkspaceToast(''), 3500);
+  };
+
+  const handleConfirmDeleteBookingCard = async () => {
+    if (!pendingDeleteBooking || !onDeleteBooking) return;
+    setDeletingBooking(true);
+    try {
+      await onDeleteBooking(pendingDeleteBooking.code, pendingDeleteBooking.brandSlug);
+      if (selectedCode === pendingDeleteBooking.code) {
+        setSelectedCode(null);
+      }
+      if (cardModalCode === pendingDeleteBooking.code) {
+        setCardModalCode(null);
+      }
+      showWorkspaceToast(`Permanently deleted ${pendingDeleteBooking.code} ✓`);
+      setPendingDeleteBooking(null);
+    } finally {
+      setDeletingBooking(false);
+    }
+  };
+
+  const handleConfirmDeleteBrandWorkspace = async () => {
+    if (!onDeleteBrand) return;
+    setDeletingBrand(true);
+    setDeleteBrandError(null);
+    try {
+      await onDeleteBrand(business.brand);
+      setDeleteBrandModalOpen(false);
+    } catch (err) {
+      setDeleteBrandError(
+        err instanceof Error ? err.message : 'Failed to delete brand workspace.'
+      );
+      setDeletingBrand(false);
+    }
+  };
 
   const {
     supportsBooking,
@@ -775,16 +850,30 @@ export function BusinessDashboard({
       currentBrandRole={resolvedRole}
       accessibleBrands={accessibleBrands}
       onSwitchBrand={onSwitchBrand}
-      isPlatformAdmin={isPlatformAdmin}
+      isPlatformAdmin={isPlatformAdmin || isRootAdminMode}
+      isRootAdminMode={isRootAdminMode}
       currentUserUid={currentUserUid}
       soundEnabled={soundEnabled}
       extraUnreadCount={totalBadgeCount}
       onSelectNotification={handleSelectWorkspaceNotification}
       onOpenAdminConsole={onOpenAdminConsole}
+      onOpenCreateBrandModal={isRootAdminMode ? onOpenCreateBrandModal : undefined}
       onOpenPortalRoot={onOpenPortalRoot}
       onPreviewBrandPage={onPreviewBrandPage}
       onSignOut={onSignOut}
     >
+      {workspaceToast && (
+        <div className="no-print mb-3 rounded-2xl bg-espresso text-sunburst border border-champagne px-4 py-2.5 text-xs font-bold flex items-center justify-between gap-2 shadow-md">
+          <span>{workspaceToast}</span>
+          <button
+            type="button"
+            onClick={() => setWorkspaceToast('')}
+            className="text-sunburst/80 hover:text-sunburst text-[11px]"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       {/* Persistent Live Chat Quick Bar (visible across all workspace tabs) */}
       <div className="no-print mb-4 bg-white rounded-2xl border border-champagne/55 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2.5 min-w-0">
@@ -1023,6 +1112,12 @@ export function BusinessDashboard({
                   onStatusFilterChange={setServiceStatusFilter}
                   statusStyles={STATUS_STYLES}
                   onSelectBooking={openBookingDetail}
+                  onEditBooking={(b) => {
+                    setEditingBooking(b);
+                    setManualModalOpen(true);
+                  }}
+                  canDelete={Boolean((isRootAdminMode || isPlatformAdmin) && onDeleteBooking)}
+                  onDeleteBooking={(b) => setPendingDeleteBooking(b)}
                   onResetFilters={() => {
                     setServiceSearchQuery('');
                     setServiceStatusFilter('ALL');
@@ -1037,6 +1132,12 @@ export function BusinessDashboard({
                   onStatusFilterChange={setPreOrderStatusFilter}
                   statusStyles={STATUS_STYLES}
                   onSelectBooking={openBookingDetail}
+                  onEditBooking={(b) => {
+                    setEditingBooking(b);
+                    setManualModalOpen(true);
+                  }}
+                  canDelete={Boolean((isRootAdminMode || isPlatformAdmin) && onDeleteBooking)}
+                  onDeleteBooking={(b) => setPendingDeleteBooking(b)}
                   onResetFilters={() => {
                     setPreOrderSearchQuery('');
                     setPreOrderStatusFilter('ALL');
@@ -1207,8 +1308,11 @@ export function BusinessDashboard({
           customers={customers}
           focusCustomerKey={focusCustomerKey}
           onClearFocusCustomer={() => setFocusCustomerKey(null)}
-          isPlatformAdmin={isPlatformAdmin}
+          isPlatformAdmin={isPlatformAdmin || isRootAdminMode}
+          canDelete={isRootAdminMode || isPlatformAdmin || resolvedRole === 'primary_owner'}
           onUpsertFollowUp={(record) => onUpsertFollowUp?.(record)}
+          onUpsertCustomer={onUpsertCustomer}
+          onDeleteCustomer={onDeleteCustomer}
           onOpenBookingChat={(booking) => openBookingDetail(booking)}
         />
       )}
@@ -1221,6 +1325,7 @@ export function BusinessDashboard({
           currentRole={resolvedRole}
           currentUserEmail={currentUserEmail}
           currentUserUid={currentUserUid}
+          isRootAdminMode={isRootAdminMode}
           onTeamChanged={onTeamChanged}
         />
       )}
@@ -1627,23 +1732,133 @@ export function BusinessDashboard({
             <h3 className="text-sm font-bold text-espresso">
               Subdomain Activation &amp; Template
             </h3>
-            <div className="rounded-xl bg-cream border border-champagne/40 p-3.5 space-y-2">
-              <div className="flex items-center justify-between">
+            <div className="rounded-xl bg-cream border border-champagne/40 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-slate">Subdomain Status</span>
-                <span className="font-bold text-espresso uppercase">
-                  {brandDoc.status === 'active' ? 'Active (Live)' : 'Pending Admin Setup'}
-                </span>
+                {isRootAdminMode && onAdminUpdateBrandConfig ? (
+                  <select
+                    aria-label="Subdomain Status"
+                    disabled={brandConfigSaving}
+                    value={brandDoc.status || 'active'}
+                    onChange={async (e) => {
+                      const nextStatus = e.target.value as BrandPublishStatus;
+                      setBrandConfigSaving(true);
+                      try {
+                        await onAdminUpdateBrandConfig({
+                          brandSlug: business.brand,
+                          status: nextStatus,
+                          subdomainStatus: nextStatus === 'active' ? 'active' : 'pending',
+                        });
+                        showWorkspaceToast(`Subdomain status set to ${nextStatus} ✓`);
+                      } finally {
+                        setBrandConfigSaving(false);
+                      }
+                    }}
+                    className="h-8 px-2 rounded-lg bg-white border border-champagne/60 text-xs font-bold text-espresso"
+                  >
+                    <option value="active">Active (Live)</option>
+                    <option value="pending_setup">Pending Setup</option>
+                  </select>
+                ) : (
+                  <span className="font-bold text-espresso uppercase">
+                    {brandDoc.status === 'active' ? 'Active (Live)' : 'Pending Admin Setup'}
+                  </span>
+                )}
               </div>
-              <div className="flex items-center justify-between">
+
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-slate">Assigned Template</span>
-                <span className="font-mono font-bold text-champagne">
-                  {brandDoc.templateId}
-                </span>
+                {isRootAdminMode && onAdminUpdateBrandConfig ? (
+                  <select
+                    aria-label="Assigned Template"
+                    disabled={brandConfigSaving}
+                    value={brandDoc.templateId || 'default'}
+                    onChange={async (e) => {
+                      const nextTemplate = e.target.value as BrandTemplateId;
+                      setBrandConfigSaving(true);
+                      try {
+                        await onAdminUpdateBrandConfig({
+                          brandSlug: business.brand,
+                          templateId: nextTemplate,
+                        });
+                        showWorkspaceToast(`Template updated to ${nextTemplate} ✓`);
+                      } finally {
+                        setBrandConfigSaving(false);
+                      }
+                    }}
+                    className="h-8 px-2 rounded-lg bg-white border border-champagne/60 text-xs font-mono font-bold text-espresso"
+                  >
+                    <option value="spa-default">spa-default</option>
+                    <option value="rosiewellnessspa">rosiewellnessspa</option>
+                    <option value="preorder-default">preorder-default</option>
+                    <option value="henryvoselects">henryvoselects</option>
+                    <option value="default">default</option>
+                    <option value="spa-wellness">spa-wellness</option>
+                    <option value="product-preorder">product-preorder</option>
+                  </select>
+                ) : (
+                  <span className="font-mono font-bold text-champagne">
+                    {brandDoc.templateId}
+                  </span>
+                )}
               </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate">Page Type</span>
+                {isRootAdminMode ? (
+                  <select
+                    aria-label="Brand Page Type"
+                    disabled={brandConfigSaving}
+                    value={brandDoc.pageType || 'hybrid'}
+                    onChange={async (e) => {
+                      const nextType = e.target.value as 'booking' | 'preorder' | 'hybrid';
+                      const nextModes: BookingIntentMode[] =
+                        nextType === 'booking'
+                          ? ['booking', 'inquiry']
+                          : nextType === 'preorder'
+                            ? ['preorder', 'inquiry']
+                            : ['booking', 'preorder', 'inquiry'];
+                      setBrandConfigSaving(true);
+                      try {
+                        setEnabledModes(nextModes);
+                        await onSaveBrandDocumentPatch(business.brand, {
+                          pageType: nextType,
+                          enabledModes: nextModes,
+                        });
+                        showWorkspaceToast(`Page type updated to ${nextType} ✓`);
+                      } finally {
+                        setBrandConfigSaving(false);
+                      }
+                    }}
+                    className="h-8 px-2 rounded-lg bg-white border border-champagne/60 text-xs font-bold text-espresso"
+                  >
+                    <option value="booking">Service Booking Only</option>
+                    <option value="preorder">Pre-Order Goods Only</option>
+                    <option value="hybrid">Hybrid (Booking + Pre-Order)</option>
+                  </select>
+                ) : (
+                  <span className="font-bold text-espresso capitalize">
+                    {brandDoc.pageType || 'hybrid'}
+                  </span>
+                )}
+              </div>
+
               <p className="text-[11px] text-slate leading-relaxed pt-1 border-t border-champagne/25">
-                Platform Main Admin (<span className="font-mono">vothanhnien@gmail.com</span>)
-                activates new <span className="font-mono">[brand].hvslot.com</span> subdomains
-                and manages custom templates in the Admin Console.
+                {isRootAdminMode ? (
+                  <span className="inline-flex items-center gap-1 text-espresso font-semibold">
+                    <ShieldCheck className="w-3.5 h-3.5 text-champagne shrink-0" />
+                    <span>
+                      Root Admin controls active ({ROOT_ADMIN_EMAIL}) — changes sync directly to{' '}
+                      <span className="font-mono">brands/{business.brand}</span>.
+                    </span>
+                  </span>
+                ) : (
+                  <>
+                    Platform Main Admin (<span className="font-mono">{ROOT_ADMIN_EMAIL}</span>)
+                    activates new <span className="font-mono">[brand].hvslot.com</span> subdomains
+                    and manages custom templates in the Admin Console.
+                  </>
+                )}
               </p>
             </div>
 
@@ -1855,6 +2070,36 @@ export function BusinessDashboard({
           readOnly={isStaffRole}
           onSaveBrandDocumentPatch={onSaveBrandDocumentPatch}
         />
+
+        {/* Root Admin Danger Zone: Delete Brand Workspace (Visible ONLY to vothanhnien@gmail.com) */}
+        {isRootAdminMode && onDeleteBrand && (
+          <div className="bg-red-50/75 rounded-2xl border-2 border-red-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 text-sm font-bold text-red-900">
+                <AlertTriangle className="w-4 h-4 text-red-600" />
+                <span>Danger Zone · Delete Brand Workspace (Root Admin Only)</span>
+              </div>
+              <p className="text-xs text-red-800/90 leading-relaxed max-w-2xl">
+                Permanently delete <strong className="font-mono">brands/{business.brand}</strong>{' '}
+                from Firestore and remove{' '}
+                <strong className="font-mono">{business.brand}.hvslot.com</strong> from the active
+                workspace directory. You will be redirected to{' '}
+                <span className="font-mono">app.hvslot.com/admin</span> immediately after deletion.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteBrandError(null);
+                setDeleteBrandModalOpen(true);
+              }}
+              className="px-4 min-h-[42px] rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 transition"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Delete Brand Workspace</span>
+            </button>
+          </div>
+        )}
 
           {/* Sticky Mobile Save Settings Bar (< 1024px) */}
           {!isStaffRole && (
@@ -2079,6 +2324,34 @@ export function BusinessDashboard({
             />
           );
         })()}
+
+      <ConfirmDeleteModal
+        isOpen={Boolean(pendingDeleteBooking)}
+        title={`Delete ${pendingDeleteBooking?.type === 'Pre-Order' ? 'Pre-Order' : 'Service Booking'}?`}
+        message="Are you sure you want to permanently delete this item? This removes the record from Firestore immediately."
+        itemLabel={
+          pendingDeleteBooking
+            ? `${pendingDeleteBooking.code} · ${pendingDeleteBooking.guestName} (${pendingDeleteBooking.item})`
+            : undefined
+        }
+        confirmButtonLabel="Delete Permanently"
+        busy={deletingBooking}
+        onCancel={() => setPendingDeleteBooking(null)}
+        onConfirm={handleConfirmDeleteBookingCard}
+      />
+
+      <ConfirmDeleteModal
+        isOpen={deleteBrandModalOpen}
+        title="Permanently Delete Brand Workspace?"
+        message={`This permanently removes brands/${business.brand} from Cloud Firestore and redirects you to app.hvslot.com/admin.`}
+        itemLabel={`${business.businessName} (${business.brand}.hvslot.com)`}
+        requireConfirmText={business.brand}
+        confirmButtonLabel="Delete Brand Permanently"
+        busy={deletingBrand}
+        error={deleteBrandError}
+        onCancel={() => setDeleteBrandModalOpen(false)}
+        onConfirm={handleConfirmDeleteBrandWorkspace}
+      />
 
       <OwnerSetupGuideModal
         open={setupGuideOpen}

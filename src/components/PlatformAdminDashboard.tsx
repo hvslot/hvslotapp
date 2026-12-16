@@ -27,6 +27,7 @@ import {
   ShieldCheck,
   Star,
   Tag,
+  Trash2,
   UserCheck,
   UserMinus,
   UserPlus,
@@ -35,6 +36,8 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { isRootAdmin } from '../utils/permissions';
+import { ConfirmDeleteModal } from './workspace/ConfirmDeleteModal';
 import { isServiceBookingRecord } from '../services/bookingService';
 import { buildDefaultBrandDocument } from '../services/catalogService';
 import {
@@ -166,6 +169,8 @@ interface PlatformAdminDashboardProps {
     subdomainStatus?: SubdomainStatus;
     templateId?: BrandTemplateId;
   }) => Promise<void>;
+  onOpenCreateBrandModal?: () => void;
+  onDeleteBrand?: (brandSlug: string) => Promise<void>;
   onGrantCoAdmin: (params: {
     uid?: string;
     email: string;
@@ -260,6 +265,8 @@ export function PlatformAdminDashboard({
   onDeleteBooking,
   onToggleReviewApproval,
   onAdminUpdateBrandConfig,
+  onOpenCreateBrandModal,
+  onDeleteBrand,
   onGrantCoAdmin,
   onRevokeCoAdmin,
   onAdminAssignUserToBrand,
@@ -271,6 +278,10 @@ export function PlatformAdminDashboard({
   onUpdateBrandMedia,
   onSignOut,
 }: PlatformAdminDashboardProps) {
+  const rootAdminAccess = Boolean(isPrimaryAdmin || isRootAdmin(adminEmail));
+  const [pendingDeleteBrand, setPendingDeleteBrand] = useState<BusinessProfile | null>(null);
+  const [deletingBrand, setDeletingBrand] = useState(false);
+  const [deleteBrandError, setDeleteBrandError] = useState<string | null>(null);
   const [adminSection, setAdminSection] = useState<RootAdminSectionId>('admin_dashboard');
   const [navDropdownOpen, setNavDropdownOpen] = useState(false);
   const navDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -981,6 +992,17 @@ export function PlatformAdminDashboard({
               )}
             </button>
 
+            {rootAdminAccess && onOpenCreateBrandModal && (
+              <button
+                type="button"
+                onClick={onOpenCreateBrandModal}
+                className="px-2.5 sm:px-3 min-h-[36px] rounded-xl bg-espresso hover:brightness-110 text-xs font-bold text-sunburst inline-flex items-center gap-1.5 whitespace-nowrap transition"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>Create New Brand</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onRefreshAll}
@@ -1607,12 +1629,20 @@ export function PlatformAdminDashboard({
                                     }}
                                     className="h-[34px] px-2 rounded-xl bg-cream border border-champagne/45 text-[11px] font-bold text-espresso"
                                   >
-                                    <option value="default">Template: default</option>
+                                    <option value="spa-default">Template: spa-default</option>
                                     <option value="rosiewellnessspa">
                                       Template: rosiewellnessspa
                                     </option>
+                                    <option value="preorder-default">
+                                      Template: preorder-default
+                                    </option>
                                     <option value="henryvoselects">
                                       Template: henryvoselects
+                                    </option>
+                                    <option value="default">Template: default</option>
+                                    <option value="spa-wellness">Template: spa-wellness</option>
+                                    <option value="product-preorder">
+                                      Template: product-preorder
                                     </option>
                                   </select>
                                 </>
@@ -1690,6 +1720,20 @@ export function PlatformAdminDashboard({
                                   className="px-2.5 min-h-[34px] rounded-xl bg-sunburst text-xs font-bold text-espresso hover:brightness-95"
                                 >
                                   Make Co-Admin
+                                </button>
+                              )}
+                              {rootAdminAccess && onDeleteBrand && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeleteBrandError(null);
+                                    setPendingDeleteBrand(biz);
+                                  }}
+                                  title={`Permanently delete ${biz.brand}`}
+                                  className="px-2.5 min-h-[34px] rounded-xl bg-white border border-red-200 hover:bg-red-50 text-xs font-bold text-red-700 inline-flex items-center gap-1"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Delete</span>
                                 </button>
                               )}
                             </div>
@@ -3163,6 +3207,41 @@ export function PlatformAdminDashboard({
           setDrawerCustomerId(null);
           setDetailModalJustCreated(false);
           setDetailModalCode(booking.code);
+        }}
+      />
+
+      <ConfirmDeleteModal
+        isOpen={Boolean(pendingDeleteBrand)}
+        title="Permanently Delete Brand Workspace?"
+        message={
+          pendingDeleteBrand
+            ? `This permanently deletes brands/${pendingDeleteBrand.brand} from Cloud Firestore.`
+            : 'Are you sure you want to permanently delete this item?'
+        }
+        itemLabel={
+          pendingDeleteBrand
+            ? `${pendingDeleteBrand.businessName} (${pendingDeleteBrand.brand}.hvslot.com)`
+            : undefined
+        }
+        requireConfirmText={pendingDeleteBrand?.brand}
+        confirmButtonLabel="Delete Brand Permanently"
+        busy={deletingBrand}
+        error={deleteBrandError}
+        onCancel={() => setPendingDeleteBrand(null)}
+        onConfirm={async () => {
+          if (!pendingDeleteBrand || !onDeleteBrand) return;
+          setDeletingBrand(true);
+          setDeleteBrandError(null);
+          try {
+            await onDeleteBrand(pendingDeleteBrand.brand);
+            setPendingDeleteBrand(null);
+          } catch (err) {
+            setDeleteBrandError(
+              err instanceof Error ? err.message : 'Failed to delete brand.'
+            );
+          } finally {
+            setDeletingBrand(false);
+          }
         }}
       />
         </section>

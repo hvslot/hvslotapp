@@ -2,25 +2,33 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Check,
   Copy,
+  Crown,
+  Edit3,
   RefreshCw,
   ShieldCheck,
   Trash2,
   UserPlus,
   Users,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
+  deleteBrandInvite,
   fetchBrandTeamAndInvites,
   inviteBrandTeamMember,
   removeBrandTeamMember,
   revokeBrandInvite,
-  updateBrandMemberRole,
+  rootAdminDirectAddTeamMember,
+  setBrandPrimaryOwner,
+  updateBrandTeamMemberDetails,
 } from '../../services/teamService';
 import type {
   BrandInviteRecord,
   BrandTeamMember,
   BrandTeamRole,
 } from '../../types/hvslot';
+import { isRootAdmin } from '../../utils/permissions';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 
 interface TeamAndBrandAdminsPanelProps {
   brandSlug: string;
@@ -28,6 +36,7 @@ interface TeamAndBrandAdminsPanelProps {
   currentRole: BrandTeamRole | 'platform_admin';
   currentUserEmail: string;
   currentUserUid: string;
+  isRootAdminMode?: boolean;
   onTeamChanged?: () => void;
 }
 
@@ -44,8 +53,10 @@ export function TeamAndBrandAdminsPanel({
   currentRole,
   currentUserEmail,
   currentUserUid,
+  isRootAdminMode,
   onTeamChanged,
 }: TeamAndBrandAdminsPanelProps) {
+  const rootMode = Boolean(isRootAdminMode || isRootAdmin(currentUserEmail));
   const [ownerUid, setOwnerUid] = useState('');
   const [teamMembers, setTeamMembers] = useState<BrandTeamMember[]>([]);
   const [invites, setInvites] = useState<BrandInviteRecord[]>([]);
@@ -53,16 +64,25 @@ export function TeamAndBrandAdminsPanel({
 
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteName, setInviteName] = useState('');
-  const [inviteRole, setInviteRole] = useState<'brand_admin' | 'staff'>('brand_admin');
+  const [inviteRole, setInviteRole] = useState<BrandTeamRole>('brand_admin');
+  const [directUid, setDirectUid] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
   const [busyUid, setBusyUid] = useState<string | null>(null);
   const [busyInviteEmail, setBusyInviteEmail] = useState<string | null>(null);
-  const [confirmRemoveUid, setConfirmRemoveUid] = useState<string | null>(null);
+  const [editingMemberUid, setEditingMemberUid] = useState<string | null>(null);
+  const [editMemberName, setEditMemberName] = useState('');
+  const [editMemberRole, setEditMemberRole] = useState<BrandTeamRole>('brand_admin');
+
+  const [pendingDeleteMember, setPendingDeleteMember] = useState<BrandTeamMember | null>(null);
+  const [pendingDeleteInvite, setPendingDeleteInvite] = useState<BrandInviteRecord | null>(null);
+  const [deletingTarget, setDeletingTarget] = useState(false);
+
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copiedInviteKey, setCopiedInviteKey] = useState<string | null>(null);
 
   const canManageTeam =
-    currentRole === 'primary_owner' || currentRole === 'platform_admin';
+    rootMode || currentRole === 'primary_owner' || currentRole === 'platform_admin';
 
   const loadTeam = useCallback(async () => {
     setLoading(true);
@@ -98,12 +118,37 @@ export function TeamAndBrandAdminsPanel({
     setSubmitting(true);
     setFeedback(null);
     try {
+      if (rootMode && directUid.trim()) {
+        const res = await rootAdminDirectAddTeamMember({
+          brandSlug,
+          uid: directUid.trim(),
+          email: inviteEmail,
+          name: inviteName,
+          brandRole: inviteRole,
+          addedBy: currentUserEmail,
+        });
+        if (!res.ok) {
+          setFeedback({ type: 'err', text: res.message });
+          return;
+        }
+        setFeedback({ type: 'ok', text: res.message });
+        setInviteEmail('');
+        setInviteName('');
+        setDirectUid('');
+        await loadTeam();
+        onTeamChanged?.();
+        return;
+      }
+
+      const safeInviteRole: 'brand_admin' | 'staff' =
+        inviteRole === 'staff' ? 'staff' : 'brand_admin';
+
       const res = await inviteBrandTeamMember({
         brandSlug,
         brandName,
         email: inviteEmail,
         name: inviteName,
-        brandRole: inviteRole,
+        brandRole: safeInviteRole,
         invitedBy: currentUserEmail,
       });
       if (!res.ok) {
@@ -118,46 +163,96 @@ export function TeamAndBrandAdminsPanel({
     } catch (err) {
       setFeedback({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Could not send invite.',
+        text: err instanceof Error ? err.message : 'Could not add or invite member.',
       });
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleChangeRole = async (memberUid: string, nextRole: 'brand_admin' | 'staff') => {
+  const startEditMember = (member: BrandTeamMember) => {
+    setEditingMemberUid(member.uid);
+    setEditMemberName(member.name);
+    setEditMemberRole(member.uid === ownerUid ? 'primary_owner' : member.brandRole);
+  };
+
+  const handleSaveMemberDetails = async (member: BrandTeamMember) => {
     if (!canManageTeam) return;
-    setBusyUid(memberUid);
+    setBusyUid(member.uid);
     setFeedback(null);
     try {
-      await updateBrandMemberRole({ brandSlug, memberUid, nextRole });
+      await updateBrandTeamMemberDetails({
+        brandSlug,
+        memberUid: member.uid,
+        name: editMemberName.trim() || member.name,
+        brandRole: editMemberRole,
+        memberEmail: member.email,
+        actorEmail: currentUserEmail,
+      });
+      setEditingMemberUid(null);
       setFeedback({
         type: 'ok',
-        text: `Updated workspace role to ${nextRole === 'brand_admin' ? 'Brand Admin' : 'Staff'} ✓`,
+        text: `Updated ${editMemberName.trim() || member.name} (${ROLE_LABELS[editMemberRole]}) ✓`,
       });
       await loadTeam();
       onTeamChanged?.();
     } catch (err) {
       setFeedback({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Could not update role.',
+        text: err instanceof Error ? err.message : 'Could not update member details.',
       });
     } finally {
       setBusyUid(null);
     }
   };
 
-  const handleRemoveMember = async (member: BrandTeamMember) => {
-    if (!canManageTeam) return;
+  const handlePromotePrimaryOwner = async (member: BrandTeamMember) => {
+    if (!rootMode) return;
     setBusyUid(member.uid);
     setFeedback(null);
     try {
-      await removeBrandTeamMember({ brandSlug, memberUid: member.uid });
-      setConfirmRemoveUid(null);
+      await setBrandPrimaryOwner({
+        brandSlug,
+        memberUid: member.uid,
+        memberEmail: member.email,
+        memberName: member.name,
+        actorEmail: currentUserEmail,
+      });
       setFeedback({
         type: 'ok',
-        text: `Removed workspace access for ${member.email || member.name} ✓`,
+        text: `${member.name} (${member.email || member.uid}) is now the Primary Owner ✓`,
       });
+      await loadTeam();
+      onTeamChanged?.();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not transfer Primary Owner.',
+      });
+    } finally {
+      setBusyUid(null);
+    }
+  };
+
+  const handleConfirmRemoveMember = async () => {
+    if (!canManageTeam || !pendingDeleteMember) return;
+    setDeletingTarget(true);
+    setBusyUid(pendingDeleteMember.uid);
+    setFeedback(null);
+    try {
+      await removeBrandTeamMember({
+        brandSlug,
+        memberUid: pendingDeleteMember.uid,
+        allowPrimaryOwnerRemoval: rootMode,
+        memberEmail: pendingDeleteMember.email,
+      });
+      setFeedback({
+        type: 'ok',
+        text: `Permanently removed workspace access for ${
+          pendingDeleteMember.email || pendingDeleteMember.name
+        } ✓`,
+      });
+      setPendingDeleteMember(null);
       await loadTeam();
       onTeamChanged?.();
     } catch (err) {
@@ -166,24 +261,40 @@ export function TeamAndBrandAdminsPanel({
         text: err instanceof Error ? err.message : 'Could not remove member.',
       });
     } finally {
+      setDeletingTarget(false);
       setBusyUid(null);
     }
   };
 
-  const handleRevokeInvite = async (email: string) => {
-    if (!canManageTeam) return;
-    setBusyInviteEmail(email);
+  const handleConfirmDeleteInvite = async () => {
+    if (!canManageTeam || !pendingDeleteInvite) return;
+    setDeletingTarget(true);
+    setBusyInviteEmail(pendingDeleteInvite.email);
     setFeedback(null);
     try {
-      await revokeBrandInvite({ brandSlug, email });
-      setFeedback({ type: 'ok', text: `Revoked invite for ${email} ✓` });
+      if (rootMode) {
+        await deleteBrandInvite({ brandSlug, email: pendingDeleteInvite.email });
+        setFeedback({
+          type: 'ok',
+          text: `Deleted invite for ${pendingDeleteInvite.email} ✓`,
+        });
+      } else {
+        await revokeBrandInvite({ brandSlug, email: pendingDeleteInvite.email });
+        setFeedback({
+          type: 'ok',
+          text: `Revoked invite for ${pendingDeleteInvite.email} ✓`,
+        });
+      }
+      setPendingDeleteInvite(null);
       await loadTeam();
+      onTeamChanged?.();
     } catch (err) {
       setFeedback({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Could not revoke invite.',
+        text: err instanceof Error ? err.message : 'Could not remove invite.',
       });
     } finally {
+      setDeletingTarget(false);
       setBusyInviteEmail(null);
     }
   };
@@ -209,7 +320,7 @@ export function TeamAndBrandAdminsPanel({
 
         <div className="flex items-center gap-2 shrink-0">
           <span className="px-2.5 py-1 rounded-lg bg-sunburst/35 border border-champagne text-xs font-bold text-espresso">
-            Your Role: {ROLE_LABELS[currentRole]}
+            {rootMode ? '🛡️ Root Admin' : `Your Role: ${ROLE_LABELS[currentRole]}`}
           </span>
           <button
             type="button"
@@ -228,7 +339,7 @@ export function TeamAndBrandAdminsPanel({
           className={`rounded-2xl border px-4 py-3 text-xs font-semibold flex items-center justify-between gap-2 ${
             feedback.type === 'ok'
               ? 'bg-sunburst/25 border-champagne text-espresso'
-              : 'bg-cream border-espresso/40 text-espresso'
+              : 'bg-red-50 border-red-200 text-red-900'
           }`}
         >
           <span>{feedback.text}</span>
@@ -243,7 +354,7 @@ export function TeamAndBrandAdminsPanel({
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left: Invite Form + Role Guide */}
+        {/* Left: Invite / Direct Bind Form + Role Guide */}
         <div className="lg:col-span-5 space-y-4">
           {canManageTeam ? (
             <form
@@ -253,7 +364,7 @@ export function TeamAndBrandAdminsPanel({
               <div className="flex items-center gap-2 border-b border-champagne/25 pb-2.5">
                 <UserPlus className="w-4 h-4 text-champagne" />
                 <h3 className="text-sm font-bold text-espresso">
-                  Invite Brand Admin or Staff
+                  {rootMode ? 'Invite or Bind Owner / Admin / Staff' : 'Invite Brand Admin or Staff'}
                 </h3>
               </div>
 
@@ -302,9 +413,14 @@ export function TeamAndBrandAdminsPanel({
                 <select
                   id="team-invite-role"
                   value={inviteRole}
-                  onChange={(e) => setInviteRole(e.target.value as 'brand_admin' | 'staff')}
+                  onChange={(e) => setInviteRole(e.target.value as BrandTeamRole)}
                   className="w-full h-11 px-3 rounded-xl bg-cream border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne"
                 >
+                  {rootMode && directUid.trim() && (
+                    <option value="primary_owner">
+                      Primary Owner (Transfers Brand Ownership)
+                    </option>
+                  )}
                   <option value="brand_admin">
                     Brand Admin (Full Shop, Catalog, R2 &amp; Settings)
                   </option>
@@ -314,13 +430,38 @@ export function TeamAndBrandAdminsPanel({
                 </select>
               </div>
 
+              {rootMode && (
+                <div>
+                  <label
+                    htmlFor="team-direct-uid"
+                    className="text-xs font-bold text-espresso block mb-1"
+                  >
+                    Direct Firebase UID <span className="text-slate font-normal">(Optional · Root Admin)</span>
+                  </label>
+                  <input
+                    id="team-direct-uid"
+                    type="text"
+                    value={directUid}
+                    onChange={(e) => setDirectUid(e.target.value)}
+                    placeholder="Leave blank to send email invite; paste UID to bind immediately"
+                    className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs font-mono text-espresso focus:outline-none focus:border-champagne"
+                  />
+                </div>
+              )}
+
               <button
                 type="submit"
                 disabled={submitting}
                 className="w-full h-11 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5 transition disabled:opacity-60"
               >
                 <UserPlus className="w-4 h-4" />
-                <span>{submitting ? 'Creating Invite...' : 'Send Workspace Invite'}</span>
+                <span>
+                  {submitting
+                    ? 'Saving...'
+                    : rootMode && directUid.trim()
+                      ? 'Bind User Immediately'
+                      : 'Send Workspace Invite'}
+                </span>
               </button>
 
               <p className="text-[11px] text-slate leading-relaxed">
@@ -336,8 +477,8 @@ export function TeamAndBrandAdminsPanel({
                 You have Brand Admin access to manage Bookings, Live Guest Chat, Customers &amp;
                 Follow-Ups, Updates &amp; Promos, Catalog &amp; R2 Media, Reviews, and Business
                 Settings. Only the <strong className="text-espresso">Primary Owner</strong> or{' '}
-                <strong className="text-espresso">Platform Admin</strong> can invite or remove
-                workspace team members.
+                <strong className="text-espresso">Root Admin</strong> can invite or remove workspace
+                team members.
               </p>
             </div>
           )}
@@ -375,7 +516,7 @@ export function TeamAndBrandAdminsPanel({
             <div className="flex items-center justify-between gap-2 border-b border-champagne/25 pb-2.5">
               <div className="inline-flex items-center gap-2 text-sm font-bold text-espresso">
                 <Users className="w-4 h-4 text-champagne" />
-                <span>Active Brand Admins &amp; Staff ({teamMembers.length})</span>
+                <span>Active Brand Owners, Admins &amp; Staff ({teamMembers.length})</span>
               </div>
               <button
                 type="button"
@@ -409,101 +550,144 @@ export function TeamAndBrandAdminsPanel({
                     member.brandRole === 'primary_owner' || member.uid === ownerUid;
                   const isSelf = member.uid === currentUserUid;
                   const isBusy = busyUid === member.uid;
+                  const isEditing = editingMemberUid === member.uid;
 
                   return (
                     <div
                       key={member.uid}
-                      className="rounded-xl bg-cream border border-champagne/40 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className="rounded-xl bg-cream border border-champagne/40 p-3.5 space-y-2.5"
                     >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-bold text-xs text-espresso truncate">
-                            {member.name}
-                          </span>
-                          {isSelf && (
-                            <span className="px-1.5 py-0.5 rounded bg-white border border-champagne/50 text-[10px] font-bold text-espresso">
-                              You
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-xs text-espresso truncate">
+                              {member.name}
                             </span>
-                          )}
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
-                              isPrimaryOwner
-                                ? 'bg-sunburst/45 border-champagne text-espresso'
-                                : 'bg-white border-champagne/45 text-espresso'
-                            }`}
-                          >
-                            {isPrimaryOwner
-                              ? 'Primary Owner'
-                              : ROLE_LABELS[member.brandRole] || 'Brand Admin'}
-                          </span>
-                        </div>
-                        {member.email && (
-                          <div className="text-[11px] font-mono text-slate mt-0.5 truncate">
-                            {member.email}
+                            {isSelf && (
+                              <span className="px-1.5 py-0.5 rounded bg-white border border-champagne/50 text-[10px] font-bold text-espresso">
+                                You
+                              </span>
+                            )}
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                isPrimaryOwner
+                                  ? 'bg-sunburst/45 border-champagne text-espresso'
+                                  : 'bg-white border-champagne/45 text-espresso'
+                              }`}
+                            >
+                              {isPrimaryOwner
+                                ? 'Primary Owner'
+                                : ROLE_LABELS[member.brandRole] || 'Brand Admin'}
+                            </span>
                           </div>
-                        )}
-                        <div className="text-[10px] text-slate mt-0.5">
-                          Added by {member.addedBy || 'owner'}
+                          {member.email && (
+                            <div className="text-[11px] font-mono text-slate mt-0.5 truncate">
+                              {member.email}
+                            </div>
+                          )}
+                          <div className="text-[10px] text-slate mt-0.5">
+                            Added by {member.addedBy || 'owner'}
+                            {rootMode && member.uid ? ` · UID: ${member.uid.slice(0, 12)}…` : ''}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {!isPrimaryOwner && rootMode && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handlePromotePrimaryOwner(member)}
+                              title="Transfer Primary Owner to this user"
+                              className="px-2.5 min-h-[34px] rounded-lg bg-sunburst/60 hover:bg-sunburst border border-champagne text-[11px] font-bold text-espresso inline-flex items-center gap-1 disabled:opacity-50"
+                            >
+                              <Crown className="w-3 h-3" />
+                              <span>Set Primary Owner</span>
+                            </button>
+                          )}
+
+                          {canManageTeam && (!isPrimaryOwner || rootMode) && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                isEditing ? setEditingMemberUid(null) : startEditMember(member)
+                              }
+                              className="px-2.5 min-h-[34px] rounded-lg bg-white border border-champagne/50 hover:border-champagne text-[11px] font-bold text-espresso inline-flex items-center gap-1 disabled:opacity-50"
+                            >
+                              {isEditing ? (
+                                <>
+                                  <X className="w-3 h-3" />
+                                  <span>Close</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Edit3 className="w-3 h-3 text-champagne" />
+                                  <span>Edit</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+
+                          {(!isPrimaryOwner || rootMode) && canManageTeam ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setPendingDeleteMember(member)}
+                              className="px-2.5 min-h-[34px] rounded-lg bg-white border border-red-200 hover:bg-red-50 text-[11px] font-bold text-red-700 inline-flex items-center gap-1 disabled:opacity-50"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Remove</span>
+                            </button>
+                          ) : isPrimaryOwner ? (
+                            <span className="text-[11px] font-semibold text-slate px-2.5 py-1 rounded-lg bg-white border border-champagne/30">
+                              Protected Owner
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate">Managed by Owner</span>
+                          )}
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {isPrimaryOwner ? (
-                          <span className="text-[11px] font-semibold text-slate px-2.5 py-1 rounded-lg bg-white border border-champagne/30">
-                            Protected Owner
-                          </span>
-                        ) : canManageTeam ? (
-                          <>
+                      {isEditing && (
+                        <div className="pt-2.5 border-t border-champagne/30 grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+                          <div>
+                            <label className="text-[10px] font-bold text-slate block mb-1">
+                              Display Name
+                            </label>
+                            <input
+                              type="text"
+                              value={editMemberName}
+                              onChange={(e) => setEditMemberName(e.target.value)}
+                              className="w-full h-9 px-2.5 rounded-lg bg-white border border-champagne/50 text-xs font-semibold text-espresso"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] font-bold text-slate block mb-1">
+                              Workspace Role
+                            </label>
                             <select
-                              aria-label={`Workspace role for ${member.name}`}
-                              value={member.brandRole}
-                              disabled={isBusy}
+                              value={editMemberRole}
                               onChange={(e) =>
-                                void handleChangeRole(
-                                  member.uid,
-                                  e.target.value as 'brand_admin' | 'staff'
-                                )
+                                setEditMemberRole(e.target.value as BrandTeamRole)
                               }
-                              className="h-9 px-2.5 rounded-lg bg-white border border-champagne/50 text-xs font-bold text-espresso focus:outline-none disabled:opacity-50"
+                              className="w-full h-9 px-2 rounded-lg bg-white border border-champagne/50 text-xs font-bold text-espresso"
                             >
+                              {rootMode && <option value="primary_owner">Primary Owner</option>}
                               <option value="brand_admin">Brand Admin</option>
                               <option value="staff">Staff</option>
                             </select>
-
-                            {confirmRemoveUid === member.uid ? (
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => void handleRemoveMember(member)}
-                                  className="px-2.5 min-h-[34px] rounded-lg bg-espresso text-sunburst text-[11px] font-bold"
-                                >
-                                  Confirm Remove
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmRemoveUid(null)}
-                                  className="px-2 min-h-[34px] rounded-lg bg-white border border-champagne/40 text-[11px] text-slate"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => setConfirmRemoveUid(member.uid)}
-                                className="px-2.5 min-h-[34px] rounded-lg bg-white border border-champagne/45 hover:border-espresso text-[11px] font-bold text-espresso inline-flex items-center gap-1 disabled:opacity-50"
-                              >
-                                <Trash2 className="w-3 h-3 text-champagne" />
-                                <span>Remove Access</span>
-                              </button>
-                            )}
-                          </>
-                        ) : (
-                          <span className="text-[11px] text-slate">Managed by Owner</span>
-                        )}
-                      </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleSaveMemberDetails(member)}
+                            className="h-9 px-3 rounded-lg bg-sunburst hover:brightness-95 text-xs font-bold text-espresso inline-flex items-center justify-center gap-1"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Save Member</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -575,11 +759,11 @@ export function TeamAndBrandAdminsPanel({
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => void handleRevokeInvite(inv.email)}
-                            className="px-2.5 min-h-[34px] rounded-lg bg-white border border-champagne/40 hover:border-espresso text-[11px] font-semibold text-slate hover:text-espresso inline-flex items-center gap-1 disabled:opacity-50"
+                            onClick={() => setPendingDeleteInvite(inv)}
+                            className="px-2.5 min-h-[34px] rounded-lg bg-white border border-red-200 hover:bg-red-50 text-[11px] font-bold text-red-700 inline-flex items-center gap-1 disabled:opacity-50"
                           >
                             <XCircle className="w-3 h-3" />
-                            <span>Revoke</span>
+                            <span>{rootMode ? 'Delete' : 'Revoke'}</span>
                           </button>
                         )}
                       </div>
@@ -591,6 +775,32 @@ export function TeamAndBrandAdminsPanel({
           </div>
         </div>
       </div>
+
+      <ConfirmDeleteModal
+        isOpen={Boolean(pendingDeleteMember)}
+        title="Remove Team Member Access?"
+        message="Are you sure you want to permanently remove this user from the brand workspace? Their admin access and brand email alert routing will be cleaned up immediately."
+        itemLabel={
+          pendingDeleteMember
+            ? `${pendingDeleteMember.name} (${pendingDeleteMember.email || pendingDeleteMember.uid})`
+            : undefined
+        }
+        confirmButtonLabel="Remove Access"
+        busy={deletingTarget}
+        onCancel={() => setPendingDeleteMember(null)}
+        onConfirm={handleConfirmRemoveMember}
+      />
+
+      <ConfirmDeleteModal
+        isOpen={Boolean(pendingDeleteInvite)}
+        title={rootMode ? 'Delete Pending Invite?' : 'Revoke Pending Invite?'}
+        message="Are you sure you want to permanently remove this pending invitation?"
+        itemLabel={pendingDeleteInvite?.email}
+        confirmButtonLabel={rootMode ? 'Delete Invite' : 'Revoke Invite'}
+        busy={deletingTarget}
+        onCancel={() => setPendingDeleteInvite(null)}
+        onConfirm={handleConfirmDeleteInvite}
+      />
     </div>
   );
 }

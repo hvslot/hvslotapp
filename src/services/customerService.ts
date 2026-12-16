@@ -1,6 +1,7 @@
 import {
   collection,
   collectionGroup,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -249,3 +250,101 @@ export async function fetchAllCustomersForAdminFromFirebase(): Promise<BrandCust
     handleFirestoreError(error, OperationType.LIST, 'customers');
   }
 }
+
+export async function upsertBrandCustomerInFirebase(
+  profile: BrandCustomerProfile
+): Promise<BrandCustomerProfile> {
+  const cleanSlug = profile.brandSlug.trim().toLowerCase();
+  const customerId =
+    (profile.id || '').trim() || normalizeCustomerKey(profile.phone || profile.email || '', profile.fullName);
+  const path = `brands/${cleanSlug}/customers/${customerId}`;
+  const ref = doc(db, 'brands', cleanSlug, 'customers', customerId);
+
+  let resolvedOwnerUid = profile.ownerUid;
+  if (!resolvedOwnerUid) {
+    try {
+      const brandSnap = await getDoc(doc(db, 'brands', cleanSlug));
+      if (brandSnap.exists() && brandSnap.data().ownerUid) {
+        resolvedOwnerUid = String(brandSnap.data().ownerUid);
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const normalized: BrandCustomerProfile = {
+    ...profile,
+    id: customerId,
+    brandSlug: cleanSlug,
+    ownerUid: resolvedOwnerUid,
+    fullName: (profile.fullName || 'Guest').trim().slice(0, 100),
+    phone: (profile.phone || '').trim().slice(0, 80),
+    email: profile.email ? profile.email.trim().slice(0, 160) : undefined,
+    countryGroup: profile.countryGroup ? profile.countryGroup.trim().slice(0, 60) : undefined,
+    totalBookingsCount: Math.max(0, Number(profile.totalBookingsCount) || 0),
+    totalEstimatedSpend: Math.max(0, Number(profile.totalEstimatedSpend) || 0),
+    bookingHistory: Array.isArray(profile.bookingHistory) ? profile.bookingHistory.slice(0, 100) : [],
+    createdAt: profile.createdAt || nowIso,
+    updatedAt: nowIso,
+  };
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(
+        ref,
+        omitUndefined({
+          fullName: normalized.fullName,
+          phone: normalized.phone,
+          email: normalized.email,
+          countryGroup: normalized.countryGroup,
+          lastSource: normalized.lastSource,
+          totalBookingsCount: normalized.totalBookingsCount,
+          totalEstimatedSpend: normalized.totalEstimatedSpend,
+          bookingHistory: normalized.bookingHistory,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } else {
+      await setDoc(
+        ref,
+        omitUndefined({
+          id: customerId,
+          brandSlug: cleanSlug,
+          ownerUid: resolvedOwnerUid,
+          fullName: normalized.fullName,
+          phone: normalized.phone,
+          email: normalized.email,
+          countryGroup: normalized.countryGroup,
+          lastSource: normalized.lastSource || 'Direct Web',
+          totalBookingsCount: normalized.totalBookingsCount,
+          totalEstimatedSpend: normalized.totalEstimatedSpend,
+          bookingHistory: normalized.bookingHistory,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+
+  return normalized;
+}
+
+export async function deleteBrandCustomerFromFirebase(
+  brandSlug: string,
+  customerId: string
+): Promise<void> {
+  const cleanSlug = brandSlug.trim().toLowerCase();
+  const cleanId = customerId.trim();
+  if (!cleanSlug || !cleanId) return;
+  const path = `brands/${cleanSlug}/customers/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'brands', cleanSlug, 'customers', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

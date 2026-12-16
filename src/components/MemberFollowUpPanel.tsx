@@ -9,6 +9,7 @@ import {
   Plus,
   Search,
   Send,
+  Trash2,
   UserCheck,
   UserPlus,
   Users,
@@ -35,6 +36,19 @@ import {
 } from './GoogleContactsSyncModal';
 import type { PendingGoogleContactDraft } from './GoogleContactsSyncModal';
 import { GoogleSheetsSyncModal } from './GoogleSheetsSyncPanel';
+import { ConfirmDeleteModal } from './workspace/ConfirmDeleteModal';
+
+const COUNTRY_GROUP_OPTIONS = [
+  '',
+  'Asian (Vietnam)',
+  'Asian (Korea)',
+  'Asian (Japan)',
+  'Asian (Other)',
+  'Europe',
+  'Americas',
+  'Australia / NZ',
+  'Other',
+];
 
 interface MemberFollowUpPanelProps {
   business: BusinessProfile;
@@ -45,7 +59,14 @@ interface MemberFollowUpPanelProps {
   focusCustomerKey?: string | null;
   onClearFocusCustomer?: () => void;
   isPlatformAdmin?: boolean;
+  canDelete?: boolean;
   onUpsertFollowUp: (record: MemberFollowUpRecord) => void;
+  onUpsertCustomer?: (profile: BrandCustomerProfile) => Promise<void> | void;
+  onDeleteCustomer?: (params: {
+    brandSlug: string;
+    customerId?: string;
+    followUpId?: string;
+  }) => Promise<void> | void;
   onOpenBookingChat: (booking: BookingRecord) => void;
 }
 
@@ -103,7 +124,10 @@ export function MemberFollowUpPanel({
   focusCustomerKey = null,
   onClearFocusCustomer,
   isPlatformAdmin = false,
+  canDelete = false,
   onUpsertFollowUp,
+  onUpsertCustomer,
+  onDeleteCustomer,
   onOpenBookingChat,
 }: MemberFollowUpPanelProps) {
   const [scope, setScope] = useState<'brand' | 'all'>('brand');
@@ -112,6 +136,10 @@ export function MemberFollowUpPanel({
   const [segmentFilter, setSegmentFilter] = useState<'all' | 'registered' | 'vip'>('all');
 
   const [drawerMemberKey, setDrawerMemberKey] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState('');
+  const [draftContact, setDraftContact] = useState('');
+  const [draftEmail, setDraftEmail] = useState('');
+  const [draftCountryGroup, setDraftCountryGroup] = useState('');
   const [draftStatus, setDraftStatus] = useState<FollowUpStatus>('To Follow Up');
   const [draftPriority, setDraftPriority] = useState<FollowUpPriority>('Normal');
   const [draftChannel, setDraftChannel] = useState<FollowUpChannel>('WhatsApp');
@@ -125,11 +153,16 @@ export function MemberFollowUpPanel({
   const [newName, setNewName] = useState('');
   const [newContact, setNewContact] = useState('');
   const [newEmail, setNewEmail] = useState('');
+  const [newCountryGroup, setNewCountryGroup] = useState('');
   const [newPriority, setNewPriority] = useState<FollowUpPriority>('Normal');
   const [newChannel, setNewChannel] = useState<FollowUpChannel>('WhatsApp');
   const [newNextDate, setNewNextDate] = useState('');
   const [newNote, setNewNote] = useState('');
   const [addError, setAddError] = useState('');
+
+  // Delete customer confirmation modal state
+  const [pendingDeleteRow, setPendingDeleteRow] = useState<UnifiedMemberRow | null>(null);
+  const [deletingCustomer, setDeletingCustomer] = useState(false);
 
   // Google Contacts & Sheets modals
   const [contactsImportOpen, setContactsImportOpen] = useState(false);
@@ -390,6 +423,12 @@ export function MemberFollowUpPanel({
 
   const openFollowUpDrawer = (row: UnifiedMemberRow) => {
     setDrawerMemberKey(row.record.id);
+    setDraftName(row.record.memberName || '');
+    setDraftContact(row.record.memberContact || '');
+    setDraftEmail(row.record.memberEmail || row.customerProfile?.email || '');
+    setDraftCountryGroup(
+      row.customerProfile?.countryGroup || row.lastBooking?.countryGroup || ''
+    );
     setDraftStatus(row.record.followUpStatus);
     setDraftPriority(row.record.priority);
     setDraftChannel(row.record.preferredChannel);
@@ -454,9 +493,17 @@ export function MemberFollowUpPanel({
       staff: business.businessName,
     };
 
+    const cleanName = draftName.trim() || activeRow.record.memberName;
+    const cleanContact = draftContact.trim() || activeRow.record.memberContact;
+    const cleanEmail = draftEmail.trim();
+    const cleanCountry = draftCountryGroup.trim();
+
     const nextRecord: MemberFollowUpRecord = {
       ...activeRow.record,
       ownerUid: activeRow.record.ownerUid || business.uid,
+      memberName: cleanName,
+      memberContact: cleanContact,
+      memberEmail: cleanEmail || undefined,
       followUpStatus: draftStatus,
       priority: draftPriority,
       preferredChannel: draftChannel,
@@ -469,8 +516,59 @@ export function MemberFollowUpPanel({
     };
 
     onUpsertFollowUp(nextRecord);
-    setSaveToast('Follow-up saved ✓');
+    if (onUpsertCustomer) {
+      const custId =
+        activeRow.customerProfile?.id || normalizeCustomerKey(cleanContact, cleanName);
+      void onUpsertCustomer({
+        ...(activeRow.customerProfile || {
+          id: custId,
+          brandSlug: activeRow.record.brandSlug || business.brand,
+          ownerUid: activeRow.record.ownerUid || business.uid,
+          totalBookingsCount: activeRow.bookingCount,
+          totalEstimatedSpend: 0,
+          bookingHistory: [],
+        }),
+        id: custId,
+        brandSlug: activeRow.record.brandSlug || business.brand,
+        ownerUid: activeRow.record.ownerUid || business.uid,
+        fullName: cleanName,
+        phone: cleanContact,
+        email: cleanEmail || undefined,
+        countryGroup: cleanCountry || undefined,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    setSaveToast('Customer & follow-up saved ✓');
     setTimeout(() => setSaveToast(''), 2500);
+  };
+
+  const handleConfirmDeleteCustomer = async () => {
+    if (!pendingDeleteRow || !onDeleteCustomer) return;
+    setDeletingCustomer(true);
+    try {
+      const targetBrand = pendingDeleteRow.record.brandSlug || business.brand;
+      const targetCustomerId =
+        pendingDeleteRow.customerProfile?.id ||
+        normalizeCustomerKey(
+          pendingDeleteRow.record.memberContact,
+          pendingDeleteRow.record.memberName
+        );
+      await onDeleteCustomer({
+        brandSlug: targetBrand,
+        customerId: targetCustomerId,
+        followUpId: pendingDeleteRow.record.id,
+      });
+      if (drawerMemberKey === pendingDeleteRow.record.id) {
+        setDrawerMemberKey(null);
+      }
+      setGoogleContactNotice(
+        `Permanently deleted customer "${pendingDeleteRow.record.memberName}" ✓`
+      );
+      setTimeout(() => setGoogleContactNotice(''), 3500);
+      setPendingDeleteRow(null);
+    } finally {
+      setDeletingCustomer(false);
+    }
   };
 
   const handleAddMemberSubmit = (e: React.FormEvent) => {
@@ -501,14 +599,35 @@ export function MemberFollowUpPanel({
       followUpHistory: [],
     };
     onUpsertFollowUp(newRecord);
+    if (onUpsertCustomer) {
+      const custId = normalizeCustomerKey(newContact.trim(), newName.trim());
+      void onUpsertCustomer({
+        id: custId,
+        brandSlug: business.brand,
+        ownerUid: business.uid,
+        fullName: newName.trim(),
+        phone: newContact.trim(),
+        email: newEmail.trim() || undefined,
+        countryGroup: newCountryGroup.trim() || undefined,
+        lastSource: 'Direct Web',
+        totalBookingsCount: 0,
+        totalEstimatedSpend: 0,
+        bookingHistory: [],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+    }
     setNewName('');
     setNewContact('');
     setNewEmail('');
+    setNewCountryGroup('');
     setNewPriority('Normal');
     setNewChannel('WhatsApp');
     setNewNextDate('');
     setNewNote('');
     setAddModalOpen(false);
+    setGoogleContactNotice(`Added customer "${newRecord.memberName}" ✓`);
+    setTimeout(() => setGoogleContactNotice(''), 3500);
   };
 
   const handleImportGoogleContact = (contact: GoogleContactItem) => {
@@ -886,14 +1005,27 @@ export function MemberFollowUpPanel({
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => openFollowUpDrawer(row)}
-                      className="min-h-[38px] px-3.5 rounded-xl bg-sunburst text-espresso font-bold text-xs inline-flex items-center gap-1.5 shrink-0"
-                    >
-                      <UserCheck className="w-3.5 h-3.5" />
-                      <span>Follow Up</span>
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {(canDelete || isPlatformAdmin) && onDeleteCustomer && (
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteRow(row)}
+                          aria-label={`Delete customer ${rec.memberName}`}
+                          title="Delete customer"
+                          className="w-9 h-9 rounded-xl bg-white border border-red-200 hover:bg-red-50 text-red-600 inline-flex items-center justify-center shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openFollowUpDrawer(row)}
+                        className="min-h-[38px] px-3.5 rounded-xl bg-sunburst text-espresso font-bold text-xs inline-flex items-center gap-1.5 shrink-0"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                        <span>Follow Up</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -1008,6 +1140,17 @@ export function MemberFollowUpPanel({
                             <UserCheck className="w-3.5 h-3.5" />
                             <span>Follow Up</span>
                           </button>
+                          {(canDelete || isPlatformAdmin) && onDeleteCustomer && (
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteRow(row)}
+                              aria-label={`Delete customer ${rec.memberName}`}
+                              title="Permanently delete customer"
+                              className="w-9 h-9 rounded-xl bg-white border border-red-200 hover:bg-red-50 text-red-600 inline-flex items-center justify-center transition"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1100,6 +1243,28 @@ export function MemberFollowUpPanel({
                   className="w-full h-11 px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
                 />
               </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="add-mem-country"
+                className="text-xs font-bold text-espresso block mb-1"
+              >
+                Country / Region Group <span className="font-normal text-slate">(Optional)</span>
+              </label>
+              <select
+                id="add-mem-country"
+                value={newCountryGroup}
+                onChange={(e) => setNewCountryGroup(e.target.value)}
+                className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+              >
+                <option value="">Select Country / Region...</option>
+                {COUNTRY_GROUP_OPTIONS.filter(Boolean).map((cg) => (
+                  <option key={cg} value={cg}>
+                    {cg}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="grid grid-cols-3 gap-2.5">
@@ -1285,6 +1450,66 @@ export function MemberFollowUpPanel({
               </div>
             )}
 
+            {/* Editable Customer Profile Fields */}
+            <div className="bg-cream/80 rounded-xl p-3 border border-champagne/35 space-y-2">
+              <div className="text-[11px] font-bold text-champagne uppercase tracking-wider">
+                Customer Contact &amp; Profile Details
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[10px] font-bold text-espresso block mb-0.5">
+                    Full Name
+                  </label>
+                  <input
+                    type="text"
+                    value={draftName}
+                    onChange={(e) => setDraftName(e.target.value)}
+                    className="w-full h-9 px-2.5 rounded-lg bg-white border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-espresso block mb-0.5">
+                    Phone / WhatsApp
+                  </label>
+                  <input
+                    type="text"
+                    value={draftContact}
+                    onChange={(e) => setDraftContact(e.target.value)}
+                    className="w-full h-9 px-2.5 rounded-lg bg-white border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-espresso block mb-0.5">
+                    Email
+                  </label>
+                  <input
+                    type="email"
+                    value={draftEmail}
+                    onChange={(e) => setDraftEmail(e.target.value)}
+                    placeholder="guest@example.com"
+                    className="w-full h-9 px-2.5 rounded-lg bg-white border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-espresso block mb-0.5">
+                    Country / Region
+                  </label>
+                  <select
+                    value={draftCountryGroup}
+                    onChange={(e) => setDraftCountryGroup(e.target.value)}
+                    className="w-full h-9 px-2 rounded-lg bg-white border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+                  >
+                    <option value="">Unspecified</option>
+                    {COUNTRY_GROUP_OPTIONS.filter(Boolean).map((cg) => (
+                      <option key={cg} value={cg}>
+                        {cg}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+
             {/* Follow-Up Plan Controls */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               <div>
@@ -1422,7 +1647,19 @@ export function MemberFollowUpPanel({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <span className="text-xs font-bold text-champagne">{saveToast}</span>
+              <div className="flex items-center gap-2">
+                {(canDelete || isPlatformAdmin) && onDeleteCustomer && (
+                  <button
+                    type="button"
+                    onClick={() => setPendingDeleteRow(activeRow)}
+                    className="px-3 min-h-[40px] rounded-xl bg-white border border-red-200 hover:bg-red-50 text-xs font-bold text-red-700 inline-flex items-center gap-1.5 transition"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete Customer</span>
+                  </button>
+                )}
+                {saveToast && <span className="text-xs font-bold text-champagne">{saveToast}</span>}
+              </div>
               <div className="flex flex-wrap items-center gap-2 ml-auto">
                 <button
                   type="button"
@@ -1518,6 +1755,21 @@ export function MemberFollowUpPanel({
         rows={buildMemberSheetRows(filteredMembers.map((m) => m.record))}
         datasetLabel="Member Follow-Up Directory"
         onClose={() => setSheetsSyncOpen(false)}
+      />
+
+      <ConfirmDeleteModal
+        isOpen={Boolean(pendingDeleteRow)}
+        title="Delete Customer Profile?"
+        message="Are you sure you want to permanently delete this item? Their customer profile and follow-up record will be removed from Firestore."
+        itemLabel={
+          pendingDeleteRow
+            ? `${pendingDeleteRow.record.memberName} (${pendingDeleteRow.record.memberContact})`
+            : undefined
+        }
+        confirmButtonLabel="Delete Customer"
+        busy={deletingCustomer}
+        onCancel={() => setPendingDeleteRow(null)}
+        onConfirm={handleConfirmDeleteCustomer}
       />
     </div>
   );

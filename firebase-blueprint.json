@@ -21,6 +21,24 @@
       },
       "required": ["uid", "role", "email", "createdAt", "updatedAt"]
     },
+    "GuestUserProfile": {
+      "title": "GuestUserProfile",
+      "description": "Cross-brand guest profile keyed by Firebase Auth UID for returning guests across HVSlot partner brands.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 80 },
+        "contact": { "type": "string", "maxLength": 80 },
+        "preferredLang": { "type": "string", "enum": ["en", "vi", "ko", "ja"] },
+        "preferredChannel": { "type": "string", "enum": ["whatsapp_text", "whatsapp_call", "email", "phone_call", "WhatsApp", "Email", "Zalo", "Phone"] },
+        "brandSlugs": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt", "updatedAt"]
+    },
     "BrandStorefront": {
       "title": "BrandStorefront",
       "description": "Brand storefront configuration, template routing, multi-admin team access, catalog, and R2 media URLs keyed by unique brandSlug.",
@@ -356,6 +374,10 @@
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Private user account documents containing email/contact PII and assigned brandSlugs, accessible by matching UID or platform admins."
     },
+    "/guestUsers/{userId}": {
+      "schema": { "$ref": "#/entities/GuestUserProfile" },
+      "description": "Cross-brand returning guest profiles accessible by matching UID or Root Admin."
+    },
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/PlatformAdmin" },
       "description": "Platform co-admin accounts managed by primary admin vothanhnien@gmail.com."
@@ -379,6 +401,10 @@
     "/brands/{brandSlug}/updates/{updateId}": {
       "schema": { "$ref": "#/entities/BrandUpdatePost" },
       "description": "Updates & Promos micro-CMS posts for public storefront banner and offers strip."
+    },
+    "/brands/{brandSlug}/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/GuestReview" },
+      "description": "Per-brand verified guest reviews moderated by the brand team and Root Admin."
     },
     "/brands/{brandSlug}/chatThreads/{threadId}": {
       "schema": { "$ref": "#/entities/GuestChatThread" },

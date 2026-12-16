@@ -4,6 +4,7 @@ import {
   arrayUnion,
   collection,
   collectionGroup,
+  deleteDoc,
   deleteField,
   doc,
   getDoc,
@@ -311,9 +312,193 @@ export async function updateBrandMemberRole(params: {
   }
 }
 
+export async function setBrandPrimaryOwner(params: {
+  brandSlug: string;
+  memberUid: string;
+  memberEmail: string;
+  memberName?: string;
+  actorEmail?: string;
+}): Promise<void> {
+  const cleanSlug = sanitizeBrandSlug(params.brandSlug, true);
+  const memberUid = params.memberUid.trim();
+  const cleanEmail = params.memberEmail.trim().toLowerCase();
+  if (!cleanSlug || !memberUid || !auth.currentUser) return;
+  const path = `brands/${cleanSlug}`;
+  try {
+    const brandRef = doc(db, 'brands', cleanSlug);
+    const snap = await getDoc(brandRef);
+    const prevData = snap.exists() ? (snap.data() as Record<string, unknown>) : {};
+    const prevOwnerUid = String(prevData.ownerUid || '');
+    const rawTeam = (prevData.teamMembers as Record<string, Record<string, unknown>>) || {};
+    const existingMember = rawTeam[memberUid] || {};
+
+    const nextEntry: BrandTeamMember = {
+      uid: memberUid,
+      email: cleanEmail || String(existingMember.email || ''),
+      name: (
+        params.memberName ||
+        String(existingMember.name || '') ||
+        cleanEmail.split('@')[0] ||
+        'Primary Owner'
+      ).slice(0, 100),
+      brandRole: 'primary_owner',
+      addedBy: String(existingMember.addedBy || params.actorEmail || auth.currentUser.email || 'root_admin'),
+      addedAt: String(existingMember.addedAt || new Date().toISOString()),
+    };
+
+    const brandPatch: Record<string, unknown> = {
+      ownerUid: memberUid,
+      ...(cleanEmail ? { ownerEmail: cleanEmail } : {}),
+      adminUids: arrayUnion(memberUid),
+      [`teamMembers.${memberUid}`]: nextEntry,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (prevOwnerUid && prevOwnerUid !== memberUid && rawTeam[prevOwnerUid]) {
+      brandPatch[`teamMembers.${prevOwnerUid}.brandRole`] = 'brand_admin';
+    }
+
+    await updateDoc(brandRef, brandPatch);
+
+    // Sync users/{uid}.brandSlugs best-effort
+    try {
+      const userRef = doc(db, 'users', memberUid);
+      const userSnap = await getDoc(userRef);
+      if (userSnap.exists()) {
+        await updateDoc(userRef, {
+          brandSlugs: arrayUnion(cleanSlug),
+          brandSlug: cleanSlug,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Non-fatal if target user doc does not exist or rules restrict non-root
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateBrandTeamMemberDetails(params: {
+  brandSlug: string;
+  memberUid: string;
+  name?: string;
+  brandRole?: BrandTeamRole;
+  memberEmail?: string;
+  actorEmail?: string;
+}): Promise<void> {
+  const cleanSlug = sanitizeBrandSlug(params.brandSlug, true);
+  const memberUid = params.memberUid.trim();
+  if (!cleanSlug || !memberUid || !auth.currentUser) return;
+  if (params.brandRole === 'primary_owner') {
+    await setBrandPrimaryOwner({
+      brandSlug: cleanSlug,
+      memberUid,
+      memberEmail: params.memberEmail || '',
+      memberName: params.name,
+      actorEmail: params.actorEmail,
+    });
+    return;
+  }
+  const path = `brands/${cleanSlug}`;
+  try {
+    const patch: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (params.name !== undefined && params.name.trim()) {
+      patch[`teamMembers.${memberUid}.name`] = params.name.trim().slice(0, 100);
+    }
+    if (params.brandRole) {
+      patch[`teamMembers.${memberUid}.brandRole`] = params.brandRole;
+    }
+    await updateDoc(doc(db, 'brands', cleanSlug), patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function rootAdminDirectAddTeamMember(params: {
+  brandSlug: string;
+  uid: string;
+  email: string;
+  name: string;
+  brandRole: BrandTeamRole;
+  addedBy: string;
+}): Promise<{ ok: boolean; message: string }> {
+  const cleanSlug = sanitizeBrandSlug(params.brandSlug, true);
+  const cleanUid = params.uid.trim();
+  const normalizedEmail = normalizeInviteEmail(params.email);
+  const cleanName = (params.name.trim() || normalizedEmail.split('@')[0] || 'Team Member').slice(0, 100);
+
+  if (!cleanSlug) return { ok: false, message: 'Invalid brand slug.' };
+  if (!cleanUid) return { ok: false, message: 'Firebase UID is required for direct binding.' };
+  if (!EMAIL_REGEX.test(normalizedEmail)) {
+    return { ok: false, message: 'Please enter a valid email address.' };
+  }
+  if (!auth.currentUser) return { ok: false, message: 'Please sign in first.' };
+
+  const path = `brands/${cleanSlug}`;
+  try {
+    await ensureBrandDocumentExistsForTeamAction(cleanSlug, auth.currentUser.uid);
+
+    if (params.brandRole === 'primary_owner') {
+      await setBrandPrimaryOwner({
+        brandSlug: cleanSlug,
+        memberUid: cleanUid,
+        memberEmail: normalizedEmail,
+        memberName: cleanName,
+        actorEmail: params.addedBy,
+      });
+    } else {
+      const memberEntry: BrandTeamMember = {
+        uid: cleanUid,
+        email: normalizedEmail,
+        name: cleanName,
+        brandRole: params.brandRole,
+        addedBy: (params.addedBy || auth.currentUser.email || 'root_admin').toLowerCase(),
+        addedAt: new Date().toISOString(),
+      };
+      await updateDoc(doc(db, 'brands', cleanSlug), {
+        adminUids: arrayUnion(cleanUid),
+        [`teamMembers.${cleanUid}`]: memberEntry,
+        updatedAt: serverTimestamp(),
+      });
+      try {
+        const userRef = doc(db, 'users', cleanUid);
+        const userSnap = await getDoc(userRef);
+        if (userSnap.exists()) {
+          const uData = userSnap.data() as Record<string, unknown>;
+          await updateDoc(userRef, {
+            brandSlugs: arrayUnion(cleanSlug),
+            ...(!uData.brandSlug ? { brandSlug: cleanSlug } : {}),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch {
+        // Non-fatal if user doc doesn't exist yet
+      }
+    }
+
+    return {
+      ok: true,
+      message: `Added ${cleanName} (${normalizedEmail}) directly as ${
+        params.brandRole === 'primary_owner'
+          ? 'Primary Owner'
+          : params.brandRole === 'brand_admin'
+            ? 'Brand Admin'
+            : 'Staff'
+      } ✓`,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function removeBrandTeamMember(params: {
   brandSlug: string;
   memberUid: string;
+  allowPrimaryOwnerRemoval?: boolean;
+  memberEmail?: string;
 }): Promise<void> {
   const cleanSlug = sanitizeBrandSlug(params.brandSlug, true);
   if (!cleanSlug || !params.memberUid || !auth.currentUser) return;
@@ -321,28 +506,75 @@ export async function removeBrandTeamMember(params: {
   try {
     const snap = await getDoc(doc(db, 'brands', cleanSlug));
     let removedEmailVariants: string[] = [];
+    let isRemovingPrimaryOwner = false;
+    let fallbackOwnerUid = '';
+    let fallbackOwnerEmail = '';
+
     if (snap.exists()) {
       const data = snap.data() as Record<string, unknown>;
-      if (data.ownerUid === params.memberUid) {
+      isRemovingPrimaryOwner = data.ownerUid === params.memberUid;
+      if (isRemovingPrimaryOwner && !params.allowPrimaryOwnerRemoval) {
         throw new Error('Cannot remove Primary Owner from this brand.');
       }
       const rawTeam = (data.teamMembers as Record<string, Record<string, unknown>>) || {};
-      const memberEmailRaw = String(rawTeam[params.memberUid]?.email || '').trim();
+      const memberEmailRaw = String(
+        rawTeam[params.memberUid]?.email || params.memberEmail || ''
+      ).trim();
       if (memberEmailRaw) {
         removedEmailVariants = Array.from(
           new Set([memberEmailRaw, memberEmailRaw.toLowerCase()])
         );
       }
+
+      if (isRemovingPrimaryOwner) {
+        const otherEntry = Object.entries(rawTeam).find(([uidKey]) => uidKey !== params.memberUid);
+        if (otherEntry) {
+          fallbackOwnerUid = String(otherEntry[1]?.uid || otherEntry[0]);
+          fallbackOwnerEmail = String(otherEntry[1]?.email || '').trim().toLowerCase();
+        } else {
+          fallbackOwnerUid = auth.currentUser.uid;
+          fallbackOwnerEmail = (auth.currentUser.email || '').trim().toLowerCase();
+        }
+      }
     }
+
     const patch: Record<string, unknown> = {
       adminUids: arrayRemove(params.memberUid),
       [`teamMembers.${params.memberUid}`]: deleteField(),
       updatedAt: serverTimestamp(),
     };
+    if (isRemovingPrimaryOwner && fallbackOwnerUid) {
+      patch.ownerUid = fallbackOwnerUid;
+      if (fallbackOwnerEmail) {
+        patch.ownerEmail = fallbackOwnerEmail;
+      }
+    }
     if (removedEmailVariants.length > 0) {
       patch['notificationSettings.notifyEmails'] = arrayRemove(...removedEmailVariants);
     }
     await updateDoc(doc(db, 'brands', cleanSlug), patch);
+
+    // Clean up users/{memberUid}.brandSlugs best-effort (Root Admin has full write access)
+    try {
+      const userRef = doc(db, 'users', params.memberUid);
+      const userSnap = await getDoc(userRef);
+      if (userSnap.exists()) {
+        const uData = userSnap.data() as Record<string, unknown>;
+        const remainingSlugs = (
+          Array.isArray(uData.brandSlugs) ? uData.brandSlugs.map((s) => String(s)) : []
+        ).filter((s) => s !== cleanSlug);
+        const userPatch: Record<string, unknown> = {
+          brandSlugs: arrayRemove(cleanSlug),
+          updatedAt: serverTimestamp(),
+        };
+        if (uData.brandSlug === cleanSlug) {
+          userPatch.brandSlug = remainingSlugs.length > 0 ? remainingSlugs[0] : deleteField();
+        }
+        await updateDoc(userRef, userPatch);
+      }
+    } catch {
+      // Non-fatal for non-root admins who cannot modify other users' docs
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -363,6 +595,21 @@ export async function revokeBrandInvite(params: {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteBrandInvite(params: {
+  brandSlug: string;
+  email: string;
+}): Promise<void> {
+  const cleanSlug = sanitizeBrandSlug(params.brandSlug, true);
+  const normalizedEmail = normalizeInviteEmail(params.email);
+  if (!cleanSlug || !normalizedEmail || !auth.currentUser) return;
+  const path = `brands/${cleanSlug}/invites/${normalizedEmail}`;
+  try {
+    await deleteDoc(doc(db, 'brands', cleanSlug, 'invites', normalizedEmail));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

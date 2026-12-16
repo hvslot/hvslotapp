@@ -1047,6 +1047,17 @@ export async function upsertMemberFollowUpToFirebase(
   }
 }
 
+export async function deleteMemberFollowUpFromFirebase(followUpId: string): Promise<void> {
+  const cleanId = followUpId.trim();
+  if (!cleanId) return;
+  const path = `memberFollowUps/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'memberFollowUps', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function registerGuestMemberFollowUpInFirebase(params: {
   brandSlug: string;
   memberUid: string;

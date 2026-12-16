@@ -1,20 +1,21 @@
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebaseClient';
 import { buildDefaultBrandDocument, SEED_BRAND_DOCUMENTS } from './catalogService';
 import {
   fetchPublicBrandFromFirebase,
   fetchPublicBrandsListFromFirebase,
-  PLATFORM_ADMIN_EMAIL,
   updateBrandStorefrontInFirebase,
 } from './hvslotFirestore';
 import type {
   BrandDocument,
   BrandPublishStatus,
   BrandTemplateId,
+  BusinessCategory,
   BusinessProfile,
   HvslotDatabase,
   SubdomainStatus,
 } from '../types/hvslot';
+import { isRootAdmin } from '../utils/permissions';
 import { sanitizeBrandSlug } from '../utils/resolveBrand';
 
 export {
@@ -198,9 +199,7 @@ export async function saveBrandDocumentPatchToFirebase(
     const ref = doc(db, 'brands', cleanSlug);
     const snap = await getDoc(ref);
     if (!snap.exists()) {
-      const isPrimaryAdmin =
-        Boolean(auth.currentUser.emailVerified) &&
-        (auth.currentUser.email || '').toLowerCase() === PLATFORM_ADMIN_EMAIL;
+      const isPrimaryAdmin = isRootAdmin(auth.currentUser);
       const bootstrapPayload = buildSeededBrandCreatePayload(cleanSlug, auth.currentUser.uid, {
         ...patch,
         ...(isPrimaryAdmin
@@ -246,6 +245,22 @@ export async function saveBrandDocumentPatchToFirebase(
     }
     if (patch.pageType !== undefined) {
       payload.pageType = patch.pageType;
+    }
+    if (patch.templateId !== undefined) {
+      payload.templateId = patch.templateId;
+    }
+    if (patch.status !== undefined) {
+      payload.status = patch.status;
+      payload.subdomainStatus =
+        patch.subdomainStatus || (patch.status === 'active' ? 'active' : 'pending');
+    } else if (patch.subdomainStatus !== undefined) {
+      payload.subdomainStatus = patch.subdomainStatus;
+    }
+    if (patch.ownerUid !== undefined) {
+      payload.ownerUid = patch.ownerUid;
+    }
+    if (patch.ownerEmail !== undefined) {
+      payload.ownerEmail = patch.ownerEmail.trim().toLowerCase();
     }
     if (patch.i18n !== undefined) {
       payload.i18n = stripUndefinedDeep(patch.i18n);
@@ -304,3 +319,132 @@ export async function adminUpdateBrandPublishAndTemplateInFirebase(params: {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
+
+export async function createBrandInFirebase(params: {
+  brandSlug: string;
+  businessName: string;
+  category: BusinessCategory;
+  templateId: BrandTemplateId;
+  pageType: 'booking' | 'preorder' | 'hybrid';
+  status: BrandPublishStatus;
+  ownerEmail: string;
+  whatsapp?: string;
+  address?: string;
+  city?: string;
+  country?: string;
+}): Promise<{ profile: BusinessProfile; brandDocument: BrandDocument }> {
+  const cleanSlug = sanitizeBrandSlug(params.brandSlug, true);
+  if (!cleanSlug) {
+    throw new Error('Invalid brand subdomain slug.');
+  }
+  if (!auth.currentUser) {
+    throw new Error('Please sign in first.');
+  }
+
+  const ref = doc(db, 'brands', cleanSlug);
+  const existing = await getDoc(ref);
+  if (existing.exists()) {
+    throw new Error(`Brand "${cleanSlug}" already exists in Firestore.`);
+  }
+
+  const ownerUid = auth.currentUser.uid;
+  const cleanOwnerEmail = (params.ownerEmail || auth.currentUser.email || '').trim().toLowerCase();
+  const cleanName = params.businessName.trim().slice(0, 120);
+  const cleanWhatsapp = (params.whatsapp || '').trim().slice(0, 40);
+  const subStatus: SubdomainStatus = params.status === 'active' ? 'active' : 'pending';
+  const enabledModes: BrandDocument['enabledModes'] =
+    params.pageType === 'booking'
+      ? ['booking', 'inquiry']
+      : params.pageType === 'preorder'
+        ? ['preorder', 'inquiry']
+        : ['booking', 'preorder', 'inquiry'];
+
+  const locationCombined = [params.address?.trim(), params.city?.trim(), params.country?.trim()]
+    .filter(Boolean)
+    .join(', ');
+
+  const baseProfile: BusinessProfile = {
+    uid: ownerUid,
+    adminUids: [ownerUid],
+    teamMembers: {
+      [ownerUid]: {
+        uid: ownerUid,
+        email: cleanOwnerEmail,
+        name: auth.currentUser.displayName || cleanName,
+        brandRole: 'primary_owner',
+        addedBy: (auth.currentUser.email || 'root_admin').toLowerCase(),
+        addedAt: new Date().toISOString(),
+      },
+    },
+    businessName: cleanName,
+    brand: cleanSlug,
+    category: params.category,
+    whatsapp: cleanWhatsapp || '+84 899 945 679',
+    email: cleanOwnerEmail || 'hello@hvslot.com',
+    templateId: params.templateId,
+    status: params.status,
+    subdomainStatus: subStatus,
+    enabledModes,
+    reviewMode: 'builtin',
+    gmapsUrl: 'https://maps.google.com',
+  };
+
+  const defaultDoc = buildDefaultBrandDocument(baseProfile);
+  const nextBrandDoc: BrandDocument = {
+    ...defaultDoc,
+    brandSlug: cleanSlug,
+    ownerUid,
+    ownerEmail: cleanOwnerEmail,
+    adminUids: [ownerUid],
+    teamMembers: baseProfile.teamMembers,
+    businessName: cleanName,
+    category: params.category,
+    pageType: params.pageType,
+    templateId: params.templateId,
+    status: params.status,
+    subdomainStatus: subStatus,
+    enabledModes,
+    businessInfo: {
+      ...defaultDoc.businessInfo,
+      whatsapp: cleanWhatsapp || defaultDoc.businessInfo.whatsapp,
+      phone: cleanWhatsapp || defaultDoc.businessInfo.phone,
+      email: cleanOwnerEmail || defaultDoc.businessInfo.email,
+      ...(locationCombined ? { location: locationCombined } : {}),
+    },
+    notificationSettings: {
+      notifyEmails: cleanOwnerEmail ? [cleanOwnerEmail] : [],
+    },
+  };
+
+  const payload = buildSeededBrandCreatePayload(cleanSlug, ownerUid, nextBrandDoc);
+
+  try {
+    await setDoc(ref, {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `brands/${cleanSlug}`);
+  }
+
+  return {
+    profile: {
+      ...baseProfile,
+      brandDocument: nextBrandDoc,
+    },
+    brandDocument: nextBrandDoc,
+  };
+}
+
+export async function deleteBrandFromFirebase(brandSlug: string): Promise<void> {
+  const cleanSlug = sanitizeBrandSlug(brandSlug, true);
+  if (!cleanSlug || !auth.currentUser) return;
+  const path = `brands/${cleanSlug}`;
+  try {
+    await deleteDoc(doc(db, 'brands', cleanSlug));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

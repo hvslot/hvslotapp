@@ -14,6 +14,7 @@ import {
   PackageCheck,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   Settings,
   ShieldCheck,
   Star,
@@ -21,6 +22,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { ROOT_ADMIN_EMAIL } from '../utils/permissions';
 import { buildPublicBrandUrl } from '../services/hvslotStore';
 import type {
   BrandNotificationRecord,
@@ -68,11 +70,13 @@ interface AuthenticatedAppShellProps {
   accessibleBrands?: { brand: string; businessName: string }[];
   onSwitchBrand?: (brandSlug: string) => void;
   isPlatformAdmin?: boolean;
+  isRootAdminMode?: boolean;
   currentUserUid?: string;
   soundEnabled?: boolean;
   extraUnreadCount?: number;
   onSelectNotification?: (notif: BrandNotificationRecord, targetUrl: string) => void;
   onOpenAdminConsole?: () => void;
+  onOpenCreateBrandModal?: () => void;
   onOpenPortalRoot?: () => void;
   onPreviewBrandPage: (brandSlug: string) => void;
   onSignOut: () => void;
@@ -94,11 +98,13 @@ export function AuthenticatedAppShell({
   accessibleBrands = [],
   onSwitchBrand,
   isPlatformAdmin = false,
+  isRootAdminMode = false,
   currentUserUid,
   soundEnabled = true,
   extraUnreadCount = 0,
   onSelectNotification,
   onOpenAdminConsole,
+  onOpenCreateBrandModal,
   onOpenPortalRoot,
   onPreviewBrandPage,
   onSignOut,
@@ -456,6 +462,11 @@ export function AuthenticatedAppShell({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
+                {isRootAdminMode && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-espresso text-sunburst border border-champagne">
+                    🛡️ Root Admin Mode ({ROOT_ADMIN_EMAIL})
+                  </span>
+                )}
                 <span
                   className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${
                     subdomainStatus === 'active'
@@ -557,6 +568,20 @@ export function AuthenticatedAppShell({
                 </a>
               </div>
 
+              {isRootAdminMode && onOpenCreateBrandModal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    onOpenCreateBrandModal();
+                  }}
+                  className="w-full min-h-[36px] px-2.5 rounded-xl bg-espresso text-sunburst text-[11px] font-bold inline-flex items-center justify-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>+ Create New Brand</span>
+                </button>
+              )}
+
               <div className="flex items-center gap-2">
                 {isPlatformAdmin && onOpenAdminConsole && (
                   <button
@@ -568,7 +593,7 @@ export function AuthenticatedAppShell({
                     className="flex-1 min-h-[36px] px-2.5 rounded-xl bg-[#FAF8F5] border border-[#E2C98F] text-[11px] font-bold text-[#2E1F14] inline-flex items-center justify-center gap-1"
                   >
                     <ShieldCheck className="w-3.5 h-3.5 text-[#C89D44]" />
-                    <span>Admin</span>
+                    <span>All Brands (/admin)</span>
                   </button>
                 )}
                 {onOpenPortalRoot && (
@@ -642,10 +667,19 @@ export function AuthenticatedAppShell({
               >
                 {subdomainStatus === 'active' ? 'Live' : 'Pending Setup'}
               </span>
-              {currentBrandRole && (
-                <span className="inline-block text-[10px] font-bold px-1.5 py-0.5 rounded bg-sunburst/30 border border-champagne/60 text-espresso shrink-0">
-                  {HEADER_ROLE_LABELS[currentBrandRole]}
+              {isRootAdminMode ? (
+                <span
+                  title={`Root Admin Mode (${ROOT_ADMIN_EMAIL}) — 100% Add, Edit, Update & Delete rights`}
+                  className="hidden xl:inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-espresso text-sunburst border border-champagne shrink-0"
+                >
+                  <span>🛡️ Root Admin Mode ({ROOT_ADMIN_EMAIL})</span>
                 </span>
+              ) : (
+                currentBrandRole && (
+                  <span className="inline-block text-[10px] font-bold px-1.5 py-0.5 rounded bg-sunburst/30 border border-champagne/60 text-espresso shrink-0">
+                    {HEADER_ROLE_LABELS[currentBrandRole]}
+                  </span>
+                )
               )}
             </div>
             <div className="text-[11px] font-mono text-slate truncate">
@@ -717,6 +751,17 @@ export function AuthenticatedAppShell({
             <ArrowUpRight className="w-3.5 h-3.5" />
           </a>
 
+          {isRootAdminMode && onOpenCreateBrandModal && (
+            <button
+              type="button"
+              onClick={onOpenCreateBrandModal}
+              className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-lg bg-espresso hover:brightness-110 text-sunburst text-xs font-bold transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Create New Brand</span>
+            </button>
+          )}
+
           {isPlatformAdmin && onOpenAdminConsole && (
             <button
               type="button"
@@ -724,7 +769,7 @@ export function AuthenticatedAppShell({
               className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-lg bg-white border border-champagne text-xs font-bold text-espresso hover:bg-cream transition"
             >
               <ShieldCheck className="w-3.5 h-3.5 text-champagne" />
-              <span>Admin Console</span>
+              <span>All Brands (/admin)</span>
             </button>
           )}
 

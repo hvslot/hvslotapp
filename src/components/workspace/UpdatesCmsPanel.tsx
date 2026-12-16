@@ -18,6 +18,7 @@ import type {
   LocalizedUpdateText,
 } from '../../types/hvslot';
 import { FileUploadControl } from '../FileUploadControl';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { ImageSpecCard } from './OwnerSetupGuideModal';
 
 type UpdateTargetLang = 'vi' | 'ko' | 'ja';
@@ -72,6 +73,24 @@ export function UpdatesCmsPanel({
   const [activeLangTab, setActiveLangTab] = useState<UpdateTargetLang>('vi');
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [pendingDeletePost, setPendingDeletePost] = useState<BrandUpdatePost | null>(null);
+  const [deletingPost, setDeletingPost] = useState(false);
+
+  const handleConfirmDeletePost = async () => {
+    if (!pendingDeletePost) return;
+    setDeletingPost(true);
+    try {
+      await onDeleteUpdate(pendingDeletePost.brandSlug, pendingDeletePost.id);
+      if (editingId === pendingDeletePost.id) {
+        resetForm();
+      }
+      setFeedback(`Deleted "${pendingDeletePost.title}" ✓`);
+      setTimeout(() => setFeedback(''), 3500);
+      setPendingDeletePost(null);
+    } finally {
+      setDeletingPost(false);
+    }
+  };
 
   useEffect(() => {
     if (editingId) return;
@@ -542,8 +561,8 @@ export function UpdatesCmsPanel({
                       </button>
                       <button
                         type="button"
-                        onClick={() => void onDeleteUpdate(post.brandSlug, post.id)}
-                        className="px-2.5 min-h-[30px] rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-slate hover:text-espresso inline-flex items-center gap-1"
+                        onClick={() => setPendingDeletePost(post)}
+                        className="px-2.5 min-h-[30px] rounded-lg bg-white border border-red-200 text-xs font-semibold text-red-600 hover:bg-red-50 inline-flex items-center gap-1"
                       >
                         <Trash2 className="w-3 h-3" />
                         <span>Delete</span>
@@ -557,6 +576,17 @@ export function UpdatesCmsPanel({
         )}
       </div>
     </div>
+
+      <ConfirmDeleteModal
+        isOpen={Boolean(pendingDeletePost)}
+        title="Delete Update Post?"
+        message="Are you sure you want to permanently delete this item? It will be removed from the storefront immediately."
+        itemLabel={pendingDeletePost?.title}
+        confirmButtonLabel="Delete Update"
+        busy={deletingPost}
+        onCancel={() => setPendingDeletePost(null)}
+        onConfirm={handleConfirmDeletePost}
+      />
     </div>
   );
 }

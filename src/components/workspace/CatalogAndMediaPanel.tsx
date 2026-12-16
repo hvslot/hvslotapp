@@ -43,6 +43,7 @@ import {
   resolveServiceIconKey,
 } from '../storefront/SpaServiceIcon';
 import { ImageSpecCard } from './OwnerSetupGuideModal';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { DEFAULT_SCHEDULING_CONFIG, type BrandSchedulingConfig } from '../../utils/schedulingRules';
 
 const TARGET_LANG_TABS: { code: TargetTranslationLang; label: string; name: string }[] = [
@@ -144,6 +145,35 @@ export function CatalogAndMediaPanel({
   const [catalogFeedback, setCatalogFeedback] = useState('');
   const [translateError, setTranslateError] = useState('');
   const [copiedMediaUrl, setCopiedMediaUrl] = useState<string | null>(null);
+  const [pendingDeleteItem, setPendingDeleteItem] = useState<{
+    kind: 'service' | 'product';
+    idx: number;
+    name: string;
+  } | null>(null);
+  const [deletingItem, setDeletingItem] = useState(false);
+
+  const handleConfirmDeleteCatalogItem = async () => {
+    if (!pendingDeleteItem) return;
+    setDeletingItem(true);
+    try {
+      if (pendingDeleteItem.kind === 'service') {
+        const nextServices = services.filter((_, i) => i !== pendingDeleteItem.idx);
+        setServices(nextServices);
+        await onSaveBrandDocumentPatch(business.brand, { services: nextServices });
+      } else {
+        const nextProducts = products.filter((_, i) => i !== pendingDeleteItem.idx);
+        setProducts(nextProducts);
+        await onSaveBrandDocumentPatch(business.brand, { products: nextProducts });
+      }
+      setCatalogFeedback(
+        `Permanently deleted ${pendingDeleteItem.kind === 'service' ? 'service' : 'product'} "${pendingDeleteItem.name}" ✓`
+      );
+      setTimeout(() => setCatalogFeedback(''), 3500);
+      setPendingDeleteItem(null);
+    } finally {
+      setDeletingItem(false);
+    }
+  };
 
   useEffect(() => {
     setTagline(brandDoc.businessInfo.tagline || '');
@@ -1099,10 +1129,14 @@ export function CatalogAndMediaPanel({
                           <button
                             type="button"
                             onClick={() =>
-                              setServices((prev) => prev.filter((_, i) => i !== idx))
+                              setPendingDeleteItem({
+                                kind: 'service',
+                                idx,
+                                name: svc.name || `Service #${idx + 1}`,
+                              })
                             }
                             aria-label={`Remove ${svc.name}`}
-                            className="w-8 h-8 rounded-lg bg-white border border-champagne/35 text-slate hover:text-espresso flex items-center justify-center shrink-0"
+                            className="w-8 h-8 rounded-lg bg-white border border-red-200 text-red-600 hover:bg-red-50 flex items-center justify-center shrink-0"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1852,10 +1886,14 @@ export function CatalogAndMediaPanel({
                           <button
                             type="button"
                             onClick={() =>
-                              setProducts((prev) => prev.filter((_, i) => i !== idx))
+                              setPendingDeleteItem({
+                                kind: 'product',
+                                idx,
+                                name: prd.name || `Product #${idx + 1}`,
+                              })
                             }
                             aria-label={`Remove ${prd.name}`}
-                            className="w-8 h-8 rounded-lg bg-white border border-champagne/35 text-slate hover:text-espresso flex items-center justify-center shrink-0"
+                            className="w-8 h-8 rounded-lg bg-white border border-red-200 text-red-600 hover:bg-red-50 flex items-center justify-center shrink-0"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -2684,6 +2722,19 @@ export function CatalogAndMediaPanel({
           </div>
         </div>
       </div>
+
+      <ConfirmDeleteModal
+        isOpen={Boolean(pendingDeleteItem)}
+        title={`Delete ${pendingDeleteItem?.kind === 'service' ? 'Service' : 'Product'}?`}
+        message="Are you sure you want to permanently delete this item? It will be removed from your catalog and public storefront immediately."
+        itemLabel={pendingDeleteItem?.name}
+        confirmButtonLabel={
+          pendingDeleteItem?.kind === 'service' ? 'Delete Service' : 'Delete Product'
+        }
+        busy={deletingItem}
+        onCancel={() => setPendingDeleteItem(null)}
+        onConfirm={handleConfirmDeleteCatalogItem}
+      />
     </div>
   );
 }

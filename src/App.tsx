@@ -10,9 +10,15 @@ import { PublicReviewVerificationPage } from './components/PublicReviewVerificat
 import { PendingSetupScreen } from './components/storefront/PendingSetupScreen';
 import { WorkspaceAccessDenied } from './components/WorkspaceAccessDenied';
 import { WorkspaceAuthGate } from './components/WorkspaceAuthGate';
+import {
+  CreateBrandModal,
+  type CreateBrandPayload,
+} from './components/workspace/CreateBrandModal';
 import { createAuditChangeNote } from './services/bookingService';
 import {
   adminUpdateBrandPublishAndTemplateInFirebase,
+  createBrandInFirebase,
+  deleteBrandFromFirebase,
   resolveEffectiveBrandDocument,
   saveBrandDocumentPatchToFirebase,
 } from './services/brandService';
@@ -22,10 +28,12 @@ import {
 } from './services/notificationDispatcher';
 import {
   buildLocalCustomerUpsert,
+  deleteBrandCustomerFromFirebase,
   fetchAllCustomersForAdminFromFirebase,
   fetchBrandCustomersFromFirebase,
   normalizeCustomerKey,
   syncBookingToCustomerInFirebase,
+  upsertBrandCustomerInFirebase,
 } from './services/customerService';
 import { auth } from './services/firebaseClient';
 import type { GoogleContactItem } from './services/googleContacts';
@@ -40,6 +48,7 @@ import {
 import {
   checkAdminAccessFromFirebase,
   deleteBookingFromFirebase,
+  deleteMemberFollowUpFromFirebase,
   fetchAllUsersForAdminFromFirebase,
   fetchApprovedBrandReviewsFromFirebase,
   fetchBookingByCodeFromFirebase,
@@ -64,6 +73,7 @@ import {
   updateUserLogoInFirebase,
   upsertMemberFollowUpToFirebase,
 } from './services/hvslotFirestore';
+import { isRootAdmin } from './utils/permissions';
 import {
   buildFollowUpDocId,
   detectHostContext,
@@ -935,8 +945,14 @@ export default function App() {
     : signedInBusiness ||
       (userBrandSlugs[0] ? resolveBrandProfile(db, userBrandSlugs[0]) : db.users.businesses[0]);
 
+  const [createBrandModalOpen, setCreateBrandModalOpen] = useState(false);
+
+  const activeSessionEmail =
+    (session && 'email' in session ? session.email : auth.currentUser?.email) || '';
+  const isRootAdminSession = isRootAdmin(activeSessionEmail) || isRootAdmin(auth.currentUser);
+
   const isAdminSession =
-    !isBrandMode && (adminState.isAdmin || session?.role === 'admin');
+    !isBrandMode && (isRootAdminSession || adminState.isAdmin || session?.role === 'admin');
 
   const accessibleBrands: { brand: string; businessName: string }[] = isAdminSession
     ? db.users.businesses.map((b) => ({ brand: b.brand, businessName: b.businessName }))
@@ -947,7 +963,8 @@ export default function App() {
 
   const hasBrandAccess = (targetSlug?: string) =>
     Boolean(
-      isAdminSession ||
+      isRootAdminSession ||
+        isAdminSession ||
         (targetSlug ? userBrandSlugs.includes(targetSlug) : userBrandSlugs.length > 0)
     );
 
@@ -1860,6 +1877,109 @@ export default function App() {
     }
   };
 
+  const handleUpsertCustomer = async (profile: BrandCustomerProfile) => {
+    if (!hasBrandAccess(profile.brandSlug)) return;
+    const cur = dbRef.current;
+    const existingList = cur.customers || [];
+    const nextCustomers = [
+      profile,
+      ...existingList.filter((c) => !(c.brandSlug === profile.brandSlug && c.id === profile.id)),
+    ];
+    updateDb({
+      ...cur,
+      customers: nextCustomers,
+    });
+    if (auth.currentUser) {
+      await upsertBrandCustomerInFirebase(profile);
+    }
+  };
+
+  const handleDeleteCustomer = async (params: {
+    brandSlug: string;
+    customerId?: string;
+    followUpId?: string;
+  }) => {
+    if (!hasBrandAccess(params.brandSlug)) return;
+    const cur = dbRef.current;
+    updateDb({
+      ...cur,
+      customers: (cur.customers || []).filter(
+        (c) => !(c.brandSlug === params.brandSlug && params.customerId && c.id === params.customerId)
+      ),
+      followUps: (cur.followUps || []).filter(
+        (f) => !(params.followUpId && f.id === params.followUpId)
+      ),
+    });
+    if (auth.currentUser) {
+      const tasks: Promise<void>[] = [];
+      if (params.customerId) {
+        tasks.push(deleteBrandCustomerFromFirebase(params.brandSlug, params.customerId));
+      }
+      if (params.followUpId) {
+        tasks.push(deleteMemberFollowUpFromFirebase(params.followUpId));
+      }
+      await Promise.allSettled(tasks);
+    }
+  };
+
+  const handleCreateBrand = async (
+    payload: CreateBrandPayload
+  ): Promise<{ ok: boolean; error?: string; slug?: string }> => {
+    if (!isRootAdminSession && !adminState.isPrimary) {
+      return { ok: false, error: 'Only Root Admin (vothanhnien@gmail.com) can create new brands.' };
+    }
+    try {
+      const { profile, brandDocument } = await createBrandInFirebase(payload);
+      const cur = dbRef.current;
+      updateDb({
+        ...cur,
+        brandDocuments: {
+          ...(cur.brandDocuments || {}),
+          [brandDocument.brandSlug]: brandDocument,
+        },
+        users: {
+          ...cur.users,
+          businesses: [
+            profile,
+            ...cur.users.businesses.filter((b) => b.brand !== profile.brand),
+          ],
+        },
+      });
+      setCreateBrandModalOpen(false);
+      setShowAdminConsole(false);
+      navigateToPrivateWorkspace(brandDocument.brandSlug);
+      return { ok: true, slug: brandDocument.brandSlug };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to create brand workspace.',
+      };
+    }
+  };
+
+  const handleDeleteBrand = async (brandSlug: string) => {
+    if (!isRootAdminSession && !adminState.isPrimary) {
+      throw new Error('Only Root Admin (vothanhnien@gmail.com) can permanently delete brands.');
+    }
+    const cleanSlug = sanitizeSlug(brandSlug, true);
+    if (!cleanSlug) return;
+    await deleteBrandFromFirebase(cleanSlug);
+    const cur = dbRef.current;
+    const nextBrandDocs = { ...(cur.brandDocuments || {}) };
+    delete nextBrandDocs[cleanSlug];
+    updateDb({
+      ...cur,
+      brandDocuments: nextBrandDocs,
+      users: {
+        ...cur.users,
+        businesses: cur.users.businesses.filter((b) => b.brand !== cleanSlug),
+      },
+    });
+    if (hostContext.mode === 'portal_workspace' && hostContext.routeSlug === cleanSlug) {
+      navigateToAdminConsole();
+    }
+  };
+
   const handleTeamChanged = (brandSlug: string) => {
     void fetchPublicBrandFromFirebase(brandSlug).then((remoteBrand) => {
       if (!remoteBrand) return;
@@ -2157,6 +2277,14 @@ export default function App() {
           onDeleteBooking={handleDeleteBooking}
           onToggleReviewApproval={handleToggleReviewApproval}
           onAdminUpdateBrandConfig={handleAdminUpdateBrandConfig}
+          onOpenCreateBrandModal={
+            isRootAdminSession || adminState.isPrimary
+              ? () => setCreateBrandModalOpen(true)
+              : undefined
+          }
+          onDeleteBrand={
+            isRootAdminSession || adminState.isPrimary ? handleDeleteBrand : undefined
+          }
           onGrantCoAdmin={handleGrantCoAdmin}
           onRevokeCoAdmin={handleRevokeCoAdmin}
           onAdminAssignUserToBrand={handleAdminAssignUserToBrand}
@@ -2169,6 +2297,12 @@ export default function App() {
           currentUserUid={session?.uid || auth.currentUser?.uid || ''}
           onOpenNotificationTarget={handleOpenNotificationTarget}
           onSignOut={handleSignOut}
+        />
+        <CreateBrandModal
+          isOpen={createBrandModalOpen}
+          existingSlugs={db.users.businesses.map((b) => b.brand)}
+          onClose={() => setCreateBrandModalOpen(false)}
+          onCreateBrand={handleCreateBrand}
         />
       </div>
     );
@@ -2342,7 +2476,22 @@ export default function App() {
             onUpdateBrandMedia={handleUpdateBrandMedia}
             onMediaUploaded={handleMediaUploaded}
             onUpsertFollowUp={handleUpsertFollowUp}
+            onUpsertCustomer={handleUpsertCustomer}
+            onDeleteCustomer={handleDeleteCustomer}
+            onAdminUpdateBrandConfig={
+              isRootAdminSession || isAdminSession ? handleAdminUpdateBrandConfig : undefined
+            }
+            onDeleteBrand={isRootAdminSession ? handleDeleteBrand : undefined}
+            onOpenCreateBrandModal={
+              isRootAdminSession ? () => setCreateBrandModalOpen(true) : undefined
+            }
             onOpenAdminConsole={isAdminSession ? navigateToAdminConsole : undefined}
+          />
+          <CreateBrandModal
+            isOpen={createBrandModalOpen}
+            existingSlugs={db.users.businesses.map((b) => b.brand)}
+            onClose={() => setCreateBrandModalOpen(false)}
+            onCreateBrand={handleCreateBrand}
           />
         </>
       );
@@ -2501,6 +2650,14 @@ export default function App() {
           onDeleteBooking={handleDeleteBooking}
           onToggleReviewApproval={handleToggleReviewApproval}
           onAdminUpdateBrandConfig={handleAdminUpdateBrandConfig}
+          onOpenCreateBrandModal={
+            isRootAdminSession || adminState.isPrimary
+              ? () => setCreateBrandModalOpen(true)
+              : undefined
+          }
+          onDeleteBrand={
+            isRootAdminSession || adminState.isPrimary ? handleDeleteBrand : undefined
+          }
           onGrantCoAdmin={handleGrantCoAdmin}
           onRevokeCoAdmin={handleRevokeCoAdmin}
           onAdminAssignUserToBrand={handleAdminAssignUserToBrand}
@@ -2513,6 +2670,12 @@ export default function App() {
           currentUserUid={session?.uid || auth.currentUser?.uid || ''}
           onOpenNotificationTarget={handleOpenNotificationTarget}
           onSignOut={handleSignOut}
+        />
+        <CreateBrandModal
+          isOpen={createBrandModalOpen}
+          existingSlugs={db.users.businesses.map((b) => b.brand)}
+          onClose={() => setCreateBrandModalOpen(false)}
+          onCreateBrand={handleCreateBrand}
         />
       </div>
     );
@@ -2622,7 +2785,22 @@ export default function App() {
           onUpdateBrandMedia={handleUpdateBrandMedia}
           onMediaUploaded={handleMediaUploaded}
           onUpsertFollowUp={handleUpsertFollowUp}
+          onUpsertCustomer={handleUpsertCustomer}
+          onDeleteCustomer={handleDeleteCustomer}
+          onAdminUpdateBrandConfig={
+            isRootAdminSession || isAdminSession ? handleAdminUpdateBrandConfig : undefined
+          }
+          onDeleteBrand={isRootAdminSession ? handleDeleteBrand : undefined}
+          onOpenCreateBrandModal={
+            isRootAdminSession ? () => setCreateBrandModalOpen(true) : undefined
+          }
           onOpenAdminConsole={isAdminSession ? navigateToAdminConsole : undefined}
+        />
+        <CreateBrandModal
+          isOpen={createBrandModalOpen}
+          existingSlugs={db.users.businesses.map((b) => b.brand)}
+          onClose={() => setCreateBrandModalOpen(false)}
+          onCreateBrand={handleCreateBrand}
         />
       </>
     );

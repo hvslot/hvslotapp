@@ -2,11 +2,13 @@ import {
   CalendarClock,
   ChevronRight,
   Clock,
+  Edit3,
   MapPin,
   Package,
   Search,
   Sparkles,
   Tag,
+  Trash2,
   Truck,
   UserCheck,
   Users,
@@ -51,6 +53,9 @@ interface ServiceBookingsListViewProps {
   onStatusFilterChange: (value: ServiceFilterTab) => void;
   statusStyles: Record<BookingStatus, string>;
   onSelectBooking: (booking: BookingRecord) => void;
+  onEditBooking?: (booking: BookingRecord) => void;
+  onDeleteBooking?: (booking: BookingRecord) => void;
+  canDelete?: boolean;
   onResetFilters: () => void;
 }
 
@@ -71,6 +76,9 @@ export function ServiceBookingsListView({
   onStatusFilterChange,
   statusStyles,
   onSelectBooking,
+  onEditBooking,
+  onDeleteBooking,
+  canDelete = false,
   onResetFilters,
 }: ServiceBookingsListViewProps) {
   const sorted = sortBookingsNewestFirst(bookings);
@@ -137,11 +145,18 @@ export function ServiceBookingsListView({
               : null;
 
             return (
-              <button
+              <div
                 key={b.code}
-                type="button"
+                role="button"
+                tabIndex={0}
                 onClick={() => onSelectBooking(b)}
-                className={`w-full text-left rounded-2xl border p-3.5 sm:p-4 transition active:scale-[0.995] flex flex-col gap-2.5 ${
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectBooking(b);
+                  }
+                }}
+                className={`w-full text-left cursor-pointer rounded-2xl border p-3.5 sm:p-4 transition active:scale-[0.995] flex flex-col gap-2.5 ${
                   isHighlighted
                     ? 'bg-[#FAF8F5] border-[#C89D44] shadow-xs hover:bg-[#F6EBD2]/35'
                     : 'bg-white border-champagne/45 hover:border-[#C89D44] hover:bg-cream/40'
@@ -190,6 +205,34 @@ export function ServiceBookingsListView({
                     <span className="text-xs sm:text-sm font-bold text-espresso tabular-nums">
                       {b.total}
                     </span>
+                    {onEditBooking && (
+                      <button
+                        type="button"
+                        aria-label={`Edit booking ${b.code}`}
+                        title="Edit booking"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onEditBooking(b);
+                        }}
+                        className="no-print w-7 h-7 rounded-lg bg-white border border-champagne/45 hover:border-champagne text-espresso inline-flex items-center justify-center transition"
+                      >
+                        <Edit3 className="w-3.5 h-3.5 text-champagne" />
+                      </button>
+                    )}
+                    {canDelete && onDeleteBooking && (
+                      <button
+                        type="button"
+                        aria-label={`Delete booking ${b.code}`}
+                        title="Permanently delete booking"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteBooking(b);
+                        }}
+                        className="no-print w-7 h-7 rounded-lg bg-white border border-red-200 hover:bg-red-50 text-red-600 inline-flex items-center justify-center transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     <ChevronRight className="w-4 h-4 text-champagne" />
                   </div>
                 </div>
@@ -238,7 +281,7 @@ export function ServiceBookingsListView({
                     <span>{assignedDisplay || 'Unassigned'}</span>
                   </span>
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>
@@ -255,6 +298,9 @@ interface PreOrdersListViewProps {
   onStatusFilterChange: (value: PreOrderFilterTab) => void;
   statusStyles: Record<BookingStatus, string>;
   onSelectBooking: (booking: BookingRecord) => void;
+  onEditBooking?: (booking: BookingRecord) => void;
+  onDeleteBooking?: (booking: BookingRecord) => void;
+  canDelete?: boolean;
   onResetFilters: () => void;
 }
 
@@ -275,6 +321,9 @@ export function PreOrdersListView({
   onStatusFilterChange,
   statusStyles,
   onSelectBooking,
+  onEditBooking,
+  onDeleteBooking,
+  canDelete = false,
   onResetFilters,
 }: PreOrdersListViewProps) {
   const sorted = sortBookingsNewestFirst(bookings);
@@ -343,11 +392,18 @@ export function PreOrdersListView({
               : null;
 
             return (
-              <button
+              <div
                 key={b.code}
-                type="button"
+                role="button"
+                tabIndex={0}
                 onClick={() => onSelectBooking(b)}
-                className={`w-full text-left rounded-2xl border p-3.5 sm:p-4 transition active:scale-[0.995] flex flex-col gap-2.5 ${
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectBooking(b);
+                  }
+                }}
+                className={`w-full text-left cursor-pointer rounded-2xl border p-3.5 sm:p-4 transition active:scale-[0.995] flex flex-col gap-2.5 ${
                   isHighlighted
                     ? 'bg-[#FAF8F5] border-[#C89D44] shadow-xs hover:bg-[#F6EBD2]/35'
                     : 'bg-white border-champagne/45 hover:border-[#C89D44] hover:bg-cream/40'
@@ -399,6 +455,34 @@ export function PreOrdersListView({
                     <span className="text-xs sm:text-sm font-bold text-espresso tabular-nums">
                       {paymentTag}
                     </span>
+                    {onEditBooking && (
+                      <button
+                        type="button"
+                        aria-label={`Edit pre-order ${b.code}`}
+                        title="Edit pre-order"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onEditBooking(b);
+                        }}
+                        className="no-print w-7 h-7 rounded-lg bg-white border border-champagne/45 hover:border-champagne text-espresso inline-flex items-center justify-center transition"
+                      >
+                        <Edit3 className="w-3.5 h-3.5 text-champagne" />
+                      </button>
+                    )}
+                    {canDelete && onDeleteBooking && (
+                      <button
+                        type="button"
+                        aria-label={`Delete pre-order ${b.code}`}
+                        title="Permanently delete pre-order"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteBooking(b);
+                        }}
+                        className="no-print w-7 h-7 rounded-lg bg-white border border-red-200 hover:bg-red-50 text-red-600 inline-flex items-center justify-center transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     <ChevronRight className="w-4 h-4 text-champagne" />
                   </div>
                 </div>
@@ -441,7 +525,7 @@ export function PreOrdersListView({
                     <span>{b.assignedStaff || 'Unassigned'}</span>
                   </span>
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>
