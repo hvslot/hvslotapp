@@ -4,6 +4,7 @@ import { useLanguage } from '../../i18n/LanguageContext';
 import { getLocalizedBusinessInfoText } from '../../i18n/translations';
 import { buildTelUrl, buildWhatsAppReconfirmUrl } from '../../services/bookingService';
 import { getBrandModeCapabilities } from '../../services/catalogService';
+import { formatBookingRulesCopy, getEffectiveBookingRules } from '../../utils/i18nData';
 import type { BrandDocument, LangCode } from '../../types/hvslot';
 
 interface PublicStorefrontShellProps {
@@ -46,7 +47,10 @@ export function PublicStorefrontShell({
 
   const { businessName, brandSlug, businessInfo, media } = brandDoc;
   const { supportsBooking, supportsPreorder } = getBrandModeCapabilities(brandDoc);
+  const isServiceOnly = supportsBooking && !supportsPreorder;
   const localizedInfo = getLocalizedBusinessInfoText(businessInfo, activeLang, brandDoc.i18n);
+  const bookingRules = getEffectiveBookingRules(brandDoc);
+  const rulesCopy = formatBookingRulesCopy(bookingRules, activeLang);
 
   const whatsappUrl = buildWhatsAppReconfirmUrl(
     businessInfo.whatsapp || businessInfo.phone,
@@ -81,43 +85,92 @@ export function PublicStorefrontShell({
             ? t.nav.products
             : t.nav.catalog,
     },
+    ...(hasUpdates ? [{ href: '#news', label: t.nav.news }] : []),
     {
       href: '#book',
       label: supportsPreorder && !supportsBooking ? t.nav.preorder : t.nav.book,
     },
-    ...(hasUpdates ? [{ href: '#news', label: t.nav.news }] : []),
     { href: '#reviews', label: t.nav.reviews },
     { href: '#faq', label: t.nav.faq },
     { href: '#contact', label: t.nav.contact },
   ];
 
-  const legalLinks: { id: LegalModalId; label: string }[] = [
-    { id: 'about', label: t.footer.links.about },
-    { id: 'terms', label: t.footer.links.terms },
-    { id: 'privacy', label: t.footer.links.privacy },
-    { id: 'bookingPolicy', label: t.footer.links.bookingPolicy },
-    { id: 'cancellationPolicy', label: t.footer.links.cancellationPolicy },
-    ...(hasPhysicalGoods ? [{ id: 'shippingPolicy' as const, label: t.footer.links.shippingPolicy }] : []),
-    { id: 'contact', label: t.footer.links.contact },
-  ];
+  const cancellationDepositLabel =
+    activeLang === 'vi'
+      ? 'Chính Sách Hủy & Đặt Cọc'
+      : activeLang === 'ko'
+        ? '취소 및 보증금 정책'
+        : activeLang === 'ja'
+          ? 'キャンセル・保証金ポリシー'
+          : 'Cancellation & Deposit Policy';
+
+  const legalLinks: { id: LegalModalId; label: string }[] = isServiceOnly
+    ? [
+        { id: 'terms', label: t.footer.links.terms },
+        { id: 'privacy', label: t.footer.links.privacy },
+        { id: 'cancellationPolicy', label: cancellationDepositLabel },
+        { id: 'about', label: t.footer.links.about },
+        { id: 'contact', label: t.footer.links.contact },
+      ]
+    : [
+        { id: 'about', label: t.footer.links.about },
+        { id: 'terms', label: t.footer.links.terms },
+        { id: 'privacy', label: t.footer.links.privacy },
+        { id: 'bookingPolicy', label: t.footer.links.bookingPolicy },
+        { id: 'cancellationPolicy', label: t.footer.links.cancellationPolicy },
+        ...(hasPhysicalGoods
+          ? [{ id: 'shippingPolicy' as const, label: t.footer.links.shippingPolicy }]
+          : []),
+        { id: 'contact', label: t.footer.links.contact },
+      ];
 
   const renderLegalModalBody = (id: LegalModalId) => {
     switch (id) {
       case 'about':
-        return { title: t.footer.modals.aboutTitle, paragraphs: t.footer.modals.aboutBody };
+        return {
+          title: t.footer.modals.aboutTitle,
+          paragraphs: [
+            ...(localizedInfo.description ? [localizedInfo.description] : []),
+            ...t.footer.modals.aboutBody,
+          ],
+        };
       case 'terms':
-        return { title: t.footer.modals.termsTitle, paragraphs: t.footer.modals.termsBody };
+        return {
+          title: t.footer.modals.termsTitle,
+          paragraphs: isServiceOnly
+            ? [
+                rulesCopy.depositDetail,
+                rulesCopy.therapistRule,
+                rulesCopy.healthSafetyNote,
+                ...rulesCopy.customRules,
+              ].filter(Boolean)
+            : t.footer.modals.termsBody,
+        };
       case 'privacy':
         return { title: t.footer.modals.privacyTitle, paragraphs: t.footer.modals.privacyBody };
       case 'bookingPolicy':
         return {
           title: t.footer.modals.bookingPolicyTitle,
-          paragraphs: t.footer.modals.bookingPolicyBody,
+          paragraphs: [
+            rulesCopy.depositDetail,
+            rulesCopy.therapistRule,
+            rulesCopy.healthSafetyNote,
+            ...rulesCopy.customRules,
+          ].filter(Boolean),
         };
       case 'cancellationPolicy':
         return {
-          title: t.footer.modals.cancellationTitle,
-          paragraphs: t.footer.modals.cancellationBody,
+          title: isServiceOnly ? cancellationDepositLabel : t.footer.modals.cancellationTitle,
+          paragraphs: isServiceOnly
+            ? [
+                rulesCopy.depositDetail,
+                rulesCopy.cancellationDetail,
+                rulesCopy.lateArrivalDetail,
+                rulesCopy.therapistRule,
+                rulesCopy.healthSafetyNote,
+                ...rulesCopy.customRules,
+              ].filter(Boolean)
+            : t.footer.modals.cancellationBody,
         };
       case 'shippingPolicy':
         return {
@@ -247,7 +300,7 @@ export function PublicStorefrontShell({
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 pt-5 sm:pt-6 pb-24 lg:pb-14">
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,62%)_minmax(0,38%)] gap-6 lg:gap-8 items-start">
           <div className="min-w-0 space-y-10">{leftContent}</div>
-          <aside id="book" className="w-full min-w-0 scroll-mt-28 lg:sticky lg:top-[116px]">
+          <aside id="book" className="w-full min-w-0 scroll-mt-24 lg:sticky lg:top-[88px]">
             {rightStickyCard}
           </aside>
         </div>

@@ -220,7 +220,7 @@ service cloud.firestore {
           'enabledModes', 'themeTokens', 'businessInfo', 'services', 'products',
           'media', 'reviewMode', 'gmapsUrl', 'googleMapsReviewUrl', 'logoUrl',
           'logoAttachment', 'catalogMedia', 'catalogUrls', 'notificationSettings',
-          'schedulingConfig', 'i18n',
+          'schedulingConfig', 'bookingRules', 'i18n',
           'createdAt', 'updatedAt'
         ])
         && isValidBrandSlug(data.brand) && data.brand == slug
@@ -235,7 +235,7 @@ service cloud.firestore {
         && (!('teamMembers' in data) || (data.teamMembers is map && data.teamMembers.size() <= 50))
         && data.businessName is string && data.businessName.size() <= 120
         && data.category is string && data.category.size() <= 60
-        && (!('pageType' in data) || data.pageType in ['service', 'preorder', 'hybrid'])
+        && (!('pageType' in data) || data.pageType in ['booking', 'service', 'preorder', 'hybrid'])
         && (!('templateId' in data) || data.templateId in [
           'default', 'rosiewellnessspa', 'henryvoselects',
           'spa-default', 'preorder-default', 'spa-wellness', 'product-preorder'
@@ -257,6 +257,7 @@ service cloud.firestore {
         && (!('catalogUrls' in data) || (data.catalogUrls is map && data.catalogUrls.size() <= 30))
         && (!('notificationSettings' in data) || (data.notificationSettings is map && data.notificationSettings.size() <= 10))
         && (!('schedulingConfig' in data) || (data.schedulingConfig is map && data.schedulingConfig.size() <= 20))
+        && (!('bookingRules' in data) || (data.bookingRules is map && data.bookingRules.size() <= 25))
         && (!('i18n' in data) || (data.i18n is map && data.i18n.size() <= 8))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -788,7 +789,7 @@ service cloud.firestore {
               'businessInfo', 'services', 'products', 'media',
               'reviewMode', 'gmapsUrl', 'googleMapsReviewUrl',
               'logoUrl', 'logoAttachment', 'catalogMedia', 'catalogUrls',
-              'notificationSettings', 'schedulingConfig', 'i18n', 'updatedAt'
+              'notificationSettings', 'schedulingConfig', 'bookingRules', 'i18n', 'updatedAt'
             ])
           )
           // Primary Owner can manage storefront copy/catalog AND teamMembers / adminUids (keeping ownerUid immutable)
@@ -801,7 +802,7 @@ service cloud.firestore {
               'themeTokens', 'businessInfo', 'services', 'products', 'media',
               'reviewMode', 'gmapsUrl', 'googleMapsReviewUrl',
               'logoUrl', 'logoAttachment', 'catalogMedia', 'catalogUrls',
-              'notificationSettings', 'schedulingConfig', 'i18n', 'updatedAt'
+              'notificationSettings', 'schedulingConfig', 'bookingRules', 'i18n', 'updatedAt'
             ])
           )
           // Brand Admin can manage storefront copy/catalog/media/reviews (cannot alter ownerUid, adminUids, teamMembers, or publish gates)
@@ -813,7 +814,7 @@ service cloud.firestore {
               'themeTokens', 'businessInfo', 'services', 'products', 'media',
               'reviewMode', 'gmapsUrl', 'googleMapsReviewUrl',
               'logoUrl', 'logoAttachment', 'catalogMedia', 'catalogUrls',
-              'notificationSettings', 'schedulingConfig', 'i18n', 'updatedAt'
+              'notificationSettings', 'schedulingConfig', 'bookingRules', 'i18n', 'updatedAt'
             ])
           )
           // Invited user atomically adding ONLY themselves when claiming a matching pending invite

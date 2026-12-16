@@ -9,10 +9,13 @@ import {
   MessageCircle,
   Phone,
   Plus,
+  QrCode,
   ShieldCheck,
   Sparkles,
   Trash2,
+  Users,
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { getLocalizedItemText, getLocalizedReconfirmLabel } from '../../i18n/translations';
 import { BookingCalendarActions } from '../BookingCalendarActions';
@@ -24,6 +27,7 @@ import {
 } from '../../services/bookingService';
 import { getBrandModeCapabilities } from '../../services/catalogService';
 import { generateHvsCode } from '../../services/hvslotStore';
+import { formatBookingRulesCopy, getEffectiveBookingRules } from '../../utils/i18nData';
 import { calculateScheduleOptions } from '../../utils/schedulingRules';
 import type {
   BookingCartItem,
@@ -188,9 +192,19 @@ export function FourBlockBookingForm({
   const { lang, t } = useLanguage();
   const isRosie =
     brandDoc.templateId === 'rosiewellnessspa' || brandDoc.brandSlug === 'rosiewellnessspa';
+  const isSpaBrand =
+    isRosie ||
+    brandDoc.templateId === 'spa-default' ||
+    /spa|wellness|massage|clinic/i.test(brandDoc.category || '');
 
   const { supportsBooking, supportsPreorder, supportsInquiry } =
     getBrandModeCapabilities(brandDoc);
+  const isServiceOnly = supportsBooking && !supportsPreorder;
+  const bookingRules = useMemo(() => getEffectiveBookingRules(brandDoc), [brandDoc]);
+  const rulesCopy = useMemo(
+    () => formatBookingRulesCopy(bookingRules, lang),
+    [bookingRules, lang]
+  );
 
   const activeServices = useMemo(
     () =>
@@ -287,6 +301,7 @@ export function FourBlockBookingForm({
   const [pressurePref, setPressurePref] = useState('Medium');
   const [receiptLang, setReceiptLang] = useState('English Receipt');
   const [guestNote, setGuestNote] = useState('');
+  const [signUpAndBook, setSignUpAndBook] = useState(false);
 
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -670,8 +685,9 @@ export function FourBlockBookingForm({
 
         const prefsParts = [
           !isPreorderMode && therapistPref !== 'Any Available' ? therapistPref : '',
-          !isPreorderMode && isRosie ? `${pressurePref} Pressure` : '',
-          !isPreorderMode && isRosie ? receiptLang : '',
+          !isPreorderMode && isSpaBrand ? `${pressurePref} Pressure` : '',
+          !isPreorderMode && isSpaBrand ? receiptLang : '',
+          signUpAndBook ? 'Member VIP Opt-In' : '',
           guestNote.trim(),
         ].filter(Boolean);
 
@@ -755,7 +771,13 @@ export function FourBlockBookingForm({
       brandDoc.businessInfo.whatsapp || brandDoc.businessInfo.phone,
       summaryText
     );
+    const waDigits = (brandDoc.businessInfo.whatsapp || brandDoc.businessInfo.phone || '').replace(
+      /\D/g,
+      ''
+    );
+    const waCallUrl = waDigits ? `https://wa.me/${waDigits}` : waTextUrl;
     const telUrl = buildTelUrl(brandDoc.businessInfo.phone || brandDoc.businessInfo.whatsapp);
+    const reviewQrUrl = `https://${brandDoc.brandSlug}.hvslot.com/reviews/${confirmedReceipt.code.toLowerCase()}`;
 
     const handleCopy = async () => {
       try {
@@ -785,6 +807,36 @@ export function FourBlockBookingForm({
           </span>
         </div>
 
+        {/* Scannable HVS QR Code + Summary */}
+        <div className="flex flex-col min-[380px]:flex-row items-center gap-3.5 rounded-xl bg-cream/75 border border-champagne/30 p-3">
+          <div className="p-2 bg-white rounded-xl border border-champagne/35 shrink-0">
+            <QRCodeSVG
+              value={reviewQrUrl}
+              size={96}
+              fgColor="#4A3525"
+              bgColor="#FFFFFF"
+              level="M"
+            />
+          </div>
+          <div className="min-w-0 space-y-1 text-center min-[380px]:text-left">
+            <div className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-champagne">
+              <QrCode className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {lang === 'vi'
+                  ? 'Mã QR Xác Thực & Đánh Giá'
+                  : lang === 'ko'
+                    ? '체크인 & 리뷰 인증 QR'
+                    : lang === 'ja'
+                      ? '受付・レビュー認証QR'
+                      : 'Check-In & Review QR'}
+              </span>
+            </div>
+            <p className="text-xs text-espresso leading-relaxed">
+              {rulesCopy.thankYouNote}
+            </p>
+          </div>
+        </div>
+
         <div className="space-y-2 text-xs">
           <p className="text-slate">
             {t.booking.receiptSubtitle}{' '}
@@ -810,7 +862,7 @@ export function FourBlockBookingForm({
           )}
           <div className="pt-1 text-sm font-bold text-espresso tabular-nums">
             {t.booking.estimatedTotal}: {confirmedReceipt.total} ·{' '}
-            <span className="text-slate font-normal text-xs">{t.common.zeroDeposit}</span>
+            <span className="text-slate font-normal text-xs">{rulesCopy.depositShortBadge}</span>
           </div>
         </div>
 
@@ -852,7 +904,17 @@ export function FourBlockBookingForm({
             <span className="truncate">{t.booking.channelWaText}</span>
           </a>
 
-          {brandEmail ? (
+          {isServiceOnly ? (
+            <a
+              href={waCallUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[42px] px-3 rounded-xl bg-white border border-champagne/50 hover:border-champagne text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
+            >
+              <Phone className="w-3.5 h-3.5 text-champagne shrink-0" />
+              <span className="truncate">{t.booking.channelWaCall}</span>
+            </a>
+          ) : brandEmail ? (
             <a
               href={`mailto:${brandEmail}?subject=${encodeURIComponent(`${brandDoc.businessName} · ${confirmedReceipt.code}`)}&body=${encodeURIComponent(summaryText)}`}
               className="min-h-[42px] px-3 rounded-xl bg-white border border-champagne/50 hover:border-champagne text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
@@ -870,6 +932,18 @@ export function FourBlockBookingForm({
             </a>
           )}
         </div>
+
+        {isServiceOnly && (
+          <a
+            href={telUrl}
+            className="w-full min-h-[40px] px-3 rounded-xl bg-cream/80 border border-champagne/40 hover:border-champagne text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
+          >
+            <Phone className="w-3.5 h-3.5 text-champagne shrink-0" />
+            <span>
+              {t.booking.channelPhoneCall}: {brandDoc.businessInfo.phone || brandDoc.businessInfo.whatsapp}
+            </span>
+          </a>
+        )}
 
         {confirmedReceipt.mode !== 'inquiry' && (
           <BookingCalendarActions booking={confirmedReceipt} compact />
@@ -889,9 +963,21 @@ export function FourBlockBookingForm({
   // =========================================================================
   // 4-BLOCK LEAD-GEN BOOKING FORM (MULTI-ITEM + 24H SLOTS + 0 AUTH)
   // =========================================================================
+  const serviceInquiryLabel =
+    lang === 'vi'
+      ? 'Gọi lại / Hỏi nhóm'
+      : lang === 'ko'
+        ? '빠른 콜백 / 단체 문의'
+        : lang === 'ja'
+          ? '折返し・団体相談'
+          : 'Callback / Group';
+
   const modeTabs: { id: BookingIntentMode; label: string }[] = [];
   if (supportsBooking && activeServices.length > 0) {
-    modeTabs.push({ id: 'booking', label: t.booking.modeBooking });
+    modeTabs.push({
+      id: 'booking',
+      label: isServiceOnly && isSpaBrand && lang === 'en' ? 'Book a Treatment' : t.booking.modeBooking,
+    });
   }
   if (supportsPreorder && activeProducts.length > 0) {
     modeTabs.push({ id: 'preorder', label: t.booking.modePreorder });
@@ -899,7 +985,7 @@ export function FourBlockBookingForm({
   if (supportsInquiry) {
     modeTabs.push({
       id: 'inquiry',
-      label: t.booking.modeInquiry,
+      label: isServiceOnly ? serviceInquiryLabel : t.booking.modeInquiry,
     });
   }
 
@@ -912,18 +998,36 @@ export function FourBlockBookingForm({
       ? activeProducts.filter((x) => x.prod.stockStatus !== 'sold_out')
       : [];
 
+  const quickTimeChips = useMemo(() => {
+    const avail = scheduleResult.availableTimeSlots.filter(
+      (slot) => !bookedTimesForDate.has(slot.timeStr)
+    );
+    if (avail.length <= 8) return avail;
+    const selectedIdx = avail.findIndex((s) => s.timeStr === selectedTime24h);
+    const startIdx = Math.max(0, Math.min(avail.length - 8, selectedIdx >= 0 ? selectedIdx - 2 : 0));
+    return avail.slice(startIdx, startIdx + 8);
+  }, [scheduleResult.availableTimeSlots, bookedTimesForDate, selectedTime24h]);
+
+  const showGroupDepositNotice =
+    activeMode === 'booking' &&
+    (bookingRules.depositPolicyMode === 'deposit_required' ||
+      (bookingRules.depositPolicyMode === 'zero_deposit_under_threshold' &&
+        guestCount >= (bookingRules.depositThresholdGuests || 5)));
+
   return (
     <form
       id="booking-panel"
       onSubmit={handleSubmit}
       className="w-full min-w-0 max-w-full overflow-hidden bg-white border border-champagne/45 rounded-2xl p-4 sm:p-5 space-y-5 shadow-sm"
     >
-      {/* BLOCK 1: Mode Switcher + Zero Deposit Assurance */}
+      {/* BLOCK 1: Mode Switcher + Dynamic Deposit Assurance */}
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] font-bold text-espresso">
           <span className="inline-flex items-center gap-1.5 text-champagne min-w-0">
             <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span className="leading-snug">{t.booking.zeroDepositBadge}</span>
+            <span className="leading-snug">
+              {isServiceOnly ? rulesCopy.depositShortBadge : t.booking.zeroDepositBadge}
+            </span>
           </span>
           <span className="text-slate shrink-0">{t.common.noLoginNeeded}</span>
         </div>
@@ -1150,14 +1254,45 @@ export function FourBlockBookingForm({
             </div>
           )}
 
+          {/* Guest Count Selector directly in Block 2 for Service-Only brands */}
+          {isServiceOnly && activeMode === 'booking' && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-espresso inline-flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-champagne" />
+                  <span>{t.booking.guestCountLabel}</span>
+                </span>
+                <span className="text-[11px] text-slate">
+                  {guestCount === 6 ? '6+' : guestCount} {t.formOptions.guestsWord}
+                </span>
+              </div>
+              <div className="grid grid-cols-6 gap-1.5">
+                {[1, 2, 3, 4, 5, 6].map((cnt) => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    onClick={() => setGuestCount(cnt)}
+                    className={`min-h-[38px] rounded-xl border text-xs font-bold tabular-nums transition ${
+                      guestCount === cnt
+                        ? 'bg-sunburst border-champagne text-espresso shadow-xs'
+                        : 'bg-cream border-champagne/35 text-espresso hover:border-champagne'
+                    }`}
+                  >
+                    {cnt === 6 ? '6+' : cnt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Smart Lead-Time & Opening Hours Helper Banner */}
           <div className="rounded-xl bg-[#F6EBD2]/50 border border-champagne/40 px-3 py-2 text-xs font-semibold text-espresso flex items-center gap-2">
             <Clock className="w-4 h-4 text-champagne shrink-0" />
             <span className="leading-snug">{scheduleResult.helperText}</span>
           </div>
 
-          {/* Compact Responsive Date + 24-Hour Time Slot Picker */}
-          <div className="space-y-1">
+          {/* Compact Responsive Date + 24-Hour Time Slot Picker + Quick-Tap Chips */}
+          <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate">
               <span className="font-bold text-espresso text-xs">{t.booking.preferredDate}</span>
               <span>{t.booking.timezoneHint}</span>
@@ -1169,13 +1304,13 @@ export function FourBlockBookingForm({
                 min={scheduleResult.earliestDate}
                 value={selectedDateIso}
                 onChange={(e) => setSelectedDateIso(e.target.value || scheduleResult.earliestDate)}
-                className="w-full min-w-0 max-w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
+                className="w-full min-w-0 max-w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
               />
               <select
                 aria-label={t.booking.timeSlot24h}
                 value={selectedTime24h}
                 onChange={(e) => setSelectedTime24h(e.target.value)}
-                className="w-full min-w-0 max-w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
+                className="w-full min-w-0 max-w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
               >
                 {scheduleResult.availableTimeSlots.length === 0 ? (
                   <option value="" disabled>{t.formOptions.noSlotsOnDate}</option>
@@ -1192,6 +1327,25 @@ export function FourBlockBookingForm({
                 )}
               </select>
             </div>
+
+            {isServiceOnly && quickTimeChips.length > 0 && (
+              <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+                {quickTimeChips.map((slot) => (
+                  <button
+                    key={slot.timeStr}
+                    type="button"
+                    onClick={() => setSelectedTime24h(slot.timeStr)}
+                    className={`min-h-[34px] px-1.5 rounded-lg border text-xs font-bold tabular-nums transition ${
+                      selectedTime24h === slot.timeStr
+                        ? 'bg-sunburst border-champagne text-espresso shadow-xs'
+                        : 'bg-cream/65 border-champagne/30 text-espresso hover:border-champagne'
+                    }`}
+                  >
+                    {slot.timeStr}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       ) : (
@@ -1206,7 +1360,7 @@ export function FourBlockBookingForm({
                 value={inquiryRefCode}
                 onChange={(e) => setInquiryRefCode(e.target.value)}
                 placeholder="e.g. HVS-P01, HVS-P02"
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm font-mono text-espresso focus:outline-none focus:border-champagne"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm font-mono text-espresso focus:outline-none focus:border-champagne"
               />
             </div>
           )}
@@ -1221,21 +1375,39 @@ export function FourBlockBookingForm({
                 value={inquiryDestination}
                 onChange={(e) => setInquiryDestination(e.target.value)}
                 placeholder={t.booking.addressPlaceholder}
-                className="w-full min-h-[44px] px-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
               />
             </div>
           )}
 
           <div>
             <label className="block text-xs font-bold text-espresso mb-1">
-              {t.booking.modeInquiry}
+              {isServiceOnly
+                ? lang === 'vi'
+                  ? 'Câu hỏi / Số khách / Ngày dự kiến'
+                  : lang === 'ko'
+                    ? '문의 내용 / 인원 / 희망 날짜'
+                    : lang === 'ja'
+                      ? 'ご質問・人数・ご希望日'
+                      : 'Question / Group Size / Preferred Date'
+                : t.booking.modeInquiry}
             </label>
             <textarea
               rows={3}
               value={inquiryMessage}
               onChange={(e) => setInquiryMessage(e.target.value)}
-              placeholder={t.booking.notesPlaceholder}
-              className="w-full p-3.5 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+              placeholder={
+                isServiceOnly
+                  ? lang === 'vi'
+                    ? 'Ví dụ: Nhóm 6 khách muốn đặt phòng riêng lúc 20:00 tối nay...'
+                    : lang === 'ko'
+                      ? '예: 오늘 저녁 20:00에 6명 단체 프라이빗 룸 예약 가능할까요?'
+                      : lang === 'ja'
+                        ? '例：本日20:00に6名様で個室予約は可能でしょうか？'
+                        : 'e.g., Group of 6 guests looking for private rooms at 20:00 tonight...'
+                  : t.booking.notesPlaceholder
+              }
+              className="w-full p-3.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
             />
           </div>
         </div>
@@ -1246,7 +1418,13 @@ export function FourBlockBookingForm({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
             <label htmlFor="guest-first-name-input" className="block text-xs font-bold text-espresso mb-1">
-              First Name *
+              {lang === 'vi'
+                ? 'Tên *'
+                : lang === 'ko'
+                  ? '이름 *'
+                  : lang === 'ja'
+                    ? 'お名前（名）*'
+                    : 'First Name *'}
             </label>
             <input
               id="guest-first-name-input"
@@ -1255,14 +1433,20 @@ export function FourBlockBookingForm({
               required
               value={firstName}
               onChange={(e) => setFirstName(e.target.value)}
-              placeholder="e.g., Linh"
-              className="w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+              placeholder={lang === 'vi' ? 'VD: Linh' : lang === 'ko' ? '예: 지민' : lang === 'ja' ? '例：美咲' : 'e.g., Linh'}
+              className="w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
             />
           </div>
 
           <div>
             <label htmlFor="guest-last-name-input" className="block text-xs font-bold text-espresso mb-1">
-              Last Name
+              {lang === 'vi'
+                ? 'Họ'
+                : lang === 'ko'
+                  ? '성'
+                  : lang === 'ja'
+                    ? '姓'
+                    : 'Last Name'}
             </label>
             <input
               id="guest-last-name-input"
@@ -1270,8 +1454,8 @@ export function FourBlockBookingForm({
               autoComplete="family-name"
               value={lastName}
               onChange={(e) => setLastName(e.target.value)}
-              placeholder="e.g., Nguyen"
-              className="w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+              placeholder={lang === 'vi' ? 'VD: Nguyễn' : lang === 'ko' ? '예: 김' : lang === 'ja' ? '例：田中' : 'e.g., Nguyen'}
+              className="w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
             />
           </div>
         </div>
@@ -1285,7 +1469,7 @@ export function FourBlockBookingForm({
               aria-label="Country dial code"
               value={countryCode}
               onChange={(e) => setCountryCode(e.target.value)}
-              className="w-[88px] sm:w-24 min-h-[44px] px-1.5 rounded-xl bg-cream border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne shrink-0"
+              className="w-[92px] sm:w-24 min-h-[44px] px-1.5 rounded-xl bg-cream border border-champagne/45 text-base sm:text-xs font-semibold text-espresso focus:outline-none focus:border-champagne shrink-0"
             >
               {COUNTRY_CODES.map((c) => (
                 <option key={c.code} value={c.code}>
@@ -1300,44 +1484,51 @@ export function FourBlockBookingForm({
               value={phoneInput}
               onChange={(e) => setPhoneInput(e.target.value)}
               placeholder={t.booking.contactPlaceholder}
-              className="flex-1 min-w-0 min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
+              className="flex-1 min-w-0 min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
             />
           </div>
         </div>
 
-        {/* Email Field: Optional for Service Booking, Required (*) for Pre-Order or Email confirmation */}
-        <div className="min-w-0">
-          <label htmlFor="guest-email-input" className="block text-xs font-bold text-espresso mb-1">
-            {t.booking.emailLabel}{' '}
-            {isEmailRequired ? (
-              <span className="text-champagne">*</span>
-            ) : (
-              <span className="font-normal text-slate">({t.booking.emailOptionalHint})</span>
-            )}
-          </label>
-          <input
-            id="guest-email-input"
-            type="email"
-            inputMode="email"
-            autoComplete="email"
-            required={isEmailRequired}
-            value={guestEmail}
-            onChange={(e) => setGuestEmail(e.target.value)}
-            placeholder={t.booking.emailPlaceholder}
-            className="w-full min-w-0 min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-sm text-espresso focus:outline-none focus:border-champagne"
-          />
-        </div>
+        {/* Email Field: Hidden in Service-Only Quick Inquiry for minimal 3-field friction; Optional for Service Booking; Required for Pre-Order */}
+        {!(isServiceOnly && activeMode === 'inquiry') && (
+          <div className="min-w-0">
+            <label htmlFor="guest-email-input" className="block text-xs font-bold text-espresso mb-1">
+              {t.booking.emailLabel}{' '}
+              {isEmailRequired ? (
+                <span className="text-champagne">*</span>
+              ) : (
+                <span className="font-normal text-slate">({t.booking.emailOptionalHint})</span>
+              )}
+            </label>
+            <input
+              id="guest-email-input"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              required={isEmailRequired}
+              value={guestEmail}
+              onChange={(e) => setGuestEmail(e.target.value)}
+              placeholder={t.booking.emailPlaceholder}
+              className="w-full min-w-0 min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm text-espresso focus:outline-none focus:border-champagne"
+            />
+          </div>
+        )}
 
-        {/* Required 3-Channel Confirmation Via: WhatsApp | Email | Phone */}
+        {/* Required 3-Channel Reconfirmation Selector */}
         <div className="space-y-1.5">
           <div className="text-xs font-bold text-espresso">{t.booking.reconfirmLabel} *</div>
           <div className="grid grid-cols-3 gap-1.5">
-            {(
-              [
-                { id: 'whatsapp_text', label: t.booking.channelWaText },
-                { id: 'email', label: t.booking.channelEmail },
-                { id: 'phone_call', label: t.booking.channelPhoneCall },
-              ] as const
+            {(isServiceOnly
+              ? ([
+                  { id: 'whatsapp_text', label: t.booking.channelWaText },
+                  { id: 'whatsapp_call', label: t.booking.channelWaCall },
+                  { id: 'phone_call', label: t.booking.channelPhoneCall },
+                ] as const)
+              : ([
+                  { id: 'whatsapp_text', label: t.booking.channelWaText },
+                  { id: 'email', label: t.booking.channelEmail },
+                  { id: 'phone_call', label: t.booking.channelPhoneCall },
+                ] as const)
             ).map((opt) => (
               <button
                 key={opt.id}
@@ -1345,7 +1536,7 @@ export function FourBlockBookingForm({
                 onClick={() => setReconfirmChannel(opt.id)}
                 className={`min-w-0 min-h-[40px] px-2 rounded-xl border text-xs font-bold truncate transition ${
                   reconfirmChannel === opt.id
-                    ? 'bg-sunburst border-champagne text-espresso'
+                    ? 'bg-sunburst border-champagne text-espresso shadow-xs'
                     : 'bg-cream/60 border-champagne/35 text-espresso hover:border-champagne'
                 }`}
               >
@@ -1355,96 +1546,122 @@ export function FourBlockBookingForm({
           </div>
         </div>
 
-        {/* Collapsed Optional Preferences & Guest Count */}
-        <div className="border border-champagne/25 rounded-xl bg-cream/40">
-          <button
-            type="button"
-            onClick={() => setDetailsExpanded((v) => !v)}
-            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-semibold text-espresso"
-          >
-            <span className="truncate">{detailsExpanded ? t.booking.hideNoteToggle : t.booking.addNoteToggle}</span>
-            {detailsExpanded ? (
-              <ChevronUp className="w-4 h-4 text-champagne shrink-0" />
-            ) : (
-              <ChevronDown className="w-4 h-4 text-champagne shrink-0" />
-            )}
-          </button>
+        {/* Collapsed Optional Preferences & Receipt Options (Hidden in Service-Only Quick Inquiry) */}
+        {!(isServiceOnly && activeMode === 'inquiry') && (
+          <div className="border border-champagne/25 rounded-xl bg-cream/40">
+            <button
+              type="button"
+              onClick={() => setDetailsExpanded((v) => !v)}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-semibold text-espresso"
+            >
+              <span className="truncate">
+                {detailsExpanded ? t.booking.hideNoteToggle : t.booking.addNoteToggle}
+              </span>
+              {detailsExpanded ? (
+                <ChevronUp className="w-4 h-4 text-champagne shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-champagne shrink-0" />
+              )}
+            </button>
 
-          {detailsExpanded && (
-            <div className="px-3.5 pb-3.5 space-y-2.5 border-t border-champagne/20 pt-2.5">
-              {supportsBooking && activeMode === 'booking' && (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-bold text-espresso">{t.booking.guestCountLabel}</span>
-                    <div className="flex flex-wrap items-center gap-1">
-                      {[1, 2, 3, 4, 5, 6].map((cnt) => (
-                        <button
-                          key={cnt}
-                          type="button"
-                          onClick={() => setGuestCount(cnt)}
-                          className={`w-7 h-7 rounded border text-[11px] font-bold tabular-nums transition ${
-                            guestCount === cnt
-                              ? 'bg-espresso border-espresso text-white'
-                              : 'bg-white border-champagne/35 text-espresso'
-                          }`}
+            {detailsExpanded && (
+              <div className="px-3.5 pb-3.5 space-y-2.5 border-t border-champagne/20 pt-2.5">
+                {supportsBooking && activeMode === 'booking' && (
+                  <div className="space-y-2">
+                    {!isServiceOnly && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-espresso">{t.booking.guestCountLabel}</span>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {[1, 2, 3, 4, 5, 6].map((cnt) => (
+                            <button
+                              key={cnt}
+                              type="button"
+                              onClick={() => setGuestCount(cnt)}
+                              className={`w-7 h-7 rounded border text-[11px] font-bold tabular-nums transition ${
+                                guestCount === cnt
+                                  ? 'bg-espresso border-espresso text-white'
+                                  : 'bg-white border-champagne/35 text-espresso'
+                              }`}
+                            >
+                              {cnt === 6 ? '6+' : cnt}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <select
+                        aria-label="Therapist preference"
+                        value={therapistPref}
+                        onChange={(e) => setTherapistPref(e.target.value)}
+                        className="w-full min-w-0 min-h-[40px] px-2.5 rounded-lg bg-white border border-champagne/40 text-base sm:text-xs font-semibold text-espresso"
+                      >
+                        <option value="Any Available">{t.formOptions.therapistAny}</option>
+                        <option value="Female Specialist">{t.formOptions.therapistFemale}</option>
+                        <option value="Male Specialist">{t.formOptions.therapistMale}</option>
+                      </select>
+
+                      {isSpaBrand && (
+                        <select
+                          aria-label="Massage pressure"
+                          value={pressurePref}
+                          onChange={(e) => setPressurePref(e.target.value)}
+                          className="w-full min-w-0 min-h-[40px] px-2.5 rounded-lg bg-white border border-champagne/40 text-base sm:text-xs font-semibold text-espresso"
                         >
-                          {cnt === 6 ? '6+' : cnt}
-                        </button>
-                      ))}
+                          <option value="Gentle">{t.formOptions.pressureGentle}</option>
+                          <option value="Medium">{t.formOptions.pressureMedium}</option>
+                          <option value="Firm">{t.formOptions.pressureFirm}</option>
+                        </select>
+                      )}
                     </div>
                   </div>
+                )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <select
-                      aria-label="Therapist preference"
-                      value={therapistPref}
-                      onChange={(e) => setTherapistPref(e.target.value)}
-                      className="w-full min-w-0 min-h-[38px] px-2.5 rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-espresso"
-                    >
-                      <option value="Any Available">{t.formOptions.therapistAny}</option>
-                      <option value="Female Specialist">{t.formOptions.therapistFemale}</option>
-                      <option value="Male Specialist">{t.formOptions.therapistMale}</option>
-                    </select>
+                {isSpaBrand && activeMode === 'booking' && (
+                  <select
+                    aria-label="Receipt preference"
+                    value={receiptLang}
+                    onChange={(e) => setReceiptLang(e.target.value)}
+                    className="w-full min-h-[40px] px-2.5 rounded-lg bg-white border border-champagne/40 text-base sm:text-xs font-semibold text-espresso"
+                  >
+                    <option value="English Receipt">{t.formOptions.receiptEnglish}</option>
+                    <option value="Vietnamese VAT Receipt">{t.formOptions.receiptVatVi}</option>
+                    <option value="No Paper Receipt">{t.formOptions.receiptDigital}</option>
+                  </select>
+                )}
 
-                    {isRosie && (
-                      <select
-                        aria-label="Massage pressure"
-                        value={pressurePref}
-                        onChange={(e) => setPressurePref(e.target.value)}
-                        className="w-full min-w-0 min-h-[38px] px-2.5 rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-espresso"
-                      >
-                        <option value="Gentle">{t.formOptions.pressureGentle}</option>
-                        <option value="Medium">{t.formOptions.pressureMedium}</option>
-                        <option value="Firm">{t.formOptions.pressureFirm}</option>
-                      </select>
-                    )}
-                  </div>
-                </div>
-              )}
+                <textarea
+                  rows={2}
+                  value={guestNote}
+                  onChange={(e) => setGuestNote(e.target.value)}
+                  placeholder={t.booking.notesPlaceholder}
+                  className="w-full p-2.5 rounded-lg bg-white border border-champagne/40 text-base sm:text-xs text-espresso focus:outline-none focus:border-champagne"
+                />
 
-              {isRosie && activeMode === 'booking' && (
-                <select
-                  aria-label="Receipt preference"
-                  value={receiptLang}
-                  onChange={(e) => setReceiptLang(e.target.value)}
-                  className="w-full min-h-[38px] px-2.5 rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-espresso"
-                >
-                  <option value="English Receipt">{t.formOptions.receiptEnglish}</option>
-                  <option value="Vietnamese VAT Receipt">{t.formOptions.receiptVatVi}</option>
-                  <option value="No Paper Receipt">{t.formOptions.receiptDigital}</option>
-                </select>
-              )}
-
-              <textarea
-                rows={2}
-                value={guestNote}
-                onChange={(e) => setGuestNote(e.target.value)}
-                placeholder={t.booking.notesPlaceholder}
-                className="w-full p-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
-              />
-            </div>
-          )}
-        </div>
+                {isServiceOnly && activeMode === 'booking' && (
+                  <label className="flex items-start gap-2 pt-1 text-xs text-espresso cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={signUpAndBook}
+                      onChange={(e) => setSignUpAndBook(e.target.checked)}
+                      className="mt-0.5 rounded border-champagne text-espresso focus:ring-champagne"
+                    />
+                    <span>
+                      {lang === 'vi'
+                        ? 'Lưu sở thích của tôi cho lần đặt lịch tiếp theo (không cần mật khẩu)'
+                        : lang === 'ko'
+                          ? '다음 방문을 위해 선호 옵션을 VIP 프로필에 저장 (비밀번호 불필요)'
+                          : lang === 'ja'
+                            ? '次回のご予約向けに好みの設定を保存する（パスワード不要）'
+                            : 'Save my preferences & join VIP guest list with this booking (no password needed)'}
+                    </span>
+                  </label>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {formError && (
@@ -1456,8 +1673,14 @@ export function FourBlockBookingForm({
         </div>
       )}
 
-      {/* BLOCK 4: Submit & Live Estimate */}
+      {/* BLOCK 4: Dynamic Group Deposit Notice + Submit & Live Estimate */}
       <div className="space-y-2.5 border-t border-champagne/25 pt-4">
+        {showGroupDepositNotice && (
+          <div className="rounded-xl bg-sunburst/25 border border-champagne/60 px-3 py-2.5 text-xs text-espresso leading-relaxed">
+            <strong className="font-bold">{rulesCopy.groupDepositNotice}</strong>
+          </div>
+        )}
+
         <div className="flex items-center justify-between gap-2 text-xs">
           <div className="min-w-0">
             <span className="text-slate font-medium">

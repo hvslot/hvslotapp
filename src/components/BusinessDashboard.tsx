@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   BellOff,
+  BookOpen,
   Calendar,
   ClipboardList,
   Download,
@@ -13,6 +14,7 @@ import {
   Mail,
   MessageCircle,
   Plus,
+  Sparkles,
   Star,
   Volume2,
   VolumeX,
@@ -89,14 +91,18 @@ import {
   type PreOrderFilterTab,
   type ServiceFilterTab,
 } from './workspace/BookingCrmViews';
+import { FileUploadControl } from './FileUploadControl';
+import { BookingRulesEditorCard } from './workspace/BookingRulesEditorCard';
 import { BrandTimeScheduleCard } from './workspace/BrandTimeScheduleCard';
 import { InstantAlertsSetupCard } from './workspace/InstantAlertsSetupCard';
 import { LiveChatInboxPanel } from './workspace/LiveChatInboxPanel';
 import { ManualBookingModal } from './workspace/ManualBookingModal';
+import { ImageSpecCard, OwnerSetupGuideModal } from './workspace/OwnerSetupGuideModal';
 import { PostBookingCrmPanel } from './workspace/PostBookingCrmPanel';
 import { SeoAndLlmsCard } from './workspace/SeoAndLlmsCard';
 import { TeamAndBrandAdminsPanel } from './workspace/TeamAndBrandAdminsPanel';
 import { UpdatesCmsPanel } from './workspace/UpdatesCmsPanel';
+import { translateFullBrandContent } from '../services/translationService';
 
 interface BusinessDashboardProps {
   business: BusinessProfile;
@@ -293,6 +299,9 @@ export function BusinessDashboard({
   const [focusCustomerKey, setFocusCustomerKey] = useState<string | null>(null);
   const [showArchivedBookings, setShowArchivedBookings] = useState(false);
   const [unreadChatThreadsCount, setUnreadChatThreadsCount] = useState(0);
+  const [setupGuideOpen, setSetupGuideOpen] = useState(false);
+  const [bulkTranslating, setBulkTranslating] = useState(false);
+  const [bulkTranslateFeedback, setBulkTranslateFeedback] = useState('');
   const [liveThreads, setLiveThreads] = useState<GuestChatThread[]>([]);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
     try {
@@ -800,6 +809,16 @@ export function BusinessDashboard({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setSetupGuideOpen(true)}
+            className="px-2.5 min-h-[32px] rounded-lg border bg-cream border-champagne/60 hover:border-champagne text-[11px] font-bold text-espresso inline-flex items-center gap-1 transition"
+            title="Open 6-Step Owner Setup & Brand Launch Guide"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-champagne" />
+            <span className="hidden sm:inline">Setup Guide</span>
+          </button>
+
           <button
             type="button"
             onClick={handleToggleSound}
@@ -1627,8 +1646,182 @@ export function BusinessDashboard({
                 and manages custom templates in the Admin Console.
               </p>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setSetupGuideOpen(true)}
+              className="w-full min-h-[40px] px-3.5 rounded-xl bg-cream border border-champagne/55 hover:border-champagne text-xs font-bold text-espresso inline-flex items-center justify-center gap-2 transition"
+            >
+              <BookOpen className="w-4 h-4 text-champagne" />
+              <span>Open 6-Step Owner Setup &amp; Launch Guide</span>
+            </button>
+
+            {!isStaffRole && (
+              <div className="rounded-xl bg-cream/85 border border-champagne/40 p-3.5 space-y-2">
+                <div className="text-xs font-bold text-espresso flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-champagne" />
+                  <span>1-Click Academic AI Translation (VI / KO / JA)</span>
+                </div>
+                <p className="text-[11px] text-slate leading-relaxed">
+                  Translate your brand profile, full treatment catalog, news posts, and booking
+                  policies into Vietnamese, Korean, and Japanese in one step.
+                </p>
+                <button
+                  type="button"
+                  disabled={bulkTranslating}
+                  onClick={async () => {
+                    setBulkTranslating(true);
+                    setBulkTranslateFeedback('');
+                    try {
+                      const { brandPatch, translatedUpdates } = await translateFullBrandContent({
+                        brandDoc,
+                        updates,
+                        targetLanguages: ['vi', 'ko', 'ja'],
+                      });
+                      await onSaveBrandDocumentPatch(business.brand, brandPatch);
+                      for (const upd of translatedUpdates) {
+                        await onUpsertUpdate(upd);
+                      }
+                      setBulkTranslateFeedback(
+                        'Brand profile, catalog, news & booking rules translated (VI/KO/JA) and saved.'
+                      );
+                    } catch (err) {
+                      setBulkTranslateFeedback(
+                        err instanceof Error ? err.message : 'Translation could not finish.'
+                      );
+                    } finally {
+                      setBulkTranslating(false);
+                    }
+                  }}
+                  className="w-full min-h-[38px] px-3 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5 disabled:opacity-50 transition"
+                >
+                  {bulkTranslating ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {bulkTranslating
+                      ? 'Translating All Content...'
+                      : 'Auto-Translate All Content (VI / KO / JA)'}
+                  </span>
+                </button>
+                {bulkTranslateFeedback && (
+                  <p className="text-[11px] font-semibold text-espresso pt-0.5">
+                    {bulkTranslateFeedback}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         </div>
+
+        {/* Brand Visuals & R2 Image Spec Upload Cards (Logo + Hero Cover) */}
+        <div className="bg-white rounded-2xl border border-champagne/60 p-5 space-y-4">
+          <div>
+            <h3 className="text-base font-bold text-espresso">
+              Brand Visuals &amp; Cloudflare R2 Assets
+            </h3>
+            <p className="text-xs text-slate mt-0.5">
+              Upload your brand logo and hero sanctuary cover photo with recommended dimensions for
+              crisp mobile &amp; desktop rendering.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-2.5">
+              <ImageSpecCard slot="logo" compact />
+              <FileUploadControl
+                brandSlug={business.brand}
+                folder="logos"
+                label="Upload Brand Logo (R2)"
+                helperText="512 × 512 px · 1:1 Square · Max 500 KB"
+                accept="image/*,.heic,.heif"
+                compact
+                disabled={isStaffRole}
+                currentFile={
+                  brandDoc.media.logoUrl
+                    ? {
+                        fileName: `${business.brand}-logo`,
+                        fileUrl: brandDoc.media.logoUrl,
+                        folder: 'logos',
+                        brandSlug: business.brand,
+                        uploadedAt: new Date().toISOString(),
+                      }
+                    : null
+                }
+                onUploaded={async (att) => {
+                  await onSaveBrandDocumentPatch(business.brand, {
+                    media: { ...brandDoc.media, logoUrl: att.fileUrl },
+                  });
+                  onUpdateBrandMedia?.({ logoAttachment: att });
+                  onMediaUploaded?.({
+                    id: `media-logo-${Date.now()}`,
+                    brandSlug: business.brand,
+                    folder: 'logos',
+                    fileName: att.fileName,
+                    fileUrl: att.fileUrl,
+                    uploadedBy: currentUserEmail || business.businessName,
+                    contentType: att.contentType,
+                    sizeBytes: att.sizeBytes,
+                    uploadedAt: att.uploadedAt,
+                  });
+                }}
+              />
+            </div>
+
+            <div className="space-y-2.5">
+              <ImageSpecCard slot="hero" compact />
+              <FileUploadControl
+                brandSlug={business.brand}
+                folder="catalog"
+                label="Upload Hero Cover Photo (R2)"
+                helperText="1600 × 900 px · 16:9 Landscape · Max 1.5 MB"
+                accept="image/*,.heic,.heif"
+                compact
+                disabled={isStaffRole}
+                currentFile={
+                  brandDoc.media.heroUrl
+                    ? {
+                        fileName: `${business.brand}-hero`,
+                        fileUrl: brandDoc.media.heroUrl,
+                        folder: 'catalog',
+                        brandSlug: business.brand,
+                        uploadedAt: new Date().toISOString(),
+                      }
+                    : null
+                }
+                onUploaded={async (att) => {
+                  await onSaveBrandDocumentPatch(business.brand, {
+                    media: { ...brandDoc.media, heroUrl: att.fileUrl },
+                  });
+                  onMediaUploaded?.({
+                    id: `media-hero-${Date.now()}`,
+                    brandSlug: business.brand,
+                    folder: 'catalog',
+                    fileName: att.fileName,
+                    fileUrl: att.fileUrl,
+                    uploadedBy: currentUserEmail || business.businessName,
+                    contentType: att.contentType,
+                    sizeBytes: att.sizeBytes,
+                    uploadedAt: att.uploadedAt,
+                  });
+                }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Per-Brand Dynamic Booking Rules & Guest Policies */}
+        {!isStaffRole && (
+          <BookingRulesEditorCard
+            brandDoc={brandDoc}
+            onSaveBookingRules={async (nextRules) => {
+              await onSaveBrandDocumentPatch(business.brand, {
+                bookingRules: nextRules,
+              });
+            }}
+          />
+        )}
 
         <InstantAlertsSetupCard
           brandSlug={business.brand}
@@ -1886,6 +2079,20 @@ export function BusinessDashboard({
             />
           );
         })()}
+
+      <OwnerSetupGuideModal
+        open={setupGuideOpen}
+        onClose={() => setSetupGuideOpen(false)}
+        brandSlug={business.brand}
+        businessName={business.businessName}
+        onJumpToTab={(target) => {
+          if (target === 'bookings') {
+            setActiveTab(defaultLedgerTab);
+          } else {
+            setActiveTab(target);
+          }
+        }}
+      />
     </AuthenticatedAppShell>
   );
 }

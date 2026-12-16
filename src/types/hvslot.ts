@@ -272,6 +272,14 @@ export interface LocalizedCatalogText {
   spec2Opts?: string[];
 }
 
+export type SpaIconKey =
+  | 'signature_package'
+  | 'hot_stone_body'
+  | 'head_spa_scalp'
+  | 'facial_skin_care'
+  | 'foot_reflexology'
+  | 'nails_beauty';
+
 export interface BrandServiceItem {
   id: string;
   refCode?: string;
@@ -286,6 +294,7 @@ export interface BrandServiceItem {
   variants?: { label: string; durationMins: number; priceVnd: number }[];
   badge?: string;
   imageUrl?: string;
+  iconKey?: SpaIconKey;
   stockStatus?: CatalogStockStatus;
   featured?: boolean;
   sortOrder?: number;
@@ -432,6 +441,35 @@ export interface BrandInviteRecord {
   invitedAt: string;
 }
 
+export type BrandPageType = 'booking' | 'service' | 'preorder' | 'hybrid';
+
+export type DepositPolicyMode =
+  | 'zero_deposit_all'
+  | 'zero_deposit_under_threshold'
+  | 'deposit_required';
+
+export interface LocalizedBookingRulesText {
+  therapistAssignmentRule?: string;
+  healthSafetyNote?: string;
+  customRules?: string[];
+  thankYouNote?: string;
+}
+
+export interface BrandBookingRules {
+  minAdvanceMinutes: number;
+  maxAdvanceDays: number;
+  depositPolicyMode: DepositPolicyMode;
+  depositThresholdGuests: number;
+  freeCancellationHours: number;
+  lateArrivalGraceMinutes: number;
+  noShowReportingWindowHours: number;
+  therapistAssignmentRule: string;
+  healthSafetyNote: string;
+  customRules: string[];
+  thankYouNote: string;
+  i18n?: Partial<Record<LangCode, LocalizedBookingRulesText>>;
+}
+
 export interface BrandDocument {
   brandSlug: string;
   ownerUid?: string;
@@ -440,6 +478,7 @@ export interface BrandDocument {
   teamMembers?: Record<string, BrandTeamMember>;
   businessName: string;
   category: BusinessCategory;
+  pageType?: BrandPageType;
   templateId: BrandTemplateId;
   status: BrandPublishStatus;
   subdomainStatus: SubdomainStatus;
@@ -463,6 +502,7 @@ export interface BrandDocument {
     notifyEmails?: string[];
   };
   schedulingConfig?: BrandSchedulingConfig;
+  bookingRules?: BrandBookingRules;
   i18n?: Partial<Record<LangCode, LocalizedBrandProfileText>>;
   updatedAt?: string;
 }

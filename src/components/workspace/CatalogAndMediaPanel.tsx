@@ -37,6 +37,12 @@ import {
   type TargetTranslationLang,
 } from '../../services/translationService';
 import { FileUploadControl } from '../FileUploadControl';
+import {
+  SPA_ICON_OPTIONS,
+  SpaServiceIcon,
+  resolveServiceIconKey,
+} from '../storefront/SpaServiceIcon';
+import { ImageSpecCard } from './OwnerSetupGuideModal';
 import { DEFAULT_SCHEDULING_CONFIG, type BrandSchedulingConfig } from '../../utils/schedulingRules';
 
 const TARGET_LANG_TABS: { code: TargetTranslationLang; label: string; name: string }[] = [
@@ -1047,7 +1053,7 @@ export function CatalogAndMediaPanel({
                             />
                           ) : (
                             <div className="w-10 h-10 rounded-lg bg-white border border-champagne/35 flex items-center justify-center text-champagne shrink-0">
-                              <ImageIcon className="w-4 h-4" />
+                              <SpaServiceIcon iconKey={resolveServiceIconKey(svc)} className="w-5 h-5" />
                             </div>
                           )}
 
@@ -1485,11 +1491,53 @@ export function CatalogAndMediaPanel({
                               ))}
                             </div>
 
+                            {/* Service Category Vector Icon Picker (0 KB Fallback) */}
+                            <div className="space-y-2 bg-cream/70 rounded-lg border border-champagne/35 p-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-1">
+                                <span className="text-[11px] font-bold text-espresso">
+                                  Service Category Vector Icon (0 KB Fallback when no photo)
+                                </span>
+                                <span className="text-[10px] text-slate">
+                                  Active: {resolveServiceIconKey(svc)}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                                {SPA_ICON_OPTIONS.map((opt) => {
+                                  const selected = resolveServiceIconKey(svc) === opt.key;
+                                  return (
+                                    <button
+                                      key={opt.key}
+                                      type="button"
+                                      disabled={readOnly}
+                                      onClick={() =>
+                                        setServices((prev) =>
+                                          prev.map((item, i) =>
+                                            i === idx ? { ...item, iconKey: opt.key } : item
+                                          )
+                                        )
+                                      }
+                                      className={`flex flex-col items-center justify-center gap-1 p-2 rounded-lg border text-center transition ${
+                                        selected
+                                          ? 'bg-sunburst/45 border-champagne text-espresso font-bold'
+                                          : 'bg-white border-champagne/30 text-slate hover:border-champagne hover:text-espresso'
+                                      }`}
+                                    >
+                                      <SpaServiceIcon iconKey={opt.key} className="w-5 h-5 text-champagne" />
+                                      <span className="text-[10px] leading-tight truncate w-full">
+                                        {opt.label}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
                             {/* Inline R2 Photo Upload & Brand Media Picker */}
                             <div className="space-y-2 bg-cream/70 rounded-lg border border-champagne/35 p-2.5">
+                              <ImageSpecCard slot="service" compact />
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span className="text-[11px] font-bold text-espresso">
-                                  Service Photo (Cloudflare R2)
+                                  Service Photo (Cloudflare R2 — Optional)
                                 </span>
                                 {imageMediaLibrary.length > 0 && (
                                   <button

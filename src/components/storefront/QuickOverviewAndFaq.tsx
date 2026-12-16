@@ -5,6 +5,7 @@ import {
   getLocalizedItemText,
 } from '../../i18n/translations';
 import { getBrandModeCapabilities } from '../../services/catalogService';
+import { formatBookingRulesCopy, getEffectiveBookingRules } from '../../utils/i18nData';
 import type { BrandDocument, BrandFaqItem, CatalogStockStatus } from '../../types/hvslot';
 import {
   formatCatalogPrice,
@@ -34,6 +35,9 @@ export function QuickOverviewAndFaq({
     ? sortCatalogItems(brandDoc.products.filter(isCatalogItemVisible))
     : [];
   const localizedInfo = getLocalizedBusinessInfoText(brandDoc.businessInfo, lang, brandDoc.i18n);
+  const bookingRules = getEffectiveBookingRules(brandDoc);
+  const rulesCopy = formatBookingRulesCopy(bookingRules, lang);
+  const isServiceOnly = supportsBooking && !supportsPreorder;
 
   const faqs: BrandFaqItem[] = [...localizedInfo.faqs];
   const faqTextLower = faqs.map((f) => `${f.q} ${f.a}`.toLowerCase()).join(' ');
@@ -41,6 +45,53 @@ export function QuickOverviewAndFaq({
     faqTextLower
   );
   const hasConfirmFaq = /confirm|xác nhận|확정|確認/i.test(faqTextLower);
+  const hasCancelFaq = /cancel|late|hủy|trễ|취소|지각|キャンセル|遅刻/i.test(faqTextLower);
+  const hasDepositFaq = /deposit|đặt cọc|보증금|デポジット|保証金/i.test(faqTextLower);
+  const hasTherapistFaq = /therapist|pregnancy|kỹ thuật viên|테라피스트|セラピスト/i.test(
+    faqTextLower
+  );
+
+  if (supportsBooking && !hasDepositFaq) {
+    faqs.unshift({
+      q:
+        lang === 'vi'
+          ? 'Tôi có cần đặt cọc online khi đặt lịch không?'
+          : lang === 'ko'
+            ? '예약 시 온라인 보증금이 필요한가요?'
+            : lang === 'ja'
+              ? '予約時にオンラインでのデポジットは必要ですか？'
+              : 'Do I need to pay an upfront deposit when booking?',
+      a: rulesCopy.depositDetail,
+    });
+  }
+
+  if (supportsBooking && !hasCancelFaq) {
+    faqs.push({
+      q:
+        lang === 'vi'
+          ? 'Chính sách hủy lịch, dời lịch và đến trễ như thế nào?'
+          : lang === 'ko'
+            ? '예약 취소, 변경 및 지각 시 규정은 어떻게 되나요?'
+            : lang === 'ja'
+              ? 'キャンセル・変更や遅刻のポリシーを教えてください。'
+              : 'What is your cancellation, rescheduling, and late arrival policy?',
+      a: `${rulesCopy.cancellationDetail} ${rulesCopy.lateArrivalDetail}`,
+    });
+  }
+
+  if (supportsBooking && !hasTherapistFaq && (rulesCopy.therapistRule || rulesCopy.healthSafetyNote)) {
+    faqs.push({
+      q:
+        lang === 'vi'
+          ? 'Tôi có thể chọn kỹ thuật viên và lưu ý sức khỏe trước khi đến không?'
+          : lang === 'ko'
+            ? '테라피스트 성별 지정이나 건강상 주의사항 전달이 가능한가요?'
+            : lang === 'ja'
+              ? 'セラピストの希望や体調面の相談は事前に伝えられますか？'
+              : 'Can I request a therapist preference or share health & pressure notes?',
+      a: [rulesCopy.therapistRule, rulesCopy.healthSafetyNote].filter(Boolean).join(' '),
+    });
+  }
 
   if (!hasLocationFaq) {
     const locationFull = `${brandDoc.businessInfo.location}${
@@ -88,7 +139,9 @@ export function QuickOverviewAndFaq({
                 {t.overview.tableHeading}
               </h2>
             </div>
-            <span className="text-xs text-slate">{t.common.zeroDeposit}</span>
+            <span className="text-xs text-slate">
+              {isServiceOnly ? rulesCopy.depositShortBadge : t.common.zeroDeposit}
+            </span>
           </div>
 
           <div className="bg-white border border-champagne/40 rounded-2xl overflow-hidden">

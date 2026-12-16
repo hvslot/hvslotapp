@@ -1,5 +1,6 @@
 import express from 'express';
 import type { Request, Response } from 'express';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -964,7 +965,95 @@ async function startServer() {
     }
   });
 
-  // Grounded Gemini 4 Hydrogen Live Chat Concierge endpoint
+  // Shared Gemini Interactions helper with automatic Free-Tier model fallback
+  // (gemini-4-hydrogen <-> gemini-3.5-flash-lite) and short per-model 429 cooldown.
+  const modelQuotaCooldownUntil: Record<'gemini-4-hydrogen' | 'gemini-3.5-flash-lite', number> = {
+    'gemini-4-hydrogen': 0,
+    'gemini-3.5-flash-lite': 0,
+  };
+  const MODEL_QUOTA_COOLDOWN_MS = 5 * 60 * 1000;
+
+  const isGeminiQuotaError = (err: unknown): boolean => {
+    const apiErr = err as {
+      statusCode?: number;
+      status?: number;
+      message?: string;
+      data$?: { error?: { message?: string; status?: string } };
+    };
+    const status = Number(apiErr?.statusCode || apiErr?.status || 0);
+    const rawMsg = `${apiErr?.data$?.error?.message || ''} ${apiErr?.data$?.error?.status || ''} ${
+      err instanceof Error ? err.message : ''
+    }`;
+    return status === 429 || /429|rate limit|resource_exhausted|quota/i.test(rawMsg);
+  };
+
+  const runGeminiInteractionWithFallback = async (params: {
+    ai: GoogleGenAI;
+    input: string;
+    systemInstruction: string;
+    responseFormat?: Record<string, unknown>;
+    preferLite?: boolean;
+  }): Promise<{ output_text?: string }> => {
+    const orderedModels: Array<'gemini-3.5-flash-lite' | 'gemini-4-hydrogen'> = params.preferLite
+      ? ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']
+      : ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+
+    const now = Date.now();
+    // Put models not currently in 429 cooldown first
+    const candidates = [
+      ...orderedModels.filter((m) => modelQuotaCooldownUntil[m] <= now),
+      ...orderedModels.filter((m) => modelQuotaCooldownUntil[m] > now),
+    ];
+
+    let lastErr: unknown;
+    for (const model of candidates) {
+      const invoke = async (): Promise<{ output_text?: string }> => {
+        const result = await params.ai.interactions.create({
+          model,
+          input: params.input,
+          system_instruction: params.systemInstruction,
+          generation_config: {
+            thinking_level: model === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
+          },
+          store: false,
+          stream: false,
+          ...(params.responseFormat ? { response_format: params.responseFormat } : {}),
+        } as Parameters<GoogleGenAI['interactions']['create']>[0]);
+        return result as { output_text?: string };
+      };
+
+      try {
+        return await invoke();
+      } catch (firstErr) {
+        lastErr = firstErr;
+        if (isGeminiQuotaError(firstErr)) {
+          modelQuotaCooldownUntil[model] = Date.now() + MODEL_QUOTA_COOLDOWN_MS;
+          continue;
+        }
+        const statusCode = Number(
+          (firstErr as { statusCode?: number; status?: number })?.statusCode ||
+            (firstErr as { status?: number })?.status ||
+            0
+        );
+        if (statusCode >= 500 && statusCode < 600) {
+          await new Promise((resolve) => setTimeout(resolve, 900));
+          try {
+            return await invoke();
+          } catch (retryErr) {
+            lastErr = retryErr;
+            if (isGeminiQuotaError(retryErr)) {
+              modelQuotaCooldownUntil[model] = Date.now() + MODEL_QUOTA_COOLDOWN_MS;
+            }
+            continue;
+          }
+        }
+        throw firstErr;
+      }
+    }
+    throw lastErr;
+  };
+
+  // Grounded Gemini Live Chat Concierge endpoint
   app.post('/api/chat', express.json({ limit: '1mb' }), async (req: Request, res: Response) => {
     try {
       const apiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -1095,54 +1184,35 @@ async function startServer() {
         ? `Recent conversation:\n${historySummary}\n\nLatest guest message (${String(body.guestName || 'Guest')}): ${message}`
         : `Guest (${String(body.guestName || 'Guest')}) asks: ${message}`;
 
-      const createChatInteraction = () =>
-        ai.interactions.create({
-          model: 'gemini-4-hydrogen',
-          input: promptContent,
-          system_instruction: systemInstruction,
-          generation_config: { thinking_level: 'low' },
-          store: false,
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: {
-              type: 'object',
-              properties: {
-                reply: {
-                  type: 'string',
-                  description: `Concise grounded answer in ${langLabel}.`,
-                },
-                suggestedChips: {
-                  type: 'array',
-                  items: { type: 'string' },
-                  description: `2-3 short follow-up prompt chips in ${langLabel}.`,
-                },
-                shouldEscalate: {
-                  type: 'boolean',
-                  description: 'True when human staff follow-up is requested or needed.',
-                },
+      const interaction = await runGeminiInteractionWithFallback({
+        ai,
+        input: promptContent,
+        systemInstruction,
+        preferLite: false,
+        responseFormat: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              reply: {
+                type: 'string',
+                description: `Concise grounded answer in ${langLabel}.`,
               },
-              required: ['reply', 'suggestedChips', 'shouldEscalate'],
+              suggestedChips: {
+                type: 'array',
+                items: { type: 'string' },
+                description: `2-3 short follow-up prompt chips in ${langLabel}.`,
+              },
+              shouldEscalate: {
+                type: 'boolean',
+                description: 'True when human staff follow-up is requested or needed.',
+              },
             },
+            required: ['reply', 'suggestedChips', 'shouldEscalate'],
           },
-        });
-
-      let interaction;
-      try {
-        interaction = await createChatInteraction();
-      } catch (firstErr) {
-        const statusCode = Number(
-          (firstErr as { statusCode?: number; status?: number })?.statusCode ||
-            (firstErr as { status?: number })?.status ||
-            0
-        );
-        if (statusCode >= 500 && statusCode < 600) {
-          await new Promise((resolve) => setTimeout(resolve, 900));
-          interaction = await createChatInteraction();
-        } else {
-          throw firstErr;
-        }
-      }
+        },
+      });
 
       const rawText = (interaction.output_text || '')
         .trim()
@@ -1187,13 +1257,16 @@ async function startServer() {
         apiErr?.data$?.error?.message ||
         (err instanceof Error ? err.message : 'Live concierge request failed.');
       const status = Number(apiErr?.statusCode || apiErr?.status || 500);
-      const isQuotaError =
-        status === 429 || /429|rate limit|resource_exhausted|quota/i.test(rawMsg);
+      const isQuotaError = isGeminiQuotaError(err);
       const safeStatus = isQuotaError ? 429 : status >= 400 && status < 600 ? status : 500;
       const msg = isQuotaError
         ? 'Daily AI quota limit reached for the current API key. Please try again later or select a billing-enabled API key in Settings > Secrets.'
         : rawMsg;
-      console.error(`POST /api/chat error (${safeStatus}): ${msg}`);
+      if (isQuotaError) {
+        console.warn(`POST /api/chat quota limit (${safeStatus}): ${msg}`);
+      } else {
+        console.error(`POST /api/chat error (${safeStatus}): ${msg}`);
+      }
       res.status(safeStatus).json({ error: msg });
     }
   });
@@ -1502,8 +1575,11 @@ async function startServer() {
 
   // =========================================================================
   // AI ACADEMIC BRAND TRANSLATION ENDPOINT (POST /api/translate-brand)
-  // Translates Brand Profile, Services, Products, and Updates into VI, KO, JA
+  // Translates Brand Profile, Booking Rules, Services, Products, and Updates into VI, KO, JA
   // =========================================================================
+  const translateBrandCache = new Map<string, Record<string, unknown>>();
+  const MAX_TRANSLATE_BRAND_CACHE_ENTRIES = 100;
+
   app.post('/api/translate-brand', async (req: Request, res: Response) => {
     try {
       const authHeader = String(req.headers.authorization || '').trim();
@@ -1566,6 +1642,7 @@ async function startServer() {
         category?: string;
         targetLanguages?: string[];
         brandProfile?: Record<string, unknown>;
+        bookingRules?: Record<string, unknown>;
         services?: Array<Record<string, unknown>>;
         products?: Array<Record<string, unknown>>;
         updates?: Array<Record<string, unknown>>;
@@ -1578,6 +1655,31 @@ async function startServer() {
         ? body.targetLanguages.filter((l): l is 'vi' | 'ko' | 'ja' => l === 'vi' || l === 'ko' || l === 'ja')
         : (['vi', 'ko', 'ja'] as const);
 
+      const sourcePayload = {
+        businessName,
+        category,
+        brandProfile: body.brandProfile || undefined,
+        bookingRules: body.bookingRules || undefined,
+        services: Array.isArray(body.services) ? body.services.slice(0, 50) : [],
+        products: Array.isArray(body.products) ? body.products.slice(0, 50) : [],
+        updates: Array.isArray(body.updates) ? body.updates.slice(0, 20) : [],
+      };
+
+      const brandCacheKey = createHash('sha256')
+        .update(JSON.stringify({ brandSlug, targetLanguages, sourcePayload }))
+        .digest('hex');
+
+      const cachedBrandTranslation = translateBrandCache.get(brandCacheKey);
+      if (cachedBrandTranslation) {
+        res.status(200).json({
+          ok: true,
+          cached: true,
+          brandSlug,
+          translations: cachedBrandTranslation,
+        });
+        return;
+      }
+
       const apiKey = (process.env.GEMINI_API_KEY || '').trim();
       if (!apiKey) {
         res.status(503).json({
@@ -1586,17 +1688,8 @@ async function startServer() {
         return;
       }
 
-      const sourcePayload = {
-        businessName,
-        category,
-        brandProfile: body.brandProfile || undefined,
-        services: Array.isArray(body.services) ? body.services.slice(0, 50) : [],
-        products: Array.isArray(body.products) ? body.products.slice(0, 50) : [],
-        updates: Array.isArray(body.updates) ? body.updates.slice(0, 20) : [],
-      };
-
       const systemInstruction = `You are a senior luxury hospitality, wellness spa, and artisan retail copywriter and academic translator.
-Translate the provided English brand profile, catalog services/products, and promotional updates into natural, idiomatic, high-trust marketing copy for the requested languages: ${targetLanguages.join(', ')}.
+Translate the provided English brand profile, booking rules, catalog services/products, and promotional updates into natural, idiomatic, high-trust marketing copy for the requested languages: ${targetLanguages.join(', ')}.
 
 STRICT RULES:
 1. Preserve proper nouns, brand names ("${businessName}", "HVSlot"), reference codes (like RWS-S01, HVS-P01, HVS-XXXXXX), prices, currencies (VND, USD, ₫), durations/units where appropriate (e.g., "60 min" -> "60 phút" in VI, "60분" in KO, "60分" in JA), and URLs/emails/phone numbers unchanged.
@@ -1619,6 +1712,12 @@ STRICT RULES:
       "trustPillars": ["same count as source"],
       "howToSteps": ["same count as source"],
       "faqs": [{"q": "string", "a": "string"}]
+    },
+    "bookingRules": {
+      "therapistAssignmentRule": "string (if bookingRules present in source)",
+      "healthSafetyNote": "string (if bookingRules present in source)",
+      "thankYouNote": "string (if bookingRules present in source)",
+      "customRules": ["same count as source bookingRules.customRules"]
     },
     "services": {
       "<service_id>": {
@@ -1663,42 +1762,23 @@ STRICT RULES:
       const ai = new GoogleGenAI({
         apiKey,
         httpOptions: {
-          timeout: 35000,
+          timeout: 40000,
           headers: {
             'User-Agent': 'aistudio-build',
           },
         },
       });
 
-      const createTranslateInteraction = () =>
-        ai.interactions.create({
-          model: 'gemini-4-hydrogen',
-          store: false,
-          system_instruction: systemInstruction,
-          input: JSON.stringify(sourcePayload),
-          generation_config: { thinking_level: 'low' },
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-          },
-        });
-
-      let interaction;
-      try {
-        interaction = await createTranslateInteraction();
-      } catch (firstErr) {
-        const statusCode = Number(
-          (firstErr as { statusCode?: number; status?: number })?.statusCode ||
-            (firstErr as { status?: number })?.status ||
-            0
-        );
-        if (statusCode >= 500 && statusCode < 600) {
-          await new Promise((resolve) => setTimeout(resolve, 1000));
-          interaction = await createTranslateInteraction();
-        } else {
-          throw firstErr;
-        }
-      }
+      const interaction = await runGeminiInteractionWithFallback({
+        ai,
+        input: JSON.stringify(sourcePayload),
+        systemInstruction,
+        preferLite: true,
+        responseFormat: {
+          type: 'text',
+          mime_type: 'application/json',
+        },
+      });
 
       const textOutput = (interaction.output_text || '').trim();
 
@@ -1714,6 +1794,12 @@ STRICT RULES:
         .trim();
 
       const parsed = JSON.parse(cleanedJson) as Record<string, unknown>;
+
+      if (translateBrandCache.size >= MAX_TRANSLATE_BRAND_CACHE_ENTRIES) {
+        const oldestKey = translateBrandCache.keys().next().value;
+        if (oldestKey) translateBrandCache.delete(oldestKey);
+      }
+      translateBrandCache.set(brandCacheKey, parsed);
 
       res.status(200).json({
         ok: true,
@@ -1731,13 +1817,179 @@ STRICT RULES:
         apiErr?.data$?.error?.message ||
         (err instanceof Error ? err.message : 'AI translation request failed.');
       const status = Number(apiErr?.statusCode || apiErr?.status || 500);
-      const isQuotaError =
-        status === 429 || /429|rate limit|resource_exhausted|quota/i.test(rawMsg);
+      const isQuotaError = isGeminiQuotaError(err);
       const safeStatus = isQuotaError ? 429 : status >= 400 && status < 600 ? status : 500;
       const msg = isQuotaError
         ? 'Daily AI quota limit reached for the current API key. Please try again later or select a billing-enabled API key in Settings > Secrets.'
         : rawMsg;
-      console.error(`POST /api/translate-brand error (${safeStatus}): ${msg}`);
+      if (isQuotaError) {
+        console.warn(`POST /api/translate-brand quota limit (${safeStatus}): ${msg}`);
+      } else {
+        console.error(`POST /api/translate-brand error (${safeStatus}): ${msg}`);
+      }
+      res.status(safeStatus).json({ error: msg });
+    }
+  });
+
+  // =========================================================================
+  // LIGHTWEIGHT ACADEMIC TRANSLATION ENDPOINT (POST /api/translate)
+  // Supports both owner batch translation and rate-limited on-demand guest fallback
+  // =========================================================================
+  const translateRateBuckets = new Map<string, number[]>();
+  const translateCache = new Map<string, Record<string, Record<string, string>>>();
+  const MAX_TRANSLATE_CACHE_ENTRIES = 200;
+
+  app.post('/api/translate', async (req: Request, res: Response) => {
+    try {
+      const clientIp = String(
+        req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown'
+      )
+        .split(',')[0]
+        .trim();
+      const now = Date.now();
+      const windowMs = 60_000;
+      const bucket = (translateRateBuckets.get(clientIp) || []).filter((ts) => now - ts < windowMs);
+      if (bucket.length >= 12) {
+        res.status(429).json({
+          error: 'Too many translation requests. Please wait a moment before switching languages again.',
+        });
+        return;
+      }
+      bucket.push(now);
+      translateRateBuckets.set(clientIp, bucket);
+
+      const body = (req.body || {}) as {
+        targetLangs?: unknown;
+        domainContext?: unknown;
+        entries?: unknown;
+      };
+
+      const rawLangs = Array.isArray(body.targetLangs) ? body.targetLangs : ['vi', 'ko', 'ja'];
+      const targetLangs = Array.from(
+        new Set(
+          rawLangs.filter((l): l is 'vi' | 'ko' | 'ja' => l === 'vi' || l === 'ko' || l === 'ja')
+        )
+      );
+      if (targetLangs.length === 0) {
+        res.status(400).json({ error: 'At least one valid target language (vi, ko, ja) is required.' });
+        return;
+      }
+
+      if (!body.entries || typeof body.entries !== 'object' || Array.isArray(body.entries)) {
+        res.status(400).json({ error: 'entries must be a key-value map of strings.' });
+        return;
+      }
+
+      const cleanEntries: Record<string, string> = {};
+      let totalChars = 0;
+      for (const [k, v] of Object.entries(body.entries as Record<string, unknown>)) {
+        if (Object.keys(cleanEntries).length >= 60) break;
+        const cleanKey = String(k || '').trim().slice(0, 120);
+        const cleanVal = typeof v === 'string' ? v.trim().slice(0, 600) : '';
+        if (!cleanKey || !cleanVal) continue;
+        if (totalChars + cleanVal.length > 18_000) break;
+        cleanEntries[cleanKey] = cleanVal;
+        totalChars += cleanVal.length;
+      }
+
+      if (Object.keys(cleanEntries).length === 0) {
+        res.status(200).json({ ok: true, translations: {} });
+        return;
+      }
+
+      const domainContext = String(body.domainContext || 'Luxury Spa & Wellness Hospitality')
+        .trim()
+        .slice(0, 160);
+
+      const cacheKey = createHash('sha256')
+        .update(JSON.stringify({ targetLangs, domainContext, cleanEntries }))
+        .digest('hex');
+
+      const cached = translateCache.get(cacheKey);
+      if (cached) {
+        res.status(200).json({ ok: true, cached: true, translations: cached });
+        return;
+      }
+
+      const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+      if (!apiKey) {
+        res.status(503).json({ error: 'GEMINI_API_KEY is not configured on this server.' });
+        return;
+      }
+
+      const systemInstruction = `You are an academic hospitality and wellness translator specializing in ${domainContext}.
+Translate every key-value string in the input JSON into natural, polite, culturally refined copy for the requested target languages: ${targetLangs.join(', ')}.
+
+RULES:
+1. Preserve brand proper nouns (e.g., Rosie Wellness Spa, HVSlot), reference codes (RWS-S01, HVS-XXXXXX), VND/USD currency symbols, numbers, URLs, emails, and phone numbers.
+2. Adapt units naturally (e.g., "60 min" -> "60 phút" in VI, "60분" in KO, "60分" in JA).
+3. Tone:
+   - vi: Refined, warm Vietnamese hospitality phrasing with natural diacritics.
+   - ko: Polite upscale Korean hospitality tone (해요체 / 하십시오체).
+   - ja: Courteous Japanese omotenashi tone (丁寧語 / です・ます調).
+4. Return ONLY valid JSON with top-level keys matching [${targetLangs.map((l) => `"${l}"`).join(', ')}], where each language maps every input key verbatim to its translated string. No markdown fences.`;
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          timeout: 30000,
+          headers: { 'User-Agent': 'aistudio-build' },
+        },
+      });
+
+      const interaction = await runGeminiInteractionWithFallback({
+        ai,
+        input: JSON.stringify(cleanEntries),
+        systemInstruction,
+        preferLite: true,
+        responseFormat: {
+          type: 'text',
+          mime_type: 'application/json',
+        },
+      });
+
+      const textOutput = (interaction.output_text || '').trim();
+      if (!textOutput) {
+        res.status(502).json({ error: 'Gemini returned an empty translation response.' });
+        return;
+      }
+
+      const cleanedJson = textOutput
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+
+      const parsed = JSON.parse(cleanedJson) as Record<string, Record<string, string>>;
+
+      if (translateCache.size >= MAX_TRANSLATE_CACHE_ENTRIES) {
+        const oldestKey = translateCache.keys().next().value;
+        if (oldestKey) translateCache.delete(oldestKey);
+      }
+      translateCache.set(cacheKey, parsed);
+
+      res.status(200).json({ ok: true, translations: parsed });
+    } catch (err) {
+      const apiErr = err as {
+        statusCode?: number;
+        status?: number;
+        message?: string;
+        data$?: { error?: { message?: string } };
+      };
+      const rawMsg =
+        apiErr?.data$?.error?.message ||
+        (err instanceof Error ? err.message : 'Translation request failed.');
+      const status = Number(apiErr?.statusCode || apiErr?.status || 500);
+      const isQuotaError = isGeminiQuotaError(err);
+      const safeStatus = isQuotaError ? 429 : status >= 400 && status < 600 ? status : 500;
+      const msg = isQuotaError
+        ? 'Daily AI translation quota limit reached. Showing default copy until quota resets.'
+        : rawMsg;
+      if (isQuotaError) {
+        console.warn(`POST /api/translate quota limit (${safeStatus}): ${msg}`);
+      } else {
+        console.error(`POST /api/translate error (${safeStatus}): ${msg}`);
+      }
       res.status(safeStatus).json({ error: msg });
     }
   });

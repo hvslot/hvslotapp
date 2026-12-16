@@ -215,6 +215,7 @@ function hydrateBrandProfileFromFirestoreData(
       teamMembers: teamMembers || defaultDoc.teamMembers,
       businessName: baseProfile.businessName,
       category: baseProfile.category,
+      pageType: (d.pageType as BrandDocument['pageType']) || defaultDoc.pageType,
       templateId: templateId || defaultDoc.templateId,
       status,
       subdomainStatus,
@@ -240,6 +241,13 @@ function hydrateBrandProfileFromFirestoreData(
       schedulingConfig:
         (d.schedulingConfig as BrandDocument['schedulingConfig']) ||
         defaultDoc.schedulingConfig,
+      bookingRules:
+        d.bookingRules && typeof d.bookingRules === 'object'
+          ? {
+              ...(defaultDoc.bookingRules || {}),
+              ...(d.bookingRules as BrandDocument['bookingRules']),
+            } as BrandDocument['bookingRules']
+          : defaultDoc.bookingRules,
       i18n: (d.i18n as BrandDocument['i18n']) || defaultDoc.i18n,
     };
   }

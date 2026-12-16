@@ -18,6 +18,7 @@ import type {
   LocalizedUpdateText,
 } from '../../types/hvslot';
 import { FileUploadControl } from '../FileUploadControl';
+import { ImageSpecCard } from './OwnerSetupGuideModal';
 
 type UpdateTargetLang = 'vi' | 'ko' | 'ja';
 const UPDATE_LANG_TABS: { code: UpdateTargetLang; label: string }[] = [
@@ -340,11 +341,13 @@ export function UpdatesCmsPanel({
           />
         </div>
 
+        <ImageSpecCard slot="update" compact />
+
         <FileUploadControl
           brandSlug={brandDoc.brandSlug}
           folder="catalog"
           label="Promo Banner Image (Optional — Cloudflare R2)"
-          helperText="800 × 450 px landscape JPG/WEBP under 1–2 MB"
+          helperText="1200 × 675 px (16:9) or 1080 × 1080 px (1:1) · Max 1 MB"
           accept="image/*,.heic,.heif"
           compact
           disabled={readOnly}

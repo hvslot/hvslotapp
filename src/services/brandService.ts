@@ -106,6 +106,7 @@ function buildSeededBrandCreatePayload(
     ...(overrides.teamMembers ? { teamMembers: overrides.teamMembers } : {}),
     businessName: merged.businessName.slice(0, 120),
     category: merged.category,
+    ...(merged.pageType ? { pageType: merged.pageType } : {}),
     templateId: merged.templateId,
     status: merged.status,
     subdomainStatus: merged.subdomainStatus,
@@ -115,6 +116,7 @@ function buildSeededBrandCreatePayload(
     services: merged.services,
     products: merged.products,
     media: merged.media,
+    ...(merged.bookingRules ? { bookingRules: merged.bookingRules } : {}),
     reviewMode: merged.reviewMode || 'builtin',
     gmapsUrl: merged.googleMapsReviewUrl || 'https://maps.google.com',
     googleMapsReviewUrl: merged.googleMapsReviewUrl || 'https://maps.google.com',
@@ -238,6 +240,12 @@ export async function saveBrandDocumentPatchToFirebase(
     }
     if (patch.schedulingConfig !== undefined) {
       payload.schedulingConfig = stripUndefinedDeep(patch.schedulingConfig);
+    }
+    if (patch.bookingRules !== undefined) {
+      payload.bookingRules = stripUndefinedDeep(patch.bookingRules);
+    }
+    if (patch.pageType !== undefined) {
+      payload.pageType = patch.pageType;
     }
     if (patch.i18n !== undefined) {
       payload.i18n = stripUndefinedDeep(patch.i18n);

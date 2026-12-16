@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertTriangle, Building2, ExternalLink, Lock, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, BookOpen, Building2, ExternalLink, Lock, ShieldCheck } from 'lucide-react';
 import { BUSINESS_CATEGORIES } from '../data/i18n';
 import { isFirebaseConfigPlaceholder } from '../services/firebaseClient';
 import {
@@ -17,6 +17,7 @@ import type {
   BusinessProfile,
 } from '../types/hvslot';
 import { GoogleAuthButton } from './GoogleAuthButton';
+import { OwnerSetupGuideModal } from './workspace/OwnerSetupGuideModal';
 
 interface PortalLandingViewProps {
   businesses: BusinessProfile[];
@@ -55,6 +56,7 @@ export function PortalLandingView({
   const [resetSending, setResetSending] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [setupGuideOpen, setSetupGuideOpen] = useState(false);
 
   const showPlaceholderWarning = isFirebaseConfigPlaceholder();
   const isReg = mode === 'register';
@@ -504,8 +506,20 @@ export function PortalLandingView({
               <ExternalLink className="w-3 h-3 text-champagne" />
             </button>
           </div>
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setSetupGuideOpen(true)}
+              className="w-full min-h-[38px] px-3 rounded-xl bg-cream border border-champagne/45 hover:border-champagne text-xs font-bold text-espresso inline-flex items-center justify-center gap-1.5 transition"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-champagne" />
+              <span>View 6-Step Owner Setup &amp; Brand Launch Guide</span>
+            </button>
+          </div>
         </div>
       </div>
+
+      <OwnerSetupGuideModal open={setupGuideOpen} onClose={() => setSetupGuideOpen(false)} />
     </main>
   );
 }

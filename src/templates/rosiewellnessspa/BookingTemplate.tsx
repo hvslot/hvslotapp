@@ -6,12 +6,8 @@ import {
   Clock,
   Link2,
   MapPin,
-  MessageCircle,
-  Moon,
-  Phone,
   Plus,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import {
   CatalogSearchFilterBar,
@@ -23,6 +19,10 @@ import { PendingSetupScreen } from '../../components/storefront/PendingSetupScre
 import { PublicStorefrontShell } from '../../components/storefront/PublicStorefrontShell';
 import { QuickOverviewAndFaq } from '../../components/storefront/QuickOverviewAndFaq';
 import { ReviewsSection } from '../../components/storefront/ReviewsSection';
+import {
+  SpaServiceIcon,
+  resolveServiceIconKey,
+} from '../../components/storefront/SpaServiceIcon';
 import { PinnedAnnouncementBar, UpdatesShowcase } from '../../components/storefront/UpdatesShowcase';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
@@ -30,14 +30,18 @@ import {
   getLocalizedItemText,
 } from '../../i18n/translations';
 import { getBrandModeCapabilities } from '../../services/catalogService';
+import { translateMissingBrandContentOnDemand } from '../../services/translationService';
 import { isUpdateActive } from '../../services/updateService';
 import type { BrandTemplateProps } from '../registry';
 import type {
   BookingCartItem,
   BookingIntentMode,
+  BrandDocument,
   BrandServiceItem,
   BrandUpdatePost,
+  LangCode,
 } from '../../types/hvslot';
+import { formatBookingRulesCopy, getEffectiveBookingRules } from '../../utils/i18nData';
 import {
   buildBrandItemUrl,
   findBrandItemByRefCode,
@@ -46,6 +50,35 @@ import {
   isCatalogItemVisible,
   sortCatalogItems,
 } from '../../utils/seo';
+
+function getDefaultHowItWorksSteps(lang: LangCode): string[] {
+  if (lang === 'vi') {
+    return [
+      'Chọn liệu trình & thời lượng phù hợp (45–180 phút)',
+      'Chọn ngày, khung giờ 24h và kênh xác nhận WhatsApp / Điện thoại',
+      'Nhận mã HVS tức thì — thanh toán trực tiếp tại quầy lễ tân',
+    ];
+  }
+  if (lang === 'ko') {
+    return [
+      '원하는 트리트먼트와 소요 시간(45~180분)을 선택하세요',
+      '날짜, 24시간 예약 슬롯 및 WhatsApp/전화 확인 채널을 고르세요',
+      '즉시 HVS 예약 코드를 받고 방문 후 현장에서 결제하세요',
+    ];
+  }
+  if (lang === 'ja') {
+    return [
+      'ご希望のトリートメントと施術時間（45〜180分）を選択',
+      '日程・24時間枠・WhatsAppまたは電話の確認方法を選択',
+      'HVS予約コードを即時発行 — 施術後に現地でお支払い',
+    ];
+  }
+  return [
+    'Select your treatment & preferred duration (45–180 min)',
+    'Pick your 24h arrival slot & WhatsApp or Phone reconfirmation',
+    'Get an instant HVS code & QR — pay directly on arrival',
+  ];
+}
 
 export function RosieWellnessSpaTemplate({
   brandDoc,
@@ -67,33 +100,89 @@ export function RosieWellnessSpaTemplate({
 }: BrandTemplateProps) {
   const { lang: contextLang, t } = useLanguage();
   const activeLang = propLang || contextLang;
+
+  // On-demand guest translation overlay (session-cached, never mutates Firestore)
+  const [translatedOverlay, setTranslatedOverlay] = useState<{
+    lang: LangCode;
+    brandDoc: BrandDocument;
+    updates: BrandUpdatePost[];
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (activeLang === 'en') {
+      setTranslatedOverlay(null);
+      return;
+    }
+    void translateMissingBrandContentOnDemand({
+      brandDoc,
+      updates,
+      targetLang: activeLang,
+    }).then((res) => {
+      if (!cancelled && res) {
+        setTranslatedOverlay({
+          lang: activeLang,
+          brandDoc: res.brandDoc,
+          updates: res.updates,
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeLang, brandDoc, updates]);
+
+  const effectiveBrandDoc =
+    translatedOverlay && translatedOverlay.lang === activeLang
+      ? translatedOverlay.brandDoc
+      : brandDoc;
+  const effectiveUpdates =
+    translatedOverlay && translatedOverlay.lang === activeLang
+      ? translatedOverlay.updates
+      : updates;
+
   const localizedInfo = getLocalizedBusinessInfoText(
-    brandDoc.businessInfo,
+    effectiveBrandDoc.businessInfo,
     activeLang,
-    brandDoc.i18n
+    effectiveBrandDoc.i18n
+  );
+  const bookingRules = useMemo(
+    () => getEffectiveBookingRules(effectiveBrandDoc),
+    [effectiveBrandDoc]
+  );
+  const rulesCopy = useMemo(
+    () => formatBookingRulesCopy(bookingRules, activeLang),
+    [bookingRules, activeLang]
   );
 
-  const { supportsBooking, defaultRecordMode } = getBrandModeCapabilities(brandDoc);
+  const { supportsBooking, defaultRecordMode } = getBrandModeCapabilities(effectiveBrandDoc);
 
   const activeServices = useMemo(
     () =>
       supportsBooking
-        ? sortCatalogItems(brandDoc.services.filter(isCatalogItemVisible)).map((srv, idx) => ({
-            srv,
-            refCode: getServiceRefCode(srv, idx),
-          }))
+        ? sortCatalogItems(effectiveBrandDoc.services.filter(isCatalogItemVisible)).map(
+            (srv, idx) => ({
+              srv,
+              refCode: getServiceRefCode(srv, idx),
+            })
+          )
         : [],
-    [brandDoc.services, supportsBooking]
+    [effectiveBrandDoc.services, supportsBooking]
   );
 
   const defaultMode: BookingIntentMode =
-    initialMode && brandDoc.enabledModes.includes(initialMode)
+    initialMode && (initialMode === 'booking' || initialMode === 'inquiry')
       ? initialMode
-      : defaultRecordMode;
+      : defaultRecordMode === 'preorder'
+        ? 'booking'
+        : defaultRecordMode;
 
   const [activeMode, setActiveMode] = useState<BookingIntentMode>(defaultMode);
   const [selectedServiceId, setSelectedServiceId] = useState(
     activeServices[0]?.srv.id || ''
+  );
+  const [selectedVariantByService, setSelectedVariantByService] = useState<Record<string, number>>(
+    {}
   );
   const [cartItems, setCartItems] = useState<BookingCartItem[]>(() => {
     if (activeServices[0] && activeServices[0].srv.stockStatus !== 'sold_out') {
@@ -118,7 +207,7 @@ export function RosieWellnessSpaTemplate({
   });
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [modeFilter, setModeFilter] = useState<CatalogModeFilter>('all');
+  const [, setModeFilter] = useState<CatalogModeFilter>('all');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [highlightedRefCode, setHighlightedRefCode] = useState('');
   const [copiedItemRef, setCopiedItemRef] = useState('');
@@ -129,11 +218,21 @@ export function RosieWellnessSpaTemplate({
   );
   const [chatBookingCode, setChatBookingCode] = useState(initialLookupCode || '');
 
-  const addServiceToCart = (srv: BrandServiceItem, refCode: string) => {
+  const scrollToForm = () => {
+    document.getElementById('booking-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const addServiceToCart = (
+    srv: BrandServiceItem,
+    refCode: string,
+    variantIdx?: number,
+    autoScrollMobile = false
+  ) => {
     if (srv.stockStatus === 'sold_out') return;
-    const firstVariant = srv.variants?.[0];
-    const label = firstVariant ? firstVariant.label : `${srv.durationMins} ${t.common.minShort}`;
-    const price = firstVariant ? firstVariant.priceVnd : srv.priceVnd;
+    const chosenIdx = variantIdx ?? selectedVariantByService[srv.id] ?? 0;
+    const chosenVariant = srv.variants?.[chosenIdx] || srv.variants?.[0];
+    const label = chosenVariant ? chosenVariant.label : `${srv.durationMins} ${t.common.minShort}`;
+    const price = chosenVariant ? chosenVariant.priceVnd : srv.priceVnd;
     const locName = getLocalizedItemText(srv, activeLang).name;
 
     setSelectedServiceId(srv.id);
@@ -141,7 +240,9 @@ export function RosieWellnessSpaTemplate({
     setHighlightedRefCode(refCode);
 
     setCartItems((prev) => {
-      const idx = prev.findIndex((i) => i.kind === 'service' && i.id === srv.id);
+      const idx = prev.findIndex(
+        (i) => i.kind === 'service' && i.id === srv.id && i.variantLabel === label
+      );
       if (idx >= 0) {
         const next = [...prev];
         const qty = Math.min(50, next[idx].quantity + 1);
@@ -162,6 +263,10 @@ export function RosieWellnessSpaTemplate({
         },
       ];
     });
+
+    if (autoScrollMobile && typeof window !== 'undefined' && window.innerWidth < 1024) {
+      window.setTimeout(() => scrollToForm(), 80);
+    }
   };
 
   useEffect(() => {
@@ -174,7 +279,7 @@ export function RosieWellnessSpaTemplate({
 
   useEffect(() => {
     if (!initialItemCode) return;
-    const match = findBrandItemByRefCode(brandDoc, initialItemCode);
+    const match = findBrandItemByRefCode(effectiveBrandDoc, initialItemCode);
     if (!match || match.kind !== 'service') return;
     setSearchQuery('');
     setModeFilter('all');
@@ -187,7 +292,7 @@ export function RosieWellnessSpaTemplate({
     }, 120);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialItemCode, brandDoc]);
+  }, [initialItemCode, effectiveBrandDoc]);
 
   const categories = useMemo(
     () => Array.from(new Set(activeServices.map((x) => x.srv.category))).filter(Boolean),
@@ -210,16 +315,15 @@ export function RosieWellnessSpaTemplate({
     });
   }, [activeServices, selectedCategory, needle, activeLang]);
 
-  if (brandDoc.status === 'pending_setup' || brandDoc.subdomainStatus === 'pending') {
-    return <PendingSetupScreen brandDoc={brandDoc} />;
+  if (
+    effectiveBrandDoc.status === 'pending_setup' ||
+    effectiveBrandDoc.subdomainStatus === 'pending'
+  ) {
+    return <PendingSetupScreen brandDoc={effectiveBrandDoc} />;
   }
 
-  const scrollToForm = () => {
-    document.getElementById('booking-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
   const handleCopyItemLink = async (refCode: string) => {
-    const shareUrl = buildBrandItemUrl(brandDoc.brandSlug, refCode, 'booking', true);
+    const shareUrl = buildBrandItemUrl(effectiveBrandDoc.brandSlug, refCode, 'booking', true);
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopiedItemRef(refCode);
@@ -248,8 +352,6 @@ export function RosieWellnessSpaTemplate({
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const whatsappNumber = brandDoc.businessInfo.whatsapp || '+84 826 66 22 33';
-
   const cartSummary = {
     count: cartItems.reduce((sum, i) => sum + i.quantity, 0),
     totalLabel: formatCatalogPrice(
@@ -259,29 +361,63 @@ export function RosieWellnessSpaTemplate({
     ),
   };
 
+  const trustPillars = useMemo(() => {
+    const raw = localizedInfo.trustPillars || [];
+    if (raw.length === 0) return [rulesCopy.depositShortBadge];
+    const hasDepositMention = /deposit|cọc|보증금|デポジット/i.test(raw[0] || '');
+    return hasDepositMention
+      ? [rulesCopy.depositShortBadge, ...raw.slice(1)]
+      : [rulesCopy.depositShortBadge, ...raw.slice(0, 3)];
+  }, [localizedInfo.trustPillars, rulesCopy.depositShortBadge]);
+
+  const howItWorksSteps = useMemo(() => {
+    if (localizedInfo.howToSteps && localizedInfo.howToSteps.length >= 3) {
+      return localizedInfo.howToSteps.slice(0, 3);
+    }
+    return getDefaultHowItWorksSteps(activeLang);
+  }, [localizedInfo.howToSteps, activeLang]);
+
+  const howItWorksHeading =
+    activeLang === 'vi'
+      ? 'Cách Đặt Lịch Nhanh (3 Bước)'
+      : activeLang === 'ko'
+        ? '간편 예약 방법 (3단계)'
+        : activeLang === 'ja'
+          ? '簡単3ステップ予約の流れ'
+          : 'How Direct Booking Works';
+
+  const selectTreatmentLabel =
+    activeLang === 'vi'
+      ? 'Chọn liệu trình'
+      : activeLang === 'ko'
+        ? '시술 선택'
+        : activeLang === 'ja'
+          ? 'コース選択'
+          : 'Select Treatment';
+
   const leftContent = (
     <div className="space-y-10">
-      {/* Editorial Spa Hero */}
+      {/* Editorial Spa Sanctuary Hero */}
       <section
         id="home"
         className="scroll-mt-32 bg-white border border-champagne/40 rounded-2xl overflow-hidden shadow-xs"
       >
-        {brandDoc.media.heroUrl && (
+        {effectiveBrandDoc.media.heroUrl && (
           <div className="aspect-[16/7] w-full bg-cream border-b border-champagne/25 overflow-hidden">
             <img
-              src={brandDoc.media.heroUrl}
-              alt={brandDoc.businessName}
+              src={effectiveBrandDoc.media.heroUrl}
+              alt={effectiveBrandDoc.businessName}
               className="w-full h-full object-cover"
             />
           </div>
         )}
-        <div className="p-6 sm:p-8 space-y-5">
+        <div className="p-5 sm:p-8 space-y-5">
           <div className="space-y-2">
             <div className="text-xs font-bold uppercase tracking-wider text-champagne">
               {localizedInfo.highlightBadge || t.storefront.rosieDefaultAddress}
             </div>
             <h1 className="text-2xl sm:text-4xl font-bold text-espresso tracking-tight leading-tight">
-              {brandDoc.businessName}
+              {effectiveBrandDoc.businessName}
             </h1>
             <p className="text-sm sm:text-base text-slate leading-relaxed">
               {localizedInfo.tagline}
@@ -291,7 +427,7 @@ export function RosieWellnessSpaTemplate({
           <div className="flex flex-wrap gap-4 text-xs text-espresso pt-1">
             <span className="inline-flex items-center gap-1.5 font-medium">
               <MapPin className="w-4 h-4 text-champagne shrink-0" />
-              <span>{brandDoc.businessInfo.location}</span>
+              <span>{effectiveBrandDoc.businessInfo.location}</span>
             </span>
             <span className="inline-flex items-center gap-1.5 font-medium">
               <Clock className="w-4 h-4 text-champagne shrink-0" />
@@ -300,9 +436,9 @@ export function RosieWellnessSpaTemplate({
           </div>
 
           {/* 4-Pillar Trust Strip */}
-          {localizedInfo.trustPillars.length > 0 && (
+          {trustPillars.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-3 border-t border-champagne/20">
-              {localizedInfo.trustPillars.map((pillar) => (
+              {trustPillars.map((pillar) => (
                 <div
                   key={pillar}
                   className="flex items-center gap-2 text-xs font-semibold text-espresso"
@@ -313,11 +449,31 @@ export function RosieWellnessSpaTemplate({
               ))}
             </div>
           )}
+
+          {/* Visual 3-Step How It Works Strip */}
+          <div className="pt-4 border-t border-champagne/20 space-y-2.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-champagne">
+              {howItWorksHeading}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {howItWorksSteps.map((step, idx) => (
+                <div
+                  key={step}
+                  className="rounded-xl bg-cream/80 border border-champagne/25 px-3 py-2.5 flex items-start gap-2.5"
+                >
+                  <span className="w-5 h-5 rounded-md bg-sunburst text-espresso text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                    {idx + 1}
+                  </span>
+                  <span className="text-xs font-medium text-espresso leading-snug">{step}</span>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       </section>
 
-      {/* Catalog Section */}
-      <div id="catalog" className="scroll-mt-32 space-y-8">
+      {/* Interactive Treatment Menu */}
+      <div id="catalog" className="scroll-mt-32 space-y-6">
         {activeServices.length > 0 && (
           <CatalogSearchFilterBar
             searchQuery={searchQuery}
@@ -333,20 +489,31 @@ export function RosieWellnessSpaTemplate({
           />
         )}
 
-        {/* Services Menu */}
         {filteredServices.length > 0 && (
           <section aria-label={t.storefront.rosieTreatmentMenuHeading} className="space-y-4">
-            <div className="flex items-baseline justify-between border-b border-champagne/25 pb-2">
+            <div className="flex items-baseline justify-between gap-2 border-b border-champagne/25 pb-2">
               <h2 className="text-xl font-bold text-espresso tracking-tight">
                 {t.storefront.rosieTreatmentMenuHeading}
               </h2>
               <span className="text-xs text-slate tabular-nums">
-                {filteredServices.length} {t.storefront.treatmentsZeroDepositSuffix}
+                {filteredServices.length} · {rulesCopy.depositShortBadge}
               </span>
             </div>
-            <div className="grid grid-cols-1 gap-3">
+
+            <div className="grid grid-cols-1 gap-3.5">
               {filteredServices.map(({ srv, refCode }) => {
                 const loc = getLocalizedItemText(srv, activeLang);
+                const variants = srv.variants && srv.variants.length > 0 ? srv.variants : [];
+                const activeVariantIdx = Math.min(
+                  selectedVariantByService[srv.id] ?? 0,
+                  Math.max(0, variants.length - 1)
+                );
+                const activeVariant = variants[activeVariantIdx];
+                const displayPrice = activeVariant ? activeVariant.priceVnd : srv.priceVnd;
+                const displayDuration = activeVariant
+                  ? loc.variantLabels?.[activeVariantIdx] || activeVariant.label
+                  : `${srv.durationMins} ${t.common.minShort}`;
+
                 const qtyInCart = cartItems
                   .filter((c) => c.kind === 'service' && c.id === srv.id)
                   .reduce((s, c) => s + c.quantity, 0);
@@ -354,13 +521,14 @@ export function RosieWellnessSpaTemplate({
                 const isCopied = copiedItemRef === refCode;
                 const soldOut = srv.stockStatus === 'sold_out';
                 const isExpanded = Boolean(expandedIds[`srv-${srv.id}`]);
-                const hasMoreDetails = loc.description.length > 120 || loc.highlights.length > 0;
+                const hasMoreDetails = loc.description.length > 110 || loc.highlights.length > 2;
+                const iconKey = resolveServiceIconKey(srv);
 
                 return (
                   <article
                     key={srv.id}
                     id={`item-${refCode}`}
-                    className={`bg-white rounded-xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4 transition ${
+                    className={`bg-white rounded-2xl border p-4 sm:p-5 flex flex-col gap-3.5 transition ${
                       isDeepLinked
                         ? 'border-champagne ring-2 ring-sunburst bg-sunburst/10'
                         : qtyInCart > 0
@@ -368,117 +536,174 @@ export function RosieWellnessSpaTemplate({
                           : 'border-champagne/35 hover:border-champagne'
                     }`}
                   >
-                    <div className="flex gap-3.5 min-w-0 flex-1">
-                      {srv.imageUrl && (
-                        <img
-                          src={srv.imageUrl}
-                          alt={loc.name}
-                          loading="lazy"
-                          className="w-20 h-20 rounded-lg object-cover border border-champagne/25 shrink-0"
-                        />
-                      )}
-                      <div className="space-y-1.5 min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-champagne">
-                          <span className="font-mono">{refCode}</span>
-                          <span>·</span>
-                          <span>{loc.category || srv.category}</span>
-                          <span>·</span>
-                          <span>
-                            {srv.durationMins} {t.common.minShort}
-                          </span>
-                          {loc.badge && (
-                            <span className="px-1.5 py-0.5 rounded bg-sunburst/45 text-espresso text-[10px]">
-                              {loc.badge}
-                            </span>
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                      <div className="flex gap-3.5 min-w-0 flex-1">
+                        {srv.imageUrl ? (
+                          <img
+                            src={srv.imageUrl}
+                            alt={loc.name}
+                            loading="lazy"
+                            className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border border-champagne/25 shrink-0"
+                          />
+                        ) : (
+                          <div
+                            aria-hidden="true"
+                            className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-cream border border-champagne/35 flex items-center justify-center shrink-0"
+                          >
+                            <SpaServiceIcon iconKey={iconKey} className="w-8 h-8 text-champagne" />
+                          </div>
+                        )}
+
+                        <div className="space-y-1.5 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-bold uppercase tracking-wider text-champagne">
+                            <span className="font-mono">{refCode}</span>
+                            <span>·</span>
+                            <span>{loc.category || srv.category}</span>
+                            <span>·</span>
+                            <span>{displayDuration}</span>
+                            {loc.badge && (
+                              <>
+                                <span>·</span>
+                                <span className="text-espresso">{loc.badge}</span>
+                              </>
+                            )}
+                          </div>
+                          <h3 className="text-base font-bold text-espresso leading-snug">
+                            {loc.name}
+                          </h3>
+                          {loc.subtitle && (
+                            <div className="text-xs font-semibold text-champagne">
+                              {loc.subtitle}
+                            </div>
+                          )}
+                          <p
+                            className={`text-xs sm:text-sm text-slate leading-relaxed ${
+                              isExpanded ? '' : 'line-clamp-2'
+                            }`}
+                          >
+                            {loc.description}
+                          </p>
+
+                          {loc.highlights.length > 0 && (
+                            <ul className="space-y-1 pt-1">
+                              {(isExpanded ? loc.highlights : loc.highlights.slice(0, 2)).map(
+                                (hl) => (
+                                  <li
+                                    key={hl}
+                                    className="flex items-start gap-1.5 text-xs text-espresso/90"
+                                  >
+                                    <Check className="w-3.5 h-3.5 text-champagne shrink-0 mt-0.5" />
+                                    <span>{hl}</span>
+                                  </li>
+                                )
+                              )}
+                            </ul>
+                          )}
+
+                          {hasMoreDetails && (
+                            <button
+                              type="button"
+                              onClick={() => toggleExpanded(`srv-${srv.id}`)}
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-champagne hover:underline pt-0.5"
+                            >
+                              <span>{isExpanded ? t.common.hideDetails : t.common.viewDetails}</span>
+                              {isExpanded ? (
+                                <ChevronUp className="w-3 h-3" />
+                              ) : (
+                                <ChevronDown className="w-3 h-3" />
+                              )}
+                            </button>
                           )}
                         </div>
-                        <h3 className="text-base font-bold text-espresso">{loc.name}</h3>
-                        {loc.subtitle && (
-                          <div className="text-xs font-semibold text-champagne">{loc.subtitle}</div>
-                        )}
-                        <p
-                          className={`text-xs sm:text-sm text-slate leading-relaxed ${
-                            isExpanded ? '' : 'line-clamp-2'
-                          }`}
-                        >
-                          {loc.description}
-                        </p>
-                        {isExpanded && loc.highlights.length > 0 && (
-                          <ul className="list-disc pl-4 space-y-0.5 text-xs text-espresso/90 pt-1">
-                            {loc.highlights.map((hl) => (
-                              <li key={hl}>{hl}</li>
-                            ))}
-                          </ul>
-                        )}
-                        {hasMoreDetails && (
+                      </div>
+
+                      <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0 pt-1 sm:pt-0 border-t sm:border-t-0 border-champagne/15">
+                        <div className="text-base sm:text-lg font-bold text-espresso tabular-nums">
+                          {formatCatalogPrice(
+                            displayPrice,
+                            srv.currency || 'VND',
+                            t.common.freeInquiry
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => toggleExpanded(`srv-${srv.id}`)}
-                            className="inline-flex items-center gap-1 text-[11px] font-bold text-champagne hover:underline pt-0.5"
+                            onClick={() => void handleCopyItemLink(refCode)}
+                            title={t.common.copyLink}
+                            className="min-h-[38px] px-2.5 rounded-xl bg-cream border border-champagne/45 hover:border-champagne text-[11px] font-bold text-espresso inline-flex items-center gap-1 transition"
                           >
-                            <span>{isExpanded ? t.common.hideDetails : t.common.viewDetails}</span>
-                            {isExpanded ? (
-                              <ChevronUp className="w-3 h-3" />
+                            {isCopied ? (
+                              <>
+                                <Check className="w-3 h-3 text-champagne" />
+                                <span>{t.common.copied}</span>
+                              </>
                             ) : (
-                              <ChevronDown className="w-3 h-3" />
+                              <>
+                                <Link2 className="w-3 h-3 text-champagne" />
+                                <span>{t.storefront.linkShort}</span>
+                              </>
                             )}
                           </button>
-                        )}
+                          <button
+                            type="button"
+                            disabled={soldOut}
+                            onClick={() => addServiceToCart(srv, refCode, activeVariantIdx, true)}
+                            className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition disabled:opacity-45 disabled:cursor-not-allowed ${
+                              qtyInCart > 0
+                                ? 'bg-espresso text-white'
+                                : 'bg-sunburst hover:brightness-95 text-espresso'
+                            }`}
+                          >
+                            {soldOut ? (
+                              <span>{t.common.soldOut}</span>
+                            ) : qtyInCart > 0 ? (
+                              <span>
+                                {t.common.added} ({qtyInCart})
+                              </span>
+                            ) : (
+                              <>
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>{selectTreatmentLabel}</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
                       </div>
                     </div>
 
-                    <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
-                      <div className="text-base font-bold text-espresso tabular-nums">
-                        {formatCatalogPrice(
-                          srv.priceVnd,
-                          srv.currency || 'VND',
-                          t.common.freeInquiry
-                        )}
+                    {/* Inline Duration Variant Selectors directly on Treatment Card */}
+                    {variants.length > 1 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-champagne/15">
+                        {variants.map((variant, vi) => {
+                          const isSelected = vi === activeVariantIdx;
+                          const vLabel = loc.variantLabels?.[vi] || variant.label;
+                          return (
+                            <button
+                              key={`${srv.id}-var-${variant.label}`}
+                              type="button"
+                              onClick={() =>
+                                setSelectedVariantByService((prev) => ({
+                                  ...prev,
+                                  [srv.id]: vi,
+                                }))
+                              }
+                              className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-xs font-semibold tabular-nums transition ${
+                                isSelected
+                                  ? 'bg-sunburst border-champagne text-espresso font-bold'
+                                  : 'bg-cream/75 border-champagne/30 text-espresso hover:border-champagne'
+                              }`}
+                            >
+                              {vLabel} ·{' '}
+                              {formatCatalogPrice(
+                                variant.priceVnd,
+                                srv.currency || 'VND',
+                                t.common.freeInquiry
+                              )}
+                            </button>
+                          );
+                        })}
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyItemLink(refCode)}
-                          title={t.common.copyLink}
-                          className="min-h-[36px] px-2.5 rounded-lg bg-cream border border-champagne/45 hover:border-champagne text-[11px] font-bold text-espresso inline-flex items-center gap-1 transition"
-                        >
-                          {isCopied ? (
-                            <>
-                              <Check className="w-3 h-3 text-champagne" />
-                              <span>{t.common.copied}</span>
-                            </>
-                          ) : (
-                            <>
-                              <Link2 className="w-3 h-3 text-champagne" />
-                              <span>{t.storefront.linkShort}</span>
-                            </>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={soldOut}
-                          onClick={() => addServiceToCart(srv, refCode)}
-                          className={`min-h-[36px] px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 transition disabled:opacity-45 disabled:cursor-not-allowed ${
-                            qtyInCart > 0
-                              ? 'bg-espresso text-white'
-                              : 'bg-sunburst hover:brightness-95 text-espresso'
-                          }`}
-                        >
-                          {soldOut ? (
-                            <span>{t.common.soldOut}</span>
-                          ) : qtyInCart > 0 ? (
-                            <span>
-                              {t.common.added} ({qtyInCart})
-                            </span>
-                          ) : (
-                            <>
-                              <Plus className="w-3.5 h-3.5" />
-                              <span>{t.common.add}</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
+                    )}
                   </article>
                 );
               })}
@@ -487,15 +712,22 @@ export function RosieWellnessSpaTemplate({
         )}
       </div>
 
-      {/* Latest Updates & Offers */}
+      {/* Latest Updates & Seasonal Offers */}
       <UpdatesShowcase
-        updates={updates}
+        updates={effectiveUpdates}
         initialOpenUpdateId={initialUpdateId}
         onTriggerOffer={handleTriggerOffer}
       />
 
+      <ReviewsSection
+        brandDoc={effectiveBrandDoc}
+        reviews={reviews}
+        initialReviewRefCode={initialReviewCode}
+        onSubmitReview={onSubmitReview}
+      />
+
       <QuickOverviewAndFaq
-        brandDoc={brandDoc}
+        brandDoc={effectiveBrandDoc}
         onSelectService={(id) => {
           const found = activeServices.find((x) => x.srv.id === id);
           if (found) addServiceToCart(found.srv, found.refCode);
@@ -503,28 +735,21 @@ export function RosieWellnessSpaTemplate({
         }}
         onSelectProduct={() => {}}
       />
-
-      <ReviewsSection
-        brandDoc={brandDoc}
-        reviews={reviews}
-        initialReviewRefCode={initialReviewCode}
-        onSubmitReview={onSubmitReview}
-      />
     </div>
   );
 
   return (
     <>
       <PublicStorefrontShell
-        brandDoc={brandDoc}
+        brandDoc={effectiveBrandDoc}
         lang={activeLang}
         onChangeLang={onChangeLang}
         onOpenChat={(tab) => openDrawer(tab || 'chat')}
         cartSummary={cartSummary}
-        hasUpdates={updates.some((u) => isUpdateActive(u))}
+        hasUpdates={effectiveUpdates.some((u) => isUpdateActive(u))}
         topAnnouncement={
           <PinnedAnnouncementBar
-            updates={updates}
+            updates={effectiveUpdates}
             onTriggerOffer={handleTriggerOffer}
             onOpenDetail={() => scrollToForm()}
           />
@@ -532,7 +757,7 @@ export function RosieWellnessSpaTemplate({
         leftContent={leftContent}
         rightStickyCard={
           <FourBlockBookingForm
-            brandDoc={brandDoc}
+            brandDoc={effectiveBrandDoc}
             activeMode={activeMode}
             onChangeMode={setActiveMode}
             selectedServiceId={selectedServiceId}
@@ -552,7 +777,7 @@ export function RosieWellnessSpaTemplate({
         open={chatDrawerOpen}
         initialTab={chatInitialTab}
         initialBookingCode={chatBookingCode}
-        brandDoc={brandDoc}
+        brandDoc={effectiveBrandDoc}
         bookings={bookings}
         onClose={() => setChatDrawerOpen(false)}
         onSendBookingMessage={onSendBookingMessage}

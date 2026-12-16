@@ -110,6 +110,7 @@ import {
 } from './admin/RootAdminOwnersPanel';
 import { AdminTimeScheduleCard } from './workspace/AdminTimeScheduleCard';
 import { BookingDetailsCardModal } from './workspace/BookingDetailsCardModal';
+import { BookingRulesEditorCard } from './workspace/BookingRulesEditorCard';
 import { CatalogAndMediaPanel } from './workspace/CatalogAndMediaPanel';
 import { InstantAlertsSetupCard } from './workspace/InstantAlertsSetupCard';
 import { LiveChatInboxPanel } from './workspace/LiveChatInboxPanel';
@@ -2241,6 +2242,14 @@ export function PlatformAdminDashboard({
                   [slug]: [rec, ...(prev[slug] || [])],
                 }))
               }
+            />
+
+            <BookingRulesEditorCard
+              brandDoc={activeDoc}
+              title={`Booking Rules & Guest Policies — ${activeDoc.businessName}`}
+              onSaveBookingRules={async (nextRules) => {
+                await onSaveBrandDocumentPatch(slug, { bookingRules: nextRules });
+              }}
             />
           </div>
         );
