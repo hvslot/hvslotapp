@@ -1,28 +1,41 @@
-self.addEventListener("install", () => {
-  self.skipWaiting();
+self.addEventListener("install", (event) => {
+  event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-// Opens or focuses the exact booking, pre-order, or live chat screen when an owner/admin taps a browser or Home Screen alert
+self.addEventListener("message", (event) => {
+  const data = event.data || {};
+  if (data.type === "SHOW_NOTIFICATION" && data.payload) {
+    const { title, body, url, tag } = data.payload;
+    event.waitUntil(
+      self.registration.showNotification(title || "HVSlot Alert", {
+        body: body || "",
+        icon: "/icon-192.png",
+        badge: "/icon-192.png",
+        tag: tag || "hvslot-alert",
+        renotify: true,
+        data: { url: url || "/" }
+      })
+    );
+  }
+});
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = event.notification.data?.url || "/";
+  const targetUrl = (event.notification.data && event.notification.data.url) || "/";
 
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clientList) => {
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
         if ("focus" in client) {
-          try {
-            if ("navigate" in client && typeof client.navigate === "function") {
-              await client.navigate(targetUrl);
-            }
-          } catch {
-            // Fall back to focusing existing client if navigation is restricted
+          client.focus();
+          if ("navigate" in client) {
+            return client.navigate(targetUrl);
           }
-          return client.focus();
+          return client;
         }
       }
       if (self.clients.openWindow) {
