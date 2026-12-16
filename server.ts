@@ -648,6 +648,37 @@ async function startServer() {
     });
   });
 
+  // Same-origin webhook forwarder for Google Apps Script email notifications
+  app.post('/api/notify', express.json({ limit: '32kb' }), async (req: Request, res: Response) => {
+    try {
+      const webhookUrl = (
+        process.env.NOTIFY_WEBHOOK_URL ||
+        process.env.VITE_NOTIFY_WEBHOOK_URL ||
+        ''
+      ).trim();
+      if (!webhookUrl) {
+        res.status(200).json({ ok: true, forwarded: false });
+        return;
+      }
+      const upstream = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(req.body || {}),
+      });
+      res.status(upstream.ok ? 200 : 502).json({
+        ok: upstream.ok,
+        forwarded: true,
+        status: upstream.status,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        forwarded: false,
+        error: err instanceof Error ? err.message : 'Notification webhook forward failed.',
+      });
+    }
+  });
+
   // Server-side instant email alert delivery (new bookings, pre-orders, inquiries, manual entries, live chat)
   app.post('/api/notify-email', express.json({ limit: '32kb' }), async (req: Request, res: Response) => {
     try {
@@ -1452,11 +1483,7 @@ STRICT RULES:
         },
       });
 
-      const textOutput = (interaction.outputs || [])
-        .filter((o): o is { type: 'text'; text: string } => o.type === 'text' && typeof (o as { text?: string }).text === 'string')
-        .map((o) => o.text)
-        .join('')
-        .trim();
+      const textOutput = (interaction.output_text || '').trim();
 
       if (!textOutput) {
         res.status(502).json({ error: 'Gemini returned an empty translation payload.' });

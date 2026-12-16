@@ -1,5 +1,6 @@
-import { addDoc, collection, serverTimestamp } from "firebase/firestore";
-import { db } from "../firebase";
+import { arrayUnion, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
+import { auth, db, ensureGuestAnonymousAuth } from "./firebaseClient";
+import type { BrandNotificationRecord } from "../types/hvslot";
 
 export type BookingAlertMode = "booking" | "preorder" | "inquiry";
 export type BookingEntryChannel = "live_booking_page" | "manual_app_entry";
@@ -22,6 +23,7 @@ export interface DispatchBookingAlertInput {
   guestContact: string;
   email?: string;
   guestEmail?: string;
+  countryGroup?: string;
   date?: string;
   time?: string;
   timeWindow?: string;
@@ -32,6 +34,7 @@ export interface DispatchBookingAlertInput {
   fulfillmentOrVenue?: string;
   deliveryAddress?: string;
   totalAmount?: string;
+  totalCost?: string;
   balanceNote?: string;
   contactMethod?: string;
   note?: string;
@@ -58,15 +61,22 @@ export function resolveBrandAlertEmails(
   };
 
   addIfValid(brandDoc.ownerEmail);
+  addIfValid(brandDoc.businessInfo?.email);
+  addIfValid(brandDoc.notificationSettings?.webhookEmail);
 
-  if (Array.isArray(brandDoc.teamMembers)) {
-    brandDoc.teamMembers.forEach((member: any) => {
-      const role = member?.brandRole || member?.role;
-      if (member && ["primary_owner", "brand_admin"].includes(role)) {
-        addIfValid(member.email);
-      }
-    });
-  }
+  const rawTeam = brandDoc.teamMembers;
+  const memberEntries: any[] = Array.isArray(rawTeam)
+    ? rawTeam
+    : rawTeam && typeof rawTeam === "object"
+      ? Object.values(rawTeam)
+      : [];
+
+  memberEntries.forEach((member: any) => {
+    const role = member?.brandRole || member?.role;
+    if (member && ["primary_owner", "brand_admin"].includes(role)) {
+      addIfValid(member.email);
+    }
+  });
 
   const notifyList = brandDoc.notificationSettings?.notifyEmails;
   if (Array.isArray(notifyList)) {
@@ -76,58 +86,137 @@ export function resolveBrandAlertEmails(
   return Array.from(emails);
 }
 
-// Backward-compatible alias in case any component imports the earlier helper name
+// Backward-compatible alias used across dashboard/admin modules
 export const collectBrandRecipientEmails = resolveBrandAlertEmails;
+
+export function isNotificationUnreadForUser(
+  notif: Pick<BrandNotificationRecord, "read" | "readBy" | "actorUid">,
+  currentUserUid?: string
+): boolean {
+  if (Array.isArray(notif.readBy)) {
+    if (currentUserUid && notif.readBy.includes(currentUserUid)) {
+      return false;
+    }
+    if (notif.read === true && notif.readBy.length === 0) {
+      return false;
+    }
+    return true;
+  }
+  if (currentUserUid && notif.actorUid && notif.actorUid === currentUserUid) {
+    return false;
+  }
+  return notif.read !== true;
+}
+
+export async function markNotificationReadByUser(
+  brandSlug: string,
+  notifId: string,
+  currentUserUid?: string
+): Promise<void> {
+  const cleanBrand = brandSlug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+  if (!cleanBrand || !notifId || !auth.currentUser) return;
+  const uid = (currentUserUid || auth.currentUser.uid || "").trim();
+  if (!uid) return;
+  try {
+    await updateDoc(doc(db, "brands", cleanBrand, "notifications", notifId), {
+      readBy: arrayUnion(uid),
+    });
+  } catch (err) {
+    console.warn("Mark notification read skipped:", err);
+  }
+}
 
 /**
  * Dispatches a new booking, pre-order, or inquiry alert across:
  * 1. Cloud Firestore (`brands/{brandSlug}/notifications`) -> triggers real-time In-App Bell/Toast,
  *    Browser Notification, Web Audio Chime, and Home Screen PWA badge/alerts.
- * 2. Same-origin Cloudflare Worker (`POST /api/notify`) -> triggers Google Apps Script email
- *    templates to that brand's owners/admins + Root Admin (`vothanhnien@gmail.com`).
+ * 2. Same-origin Cloudflare Worker / server (`POST /api/notify`) -> triggers Google Apps Script email
+ *    templates to that brand's owners/admins + Root Admin (`vothanhnien@gmail.com`), with fallback to
+ *    `VITE_NOTIFY_WEBHOOK_URL` and `/api/notify-email`.
  */
 export async function dispatchNewBookingAlert(
   input: DispatchBookingAlertInput
 ): Promise<void> {
-  const brandSlug = input.brandSlug.trim().toLowerCase();
+  const brandSlug = input.brandSlug
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+  if (!brandSlug) return;
+
   const targetTab = input.mode === "preorder" ? "preorders" : "bookings";
-  const targetUrl = `/${brandSlug}?tab=${targetTab}&ref=${encodeURIComponent(input.refCode)}`;
+  const cleanRef = input.refCode.trim().slice(0, 32);
+  const targetUrl = `/${brandSlug}?tab=${targetTab}&ref=${encodeURIComponent(cleanRef)}`.slice(
+    0,
+    320
+  );
 
   const typeLabel =
     input.mode === "preorder"
       ? "Pre-Order"
       : input.mode === "inquiry"
-      ? "Inquiry"
-      : "Slot";
+        ? "Inquiry"
+        : "Booking";
 
   const originTag =
     input.entryChannel === "manual_app_entry"
       ? `Manual (${input.source || "App"})`
       : input.source || "Live Page";
 
-  const summaryText = `${typeLabel} ${input.refCode} • ${input.guestName} (${input.servicesSummary || input.itemName}) [${originTag}]`;
+  const cleanBrandName = (input.brandName || brandSlug).trim().slice(0, 120);
+  const cleanGuestName = (input.guestName || "Website Guest").trim().slice(0, 100) || "Website Guest";
+  const cleanGuestContact = (input.phone || input.guestContact || "").trim().slice(0, 80);
+  const cleanItemName = (input.servicesSummary || input.itemName || typeLabel).trim().slice(0, 160);
+  const resolvedTotal = (input.totalAmount || input.totalCost || "").trim();
+  const summaryText = `${typeLabel} ${cleanRef} • ${cleanGuestName} (${cleanItemName}) [${originTag}]`.slice(
+    0,
+    320
+  );
+
+  const ownerUid =
+    typeof input.brandData?.ownerUid === "string"
+      ? input.brandData.ownerUid.trim().slice(0, 128)
+      : "";
 
   // 1. Real-time Firestore notification doc (In-App Bell + Browser + Saved Home Screen PWA)
   try {
-    await addDoc(collection(db, "brands", brandSlug, "notifications"), {
-      type: "new_booking",
-      mode: input.mode,
-      entryChannel: input.entryChannel,
-      brandSlug,
-      brandName: input.brandName || brandSlug,
-      refCode: input.refCode,
-      source: input.source || "",
-      sourceCode: input.sourceCode || "",
-      addedBy: input.addedBy || "",
-      actorUid: input.actorUid || "",
-      guestName: input.guestName,
-      guestContact: input.phone || input.guestContact,
-      contactMethod: input.contactMethod || "whatsapp_text",
-      summary: summaryText,
-      targetUrl,
-      readBy: input.actorUid ? [input.actorUid] : [],
-      createdAt: serverTimestamp(),
-    });
+    if (!auth.currentUser) {
+      await ensureGuestAnonymousAuth();
+    }
+    if (auth.currentUser) {
+      const notifId = `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const cleanActorUid =
+        input.actorUid && input.actorUid === auth.currentUser.uid
+          ? input.actorUid.slice(0, 128)
+          : "";
+      const cleanThreadId = cleanRef.replace(/[^a-zA-Z0-9_-]/g, "") || notifId;
+
+      await setDoc(doc(db, "brands", brandSlug, "notifications", notifId), {
+        id: notifId,
+        type: "new_booking",
+        mode: input.mode,
+        entryChannel: input.entryChannel,
+        brandSlug,
+        brandName: cleanBrandName,
+        ...(ownerUid ? { ownerUid } : {}),
+        threadId: cleanThreadId.slice(0, 128),
+        refCode: cleanRef,
+        source: (input.source || "").trim().slice(0, 80),
+        sourceCode: (input.sourceCode || "").trim().slice(0, 64),
+        addedBy: (input.addedBy || "").trim().slice(0, 160),
+        actorUid: cleanActorUid,
+        guestName: cleanGuestName,
+        guestContact: cleanGuestContact,
+        contactMethod: (input.contactMethod || "whatsapp_text").trim().slice(0, 40),
+        summary: summaryText,
+        messagePreview: summaryText,
+        targetUrl,
+        read: false,
+        readBy: cleanActorUid ? [cleanActorUid] : [],
+        createdAt: serverTimestamp(),
+      });
+    }
   } catch (err) {
     console.warn("Notification Firestore write skipped:", err);
   }
@@ -135,30 +224,35 @@ export async function dispatchNewBookingAlert(
   // 2. Email webhook dispatch (Primary: same-origin /api/notify Worker; Fallback: VITE_NOTIFY_WEBHOOK_URL)
   const emailEnabled = input.brandData?.notificationSettings?.emailOnNewBooking !== false;
 
-  if (emailEnabled && !input.skipEmail) {
+  if (emailEnabled && !input.skipEmail && typeof fetch !== "undefined") {
     const adminEmails = resolveBrandAlertEmails(brandSlug, input.brandData);
     const emailPayload = {
       alertType: "new_booking",
       mode: input.mode,
       entryChannel: input.entryChannel,
       brandSlug,
-      brandName: input.brandName || brandSlug,
+      brandName: cleanBrandName,
       adminEmails,
       notifyRootAdmin: true,
       firstName: input.firstName || "",
       lastName: input.lastName || "",
-      guestName: input.guestName,
-      phone: input.phone || input.guestContact,
+      guestName: cleanGuestName,
+      phone: cleanGuestContact,
       email: input.email || input.guestEmail || "",
+      countryGroup: input.countryGroup || "",
       date: input.date || "",
       time: input.time || input.timeWindow || "",
       guests: input.guests || input.quantityOrGuests || "1",
-      code: input.refCode,
-      servicesSummary: input.servicesSummary || input.itemName,
+      code: cleanRef,
+      refCode: cleanRef,
+      servicesSummary: cleanItemName,
+      itemName: cleanItemName,
       fulfillmentOrVenue: input.fulfillmentOrVenue || "",
       deliveryAddress: input.deliveryAddress || "",
-      totalAmount: input.totalAmount || "",
+      totalAmount: resolvedTotal,
+      totalCost: resolvedTotal,
       balanceNote: input.balanceNote || "",
+      contactMethod: input.contactMethod || "whatsapp_text",
       note: input.note || input.notes || "",
     };
 
@@ -170,7 +264,7 @@ export async function dispatchNewBookingAlert(
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
     } catch {
-      const fallbackUrl = import.meta.env.VITE_NOTIFY_WEBHOOK_URL;
+      const fallbackUrl = (import.meta.env.VITE_NOTIFY_WEBHOOK_URL || "").trim();
       if (fallbackUrl) {
         fetch(fallbackUrl, {
           method: "POST",
@@ -180,5 +274,37 @@ export async function dispatchNewBookingAlert(
         }).catch(() => {});
       }
     }
+
+    // 3. Server-side email alert route (Resend / Gmail SMTP / Brevo / SendGrid if configured)
+    fetch("/api/notify-email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        brandSlug,
+        brandName: cleanBrandName,
+        type: "booking_alert",
+        bookingCode: cleanRef,
+        threadId: cleanRef,
+        guestName: cleanGuestName,
+        guestContact: cleanGuestContact || undefined,
+        guestEmail: (input.email || input.guestEmail || "").trim() || undefined,
+        messagePreview: summaryText,
+        bookingDetails: {
+          mode: input.mode,
+          recordType: input.mode === "preorder" ? "Pre-Order" : "Service",
+          status: "Pending",
+          item: cleanItemName,
+          datetime:
+            [input.date, input.time || input.timeWindow].filter(Boolean).join(" · ") || undefined,
+          total: resolvedTotal || undefined,
+          source: input.source || undefined,
+          sourceCode: input.sourceCode || undefined,
+          reconfirmChannel: input.contactMethod || undefined,
+          fulfillmentMethod: input.fulfillmentOrVenue || undefined,
+          specialRequests: input.note || input.notes || undefined,
+          isManual: input.entryChannel === "manual_app_entry",
+        },
+      }),
+    }).catch(() => {});
   }
 }

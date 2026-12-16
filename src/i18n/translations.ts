@@ -3,7 +3,10 @@ import type {
   BrandFaqItem,
   BrandProductItem,
   BrandServiceItem,
+  BrandUpdatePost,
   LangCode,
+  LocalizedBrandProfileText,
+  ReconfirmChannel,
 } from '../types/hvslot';
 
 export interface StorefrontCopy {
@@ -174,6 +177,75 @@ export interface StorefrontCopy {
     thankYouPending: string;
     ownerReplyLabel: string;
     noReviewsYet: string;
+  };
+  storefront: {
+    spaTreatmentMenuHeading: string;
+    rosieTreatmentMenuHeading: string;
+    rosieDefaultAddress: string;
+    treatmentsZeroDepositSuffix: string;
+    preorderCatalogHeading: string;
+    preorderItemsSuffix: string;
+    addToPreorder: string;
+    partnerOriginLabel: string;
+    verifiedCuratorBadge: string;
+    refShort: string;
+    linkShort: string;
+    phoneLabel: string;
+    emailLabel: string;
+    howToPreorderTitle: string;
+    preorderStep1Title: string;
+    preorderStep1Desc: string;
+    preorderStep2Title: string;
+    preorderStep2Desc: string;
+    preorderStep3Title: string;
+    preorderStep3Desc: string;
+    defaultFaqLocationQ: string;
+    defaultFaqLocationA: string;
+    defaultFaqConfirmQ: string;
+    defaultFaqConfirmA: string;
+    confirmSubjectBooking: string;
+    confirmSubjectPreorder: string;
+    confirmSubjectBoth: string;
+    qrVerifyPrompt: string;
+  };
+  formOptions: {
+    therapistAny: string;
+    therapistFemale: string;
+    therapistMale: string;
+    pressureGentle: string;
+    pressureMedium: string;
+    pressureFirm: string;
+    receiptEnglish: string;
+    receiptVatVi: string;
+    receiptDigital: string;
+    noSlotsOnDate: string;
+    bookedSuffix: string;
+    guestsWord: string;
+    bookingTypeService: string;
+    bookingTypePreorder: string;
+  };
+  chatExtra: {
+    pausedWithBrand: string;
+    retry: string;
+    errInvalidCode: string;
+    errPhoneMismatch: string;
+    errRecordNotFound: string;
+    errVerifyFailed: string;
+    errLoadHistory: string;
+    errStartSession: string;
+    errSendMessage: string;
+    errNotifyStaff: string;
+    attachmentHelper: string;
+  };
+  scheduling: {
+    fulfillmentPickup: string;
+    fulfillmentLocal: string;
+    fulfillmentNationwide: string;
+    helperPreorder: string;
+    helperGlobalSourcing: string;
+    helperClosedDay: string;
+    helperOpenService: string;
+    earliestTag: string;
   };
   footer: {
     partnerDisclosure: string;
@@ -377,6 +449,77 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
       thankYouPending: 'Thank you! Your review has been sent for brand verification.',
       ownerReplyLabel: 'Response from team',
       noReviewsYet: 'Verified guest reviews will appear here.',
+    },
+    storefront: {
+      spaTreatmentMenuHeading: 'Spa & Treatment Menu',
+      rosieTreatmentMenuHeading: 'Rosie Wellness Spa Menu',
+      rosieDefaultAddress: '01 An Thuong 1, My An, Ngu Hanh Son, Da Nang',
+      treatmentsZeroDepositSuffix: 'treatments · Zero online deposit',
+      preorderCatalogHeading: 'Curated Pre-Order Selection',
+      preorderItemsSuffix: 'items · COD / Counter Pickup · 0₫ Deposit',
+      addToPreorder: 'Add to Pre-Order',
+      partnerOriginLabel: 'Partner Origin',
+      verifiedCuratorBadge: 'Verified Curator & Authorized Sales Agent',
+      refShort: 'Ref',
+      linkShort: 'Link',
+      phoneLabel: 'Phone',
+      emailLabel: 'Email',
+      howToPreorderTitle: 'How Pre-Ordering Works',
+      preorderStep1Title: '1. Select Curated Goods',
+      preorderStep1Desc: 'Pick your preferred items, pack sizes, or options and add them to your pre-order.',
+      preorderStep2Title: '2. Choose Delivery or Pickup',
+      preorderStep2Desc: 'Select counter pickup, local delivery (within 30km), or nationwide shipping with clear lead times.',
+      preorderStep3Title: '3. Instant HVS Code & Pay COD',
+      preorderStep3Desc: 'Receive an instant HVS-XXXXXX code with 0₫ upfront deposit and pay directly upon delivery or pickup.',
+      defaultFaqLocationQ: 'Where is {brand} located and what are your hours?',
+      defaultFaqLocationA: '{brand} is located at {location}. Operating hours: {hours}.',
+      defaultFaqConfirmQ: 'How is my {subject} confirmed?',
+      defaultFaqConfirmA:
+        'Every request generates an instant HVS-XXXXXX reference with 0₫ online deposit. Our team reconfirms directly via your chosen WhatsApp, Email, or Phone channel.',
+      confirmSubjectBooking: 'booking',
+      confirmSubjectPreorder: 'pre-order',
+      confirmSubjectBoth: 'booking or pre-order',
+      qrVerifyPrompt: 'Show this HVS-XXXXXX code at reception or upon delivery for instant verification.',
+    },
+    formOptions: {
+      therapistAny: 'Any Available Therapist',
+      therapistFemale: 'Female Therapist Preferred',
+      therapistMale: 'Male Therapist Preferred',
+      pressureGentle: 'Gentle / Soft',
+      pressureMedium: 'Medium / Balanced',
+      pressureFirm: 'Firm / Deep Tissue',
+      receiptEnglish: 'English Receipt',
+      receiptVatVi: 'Vietnamese VAT Invoice',
+      receiptDigital: 'Digital Receipt Only',
+      noSlotsOnDate: 'No available time slots on this date',
+      bookedSuffix: '(Booked)',
+      guestsWord: 'Guests',
+      bookingTypeService: 'Service',
+      bookingTypePreorder: 'Pre-Order',
+    },
+    chatExtra: {
+      pausedWithBrand: 'Connected with {brand} staff — AI assistant paused',
+      retry: 'Retry',
+      errInvalidCode: 'Please enter a 6-digit reference code like HVS-849201.',
+      errPhoneMismatch: 'Verification failed: the last 4 digits of your phone number do not match.',
+      errRecordNotFound: 'No verified record found for code {code}.',
+      errVerifyFailed: 'Could not verify {code}. Please check and try again.',
+      errLoadHistory: 'Could not load chat history. Tap Retry to reconnect.',
+      errStartSession: 'Could not start live chat. Tap Retry to try again.',
+      errSendMessage: 'Message failed to send. Tap Retry.',
+      errNotifyStaff: 'Could not notify staff right now. Please tap Retry.',
+      attachmentHelper: 'Attach Photo or Receipt (R2)',
+    },
+    scheduling: {
+      fulfillmentPickup: 'Counter Pickup',
+      fulfillmentLocal: 'Local Delivery ({min}–{max} days)',
+      fulfillmentNationwide: 'Nationwide Delivery ({min}–{max} days)',
+      helperPreorder: 'Fulfillment: {mode} • Earliest dispatch: {date}',
+      helperGlobalSourcing:
+        '⏳ Includes custom / global sourcing item — 10+ days lead time (Earliest: {date})',
+      helperClosedDay: 'Closed on {date}. Please choose another open date.',
+      helperOpenService: 'Open {hours} • Minimum {mins} min advance booking.',
+      earliestTag: '(Earliest)',
     },
     footer: {
       partnerDisclosure:
@@ -605,6 +748,77 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
       ownerReplyLabel: 'Phản hồi từ cửa hàng',
       noReviewsYet: 'Các đánh giá đã xác minh sẽ hiển thị tại đây.',
     },
+    storefront: {
+      spaTreatmentMenuHeading: 'Bảng Giá & Liệu Trình Spa',
+      rosieTreatmentMenuHeading: 'Menu Liệu Trình Rosie Wellness Spa',
+      rosieDefaultAddress: '01 An Thượng 1, Mỹ An, Ngũ Hành Sơn, Đà Nẵng',
+      treatmentsZeroDepositSuffix: 'liệu trình · 0₫ đặt cọc online',
+      preorderCatalogHeading: 'Danh Mục Sản Phẩm Đặt Trước',
+      preorderItemsSuffix: 'sản phẩm · Giao COD / Nhận tại quầy · 0₫ cọc',
+      addToPreorder: 'Thêm vào đơn đặt trước',
+      partnerOriginLabel: 'Nguồn gốc đối tác',
+      verifiedCuratorBadge: 'Người Tuyển Chọn & Đại Lý Ủy Quyền Chính Thức',
+      refShort: 'Mã',
+      linkShort: 'Link',
+      phoneLabel: 'Điện thoại',
+      emailLabel: 'Email',
+      howToPreorderTitle: 'Quy Trình Đặt Trước Sản Phẩm',
+      preorderStep1Title: '1. Chọn sản phẩm tuyển chọn',
+      preorderStep1Desc: 'Chọn mặt hàng, quy cách hoặc khối lượng phù hợp rồi thêm vào đơn đặt trước.',
+      preorderStep2Title: '2. Chọn hình thức giao / nhận',
+      preorderStep2Desc: 'Chọn nhận tại quầy, giao nội thành (dưới 30km) hoặc giao toàn quốc với thời gian dự kiến rõ ràng.',
+      preorderStep3Title: '3. Nhận mã HVS & thanh toán COD',
+      preorderStep3Desc: 'Nhận ngay mã HVS-XXXXXX với 0₫ đặt cọc online và thanh toán trực tiếp khi nhận hàng.',
+      defaultFaqLocationQ: 'Địa chỉ và giờ mở cửa của {brand} là gì?',
+      defaultFaqLocationA: '{brand} tọa lạc tại {location}. Giờ mở cửa: {hours}.',
+      defaultFaqConfirmQ: '{subject} của tôi được xác nhận như thế nào?',
+      defaultFaqConfirmA:
+        'Mọi yêu cầu đều được cấp ngay mã tham chiếu HVS-XXXXXX với 0₫ đặt cọc online. Nhân viên sẽ trực tiếp xác nhận qua WhatsApp, Email hoặc Điện thoại bạn đã chọn.',
+      confirmSubjectBooking: 'Lịch hẹn',
+      confirmSubjectPreorder: 'Đơn đặt trước',
+      confirmSubjectBoth: 'Lịch hẹn / Đơn đặt trước',
+      qrVerifyPrompt: 'Xuất trình mã HVS-XXXXXX này tại quầy lễ tân hoặc khi nhận hàng để đối chiếu nhanh.',
+    },
+    formOptions: {
+      therapistAny: 'Nhân viên bất kỳ',
+      therapistFemale: 'Ưu tiên nhân viên nữ',
+      therapistMale: 'Ưu tiên nhân viên nam',
+      pressureGentle: 'Nhẹ nhàng',
+      pressureMedium: 'Vừa phải',
+      pressureFirm: 'Mạnh / Ấn huyệt sâu',
+      receiptEnglish: 'Hóa đơn tiếng Anh',
+      receiptVatVi: 'Hóa đơn VAT Việt Nam',
+      receiptDigital: 'Chỉ nhận biên nhận điện tử',
+      noSlotsOnDate: 'Không còn khung giờ trống vào ngày này',
+      bookedSuffix: '(Đã kín)',
+      guestsWord: 'Khách',
+      bookingTypeService: 'Dịch vụ',
+      bookingTypePreorder: 'Đặt trước',
+    },
+    chatExtra: {
+      pausedWithBrand: 'Đang kết nối với nhân viên {brand} — Trợ lý AI tạm dừng',
+      retry: 'Thử lại',
+      errInvalidCode: 'Vui lòng nhập mã đặt chỗ 6 chữ số dạng HVS-849201.',
+      errPhoneMismatch: 'Xác minh thất bại: 4 số cuối điện thoại không trùng khớp.',
+      errRecordNotFound: 'Không tìm thấy đơn hàng xác minh cho mã {code}.',
+      errVerifyFailed: 'Không thể kiểm tra mã {code}. Vui lòng thử lại.',
+      errLoadHistory: 'Không thể tải lịch sử trò chuyện. Nhấn Thử lại.',
+      errStartSession: 'Không thể bắt đầu cuộc trò chuyện. Nhấn Thử lại.',
+      errSendMessage: 'Gửi tin nhắn thất bại. Nhấn Thử lại.',
+      errNotifyStaff: 'Hiện không thể thông báo nhân viên. Vui lòng nhấn Thử lại.',
+      attachmentHelper: 'Đính kèm ảnh hoặc biên lai (R2)',
+    },
+    scheduling: {
+      fulfillmentPickup: 'Nhận tại quầy',
+      fulfillmentLocal: 'Giao nội thành ({min}–{max} ngày)',
+      fulfillmentNationwide: 'Giao toàn quốc ({min}–{max} ngày)',
+      helperPreorder: 'Hình thức: {mode} • Giao sớm nhất: {date}',
+      helperGlobalSourcing:
+        '⏳ Có sản phẩm chuẩn bị dài ngày / đặt quốc tế — từ 10+ ngày (Sớm nhất: {date})',
+      helperClosedDay: 'Nghỉ ngày {date}. Vui lòng chọn ngày mở cửa khác.',
+      helperOpenService: 'Mở cửa {hours} • Đặt trước tối thiểu {mins} phút.',
+      earliestTag: '(Sớm nhất)',
+    },
     footer: {
       partnerDisclosure:
         'Trang Đối Tác Chính Thức trên HVSlot. Mọi dịch vụ, lịch hẹn và lô hàng được kiểm tra và thực hiện trực tiếp bởi đơn vị kinh doanh nêu trên.',
@@ -829,6 +1043,77 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
       ownerReplyLabel: '매장 답변',
       noReviewsYet: '인증된 고객 후기가 여기에 표시됩니다.',
     },
+    storefront: {
+      spaTreatmentMenuHeading: '스파 & 트리트먼트 메뉴',
+      rosieTreatmentMenuHeading: '로지 웰니스 스파 메뉴',
+      rosieDefaultAddress: '01 An Thuong 1, My An, Ngu Hanh Son, Da Nang',
+      treatmentsZeroDepositSuffix: '코스 · 온라인 보증금 0원',
+      preorderCatalogHeading: '엄선 사전주문 카탈로그',
+      preorderItemsSuffix: '품목 · 착불(COD) / 픽업 · 선금 0원',
+      addToPreorder: '사전주문 담기',
+      partnerOriginLabel: '파트너 원산지',
+      verifiedCuratorBadge: '공식 큐레이터 · 공인 판매 대리점',
+      refShort: '코드',
+      linkShort: '링크',
+      phoneLabel: '전화번호',
+      emailLabel: '이메일',
+      howToPreorderTitle: '사전주문 이용 방법',
+      preorderStep1Title: '1. 엄선 상품 선택',
+      preorderStep1Desc: '원하시는 상품과 용량·옵션을 선택하여 사전주문 목록에 담으세요.',
+      preorderStep2Title: '2. 수령 방법 선택',
+      preorderStep2Desc: '매장 픽업, 30km 이내 근거리 배송 또는 전국 배송을 예상 일정과 함께 선택하세요.',
+      preorderStep3Title: '3. HVS 코드 발급 & 착불 결제',
+      preorderStep3Desc: '온라인 선금 없이 HVS-XXXXXX 코드를 즉시 발급받고 수령 시 직접 결제하세요.',
+      defaultFaqLocationQ: '{brand}의 위치와 영업시간은 어떻게 되나요?',
+      defaultFaqLocationA: '{brand}의 위치는 {location}입니다. 영업시간: {hours}.',
+      defaultFaqConfirmQ: '{subject} 확정은 어떻게 진행되나요?',
+      defaultFaqConfirmA:
+        '모든 요청은 온라인 선금 없이 즉시 HVS-XXXXXX 참조 코드가 발급됩니다. 선택하신 WhatsApp, 이메일 또는 전화로 담당 직원이 직접 확정 안내드립니다.',
+      confirmSubjectBooking: '예약',
+      confirmSubjectPreorder: '사전주문',
+      confirmSubjectBoth: '예약 및 사전주문',
+      qrVerifyPrompt: '방문 접수 또는 배송 수령 시 이 HVS-XXXXXX 코드를 제시해 주세요.',
+    },
+    formOptions: {
+      therapistAny: '담당자 무관',
+      therapistFemale: '여성 테라피스트 희망',
+      therapistMale: '남성 테라피스트 희망',
+      pressureGentle: '약하게 (부드럽게)',
+      pressureMedium: '보통 (균형 있게)',
+      pressureFirm: '강하게 (딥티슈)',
+      receiptEnglish: '영문 영수증',
+      receiptVatVi: '베트남 VAT 세금계산서',
+      receiptDigital: '디지털 영수증만 받기',
+      noSlotsOnDate: '선택하신 날짜에 가능한 시간대가 없습니다',
+      bookedSuffix: '(마감)',
+      guestsWord: '명',
+      bookingTypeService: '서비스',
+      bookingTypePreorder: '사전주문',
+    },
+    chatExtra: {
+      pausedWithBrand: '{brand} 직원 연결됨 — AI 어시스턴트 일시 중지',
+      retry: '다시 시도',
+      errInvalidCode: 'HVS-849201 형식의 6자리 예약 코드를 입력해 주세요.',
+      errPhoneMismatch: '인증 실패: 전화번호 뒤 4자리가 일치하지 않습니다.',
+      errRecordNotFound: '{code}에 해당하는 인증된 예약 기록을 찾을 수 없습니다.',
+      errVerifyFailed: '{code} 조회에 실패했습니다. 다시 확인해 주세요.',
+      errLoadHistory: '채팅 내역을 불러오지 못했습니다. 다시 시도를 눌러주세요.',
+      errStartSession: '실시간 채팅을 시작할 수 없습니다. 다시 시도를 눌러주세요.',
+      errSendMessage: '메시지 전송에 실패했습니다. 다시 시도를 눌러주세요.',
+      errNotifyStaff: '지금은 직원에게 알림을 보낼 수 없습니다. 다시 시도를 눌러주세요.',
+      attachmentHelper: '사진 또는 영수증 첨부 (R2)',
+    },
+    scheduling: {
+      fulfillmentPickup: '매장 픽업',
+      fulfillmentLocal: '근거리 배송 ({min}~{max}일)',
+      fulfillmentNationwide: '전국 배송 ({min}~{max}일)',
+      helperPreorder: '수령 방식: {mode} • 최단 출고일: {date}',
+      helperGlobalSourcing:
+        '⏳ 맞춤 준비/해외 소싱 상품 포함 — 10일 이상 소요 (최단: {date})',
+      helperClosedDay: '{date}은 휴무일입니다. 다른 영업일을 선택해 주세요.',
+      helperOpenService: '영업시간 {hours} • 방문 최소 {mins}분 전 예약 가능.',
+      earliestTag: '(최단)',
+    },
     footer: {
       partnerDisclosure:
         'HVSlot 공식 파트너 페이지입니다. 모든 서비스, 예약 및 상품 공급은 표기된 사업체가 직접 책임지고 제공합니다.',
@@ -1051,6 +1336,77 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
       ownerReplyLabel: '店舗からの返信',
       noReviewsYet: '認証済みの口コミがここに表示されます。',
     },
+    storefront: {
+      spaTreatmentMenuHeading: 'スパ・トリートメントメニュー',
+      rosieTreatmentMenuHeading: 'ロージー・ウェルネススパ メニュー',
+      rosieDefaultAddress: '01 An Thuong 1, My An, Ngu Hanh Son, Da Nang',
+      treatmentsZeroDepositSuffix: 'コース · 事前デポジット不要',
+      preorderCatalogHeading: '厳選・事前注文カタログ',
+      preorderItemsSuffix: '点 · 代金引換 / 店頭受取 · 前払い0円',
+      addToPreorder: '事前注文に追加',
+      partnerOriginLabel: '提携パートナー産地',
+      verifiedCuratorBadge: '公式キュレーター・認定販売代理',
+      refShort: '品番',
+      linkShort: 'リンク',
+      phoneLabel: '電話番号',
+      emailLabel: 'メール',
+      howToPreorderTitle: '事前注文の流れ',
+      preorderStep1Title: '1. 厳選アイテムを選択',
+      preorderStep1Desc: 'お好みの商品とサイズ・仕様を選んでカートに追加します。',
+      preorderStep2Title: '2. お受け取り方法を選択',
+      preorderStep2Desc: '店頭受取、30km圏内配送、または全国配送を配送目安付きで選択できます。',
+      preorderStep3Title: '3. HVSコード発行＆代金引換',
+      preorderStep3Desc: '前払い不要でHVS-XXXXXXコードを即時発行。お受け取り時にお支払いください。',
+      defaultFaqLocationQ: '{brand}の所在地と営業時間を教えてください。',
+      defaultFaqLocationA: '{brand}の所在地は{location}です。営業時間：{hours}。',
+      defaultFaqConfirmQ: '{subject}はどのように確定されますか？',
+      defaultFaqConfirmA:
+        'すべてのリクエストに前払い不要でHVS-XXXXXX参照コードが即時発行されます。ご指定のWhatsApp・メール・お電話にて担当スタッフが直接確定案内いたします。',
+      confirmSubjectBooking: 'ご予約',
+      confirmSubjectPreorder: '事前注文',
+      confirmSubjectBoth: 'ご予約・事前注文',
+      qrVerifyPrompt: 'ご来店時の受付または配送時に、このHVS-XXXXXXコードをご提示ください。',
+    },
+    formOptions: {
+      therapistAny: '担当者指定なし',
+      therapistFemale: '女性セラピスト希望',
+      therapistMale: '男性セラピスト希望',
+      pressureGentle: '弱め（ソフト）',
+      pressureMedium: '標準（ミディアム）',
+      pressureFirm: '強め（しっかり）',
+      receiptEnglish: '英語レシート',
+      receiptVatVi: 'ベトナムVAT領収書',
+      receiptDigital: 'デジタル領収書のみ',
+      noSlotsOnDate: 'この日に予約可能な時間枠はありません',
+      bookedSuffix: '(満席)',
+      guestsWord: '名様',
+      bookingTypeService: 'サービス',
+      bookingTypePreorder: '事前注文',
+    },
+    chatExtra: {
+      pausedWithBrand: '{brand} スタッフと接続中 — AIアシスタント一時停止',
+      retry: '再試行',
+      errInvalidCode: 'HVS-849201のような6桁の予約コードをご入力ください。',
+      errPhoneMismatch: '認証エラー：電話番号の下4桁が一致しません。',
+      errRecordNotFound: 'コード {code} の認証済み記録が見つかりません。',
+      errVerifyFailed: '{code} を確認できませんでした。',
+      errLoadHistory: 'チャット履歴を読み込めませんでした。再試行をタップしてください。',
+      errStartSession: 'チャットを開始できませんでした。再試行をタップしてください。',
+      errSendMessage: 'メッセージを送信できませんでした。再試行をタップしてください。',
+      errNotifyStaff: '現在スタッフに通知できませんでした。再試行をタップしてください。',
+      attachmentHelper: '写真・レシート添付 (R2)',
+    },
+    scheduling: {
+      fulfillmentPickup: '店頭受取',
+      fulfillmentLocal: '近距離配送（{min}〜{max}日）',
+      fulfillmentNationwide: '全国配送（{min}〜{max}日）',
+      helperPreorder: 'お渡し方法：{mode} • 最短発送予定：{date}',
+      helperGlobalSourcing:
+        '⏳ 特注・海外取り寄せ商品を含みます — 10日以上かかります（最短：{date}）',
+      helperClosedDay: '{date}は休業日です。別の日付をお選びください。',
+      helperOpenService: '営業時間 {hours} • ご来店{mins}分前までにご予約ください。',
+      earliestTag: '(最短)',
+    },
     footer: {
       partnerDisclosure:
         'HVSlot 公式認定ページです。掲載サービス・予約枠・商品は記載の事業者が直接管理および提供いたします。',
@@ -1106,55 +1462,171 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
   },
 };
 
+export function getLocalizedText(
+  obj: Record<string, unknown> | null | undefined,
+  field: string,
+  lang: LangCode
+): string {
+  if (!obj) return '';
+  if (lang === 'en') {
+    const val = obj[field];
+    return typeof val === 'string' ? val : '';
+  }
+  const i18nMap = obj.i18n as Record<string, Record<string, unknown> | undefined> | undefined;
+  const localized = i18nMap?.[lang]?.[field];
+  if (typeof localized === 'string' && localized.trim()) {
+    return localized.trim();
+  }
+  if (lang === 'vi') {
+    const legacyVi = obj[`${field}_vi`];
+    if (typeof legacyVi === 'string' && legacyVi.trim()) {
+      return legacyVi.trim();
+    }
+  }
+  const fallback = obj[field];
+  return typeof fallback === 'string' ? fallback : '';
+}
+
 export function getLocalizedItemText(
   item: Pick<
     BrandServiceItem | BrandProductItem,
     'name' | 'subtitle' | 'description' | 'highlights' | 'name_vi' | 'description_vi' | 'i18n'
-  >,
+  > & {
+    category?: string;
+    badge?: string;
+    spec1Label?: string;
+    spec1Opts?: string[];
+    spec2Label?: string;
+    spec2Opts?: Array<{ label: string }>;
+    variants?: Array<{ label: string }>;
+  },
   lang: LangCode
 ): {
   name: string;
+  category?: string;
   subtitle?: string;
   description: string;
   highlights: string[];
+  badge?: string;
+  variantLabels?: string[];
+  spec1Label?: string;
+  spec1Opts?: string[];
+  spec2Label?: string;
+  spec2Opts?: string[];
 } {
-  const custom = item.i18n?.[lang];
+  const custom = lang === 'en' ? undefined : item.i18n?.[lang];
   const viName = lang === 'vi' ? item.name_vi : undefined;
   const viDesc = lang === 'vi' ? item.description_vi : undefined;
   return {
     name: custom?.name?.trim() || viName?.trim() || item.name,
+    category: custom?.category?.trim() || item.category,
     subtitle: custom?.subtitle?.trim() || item.subtitle,
     description: custom?.description?.trim() || viDesc?.trim() || item.description,
     highlights:
       custom?.highlights && custom.highlights.length > 0
         ? custom.highlights
         : item.highlights || [],
+    badge: custom?.badge?.trim() || item.badge,
+    variantLabels:
+      custom?.variantLabels && custom.variantLabels.length > 0
+        ? custom.variantLabels
+        : undefined,
+    spec1Label: custom?.spec1Label?.trim() || item.spec1Label,
+    spec1Opts:
+      custom?.spec1Opts && custom.spec1Opts.length > 0 ? custom.spec1Opts : undefined,
+    spec2Label: custom?.spec2Label?.trim() || item.spec2Label,
+    spec2Opts:
+      custom?.spec2Opts && custom.spec2Opts.length > 0 ? custom.spec2Opts : undefined,
   };
 }
 
 export function getLocalizedBusinessInfoText(
   info: BrandBusinessInfo,
-  lang: LangCode
+  lang: LangCode,
+  topLevelI18n?: Partial<Record<LangCode, LocalizedBrandProfileText>>
 ): {
   tagline: string;
+  description?: string;
   hours: string;
+  highlightBadge?: string;
   shippingPolicyNote?: string;
+  thankYouNote?: string;
+  trustPillars: string[];
+  howToSteps: string[];
   faqs: BrandFaqItem[];
 } {
-  const custom = info.i18n?.[lang];
-  const faqsCustom = info.faqs_i18n?.[lang];
+  const custom =
+    lang === 'en'
+      ? undefined
+      : {
+          ...(topLevelI18n?.[lang] || {}),
+          ...(info.i18n?.[lang] || {}),
+        };
+  const faqsCustom =
+    lang === 'en'
+      ? undefined
+      : info.faqs_i18n?.[lang] && info.faqs_i18n[lang]!.length > 0
+        ? info.faqs_i18n[lang]
+        : custom?.faqs;
+
   return {
     tagline:
       custom?.tagline?.trim() ||
       (lang === 'vi' && info.tagline_vi?.trim() ? info.tagline_vi : info.tagline),
+    description: custom?.description?.trim() || info.description,
     hours:
       custom?.hours?.trim() ||
       (lang === 'vi' && info.hours_vi?.trim() ? info.hours_vi : info.hours),
+    highlightBadge: custom?.highlightBadge?.trim() || info.highlightBadge,
     shippingPolicyNote:
       custom?.shippingPolicyNote?.trim() ||
       (lang === 'vi' && info.shippingPolicyNote_vi?.trim()
         ? info.shippingPolicyNote_vi
         : info.shippingPolicyNote),
+    thankYouNote: custom?.thankYouNote?.trim() || info.thankYouNote,
+    trustPillars:
+      custom?.trustPillars && custom.trustPillars.length > 0
+        ? custom.trustPillars
+        : info.trustPillars || [],
+    howToSteps:
+      custom?.howToSteps && custom.howToSteps.length > 0
+        ? custom.howToSteps
+        : info.howToSteps || [],
     faqs: faqsCustom && faqsCustom.length > 0 ? faqsCustom : info.faqs || [],
   };
+}
+
+export function getLocalizedUpdateText(
+  post: Pick<BrandUpdatePost, 'title' | 'summary' | 'body' | 'ctaLabel' | 'i18n'>,
+  lang: LangCode
+): {
+  title: string;
+  summary: string;
+  body: string;
+  ctaLabel: string;
+} {
+  const custom = lang === 'en' ? undefined : post.i18n?.[lang];
+  return {
+    title: custom?.title?.trim() || post.title,
+    summary: custom?.summary?.trim() || post.summary,
+    body: custom?.body?.trim() || post.body,
+    ctaLabel: custom?.ctaLabel?.trim() || post.ctaLabel,
+  };
+}
+
+export function getLocalizedReconfirmLabel(
+  channel: ReconfirmChannel | undefined,
+  t: StorefrontCopy
+): string {
+  switch (channel) {
+    case 'whatsapp_call':
+      return t.booking.channelWaCall;
+    case 'email':
+      return t.booking.channelEmail;
+    case 'phone_call':
+      return t.booking.channelPhoneCall;
+    case 'whatsapp_text':
+    default:
+      return t.booking.channelWaText;
+  }
 }

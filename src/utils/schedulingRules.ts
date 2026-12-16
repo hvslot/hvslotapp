@@ -1,4 +1,5 @@
-import type { BrandProductItem, BookingIntentMode, BookingCartItem } from '../types/hvslot';
+import type { BrandProductItem, BookingIntentMode, BookingCartItem, LangCode } from '../types/hvslot';
+import { STOREFRONT_TRANSLATIONS } from '../i18n/translations';
 
 export interface DayOpeningHours {
   isOpen: boolean;
@@ -135,8 +136,10 @@ export function calculateScheduleOptions(params: {
   cartItems?: BookingCartItem[];
   selectedDate?: string;
   urgentOverride?: boolean;
+  lang?: LangCode;
 }): ScheduleCalculationResult {
   const cfg = getEffectiveSchedulingConfig(params.config);
+  const tr = STOREFRONT_TRANSLATIONS[params.lang || 'en'].scheduling;
   const now = new Date();
   const todayStr = formatDateString(now);
 
@@ -152,99 +155,135 @@ export function calculateScheduleOptions(params: {
     const method = params.fulfillmentMethod || 'Store Pickup';
     if (method.includes('Pickup')) {
       minDays = Math.max(0, maxCartLead);
-      deliveryModeLabel = 'Store Pickup';
+      deliveryModeLabel = tr.fulfillmentPickup;
     } else if (method.includes('30km') || method.includes('Local')) {
       const baseLocal = Math.max(cfg.preorderLeadTimes.local30kmMinDays, maxCartLead);
-      minDays = hasGlobal ? Math.max(baseLocal, cfg.preorderLeadTimes.globalSourcingMinDays) : baseLocal;
-      deliveryModeLabel = `Local Delivery (${cfg.preorderLeadTimes.local30kmMinDays}–${cfg.preorderLeadTimes.local30kmMaxDays} days)`;
+      minDays = hasGlobal
+        ? Math.max(baseLocal, cfg.preorderLeadTimes.globalSourcingMinDays)
+        : baseLocal;
+      deliveryModeLabel = tr.fulfillmentLocal
+        .replace('{min}', String(cfg.preorderLeadTimes.local30kmMinDays))
+        .replace('{max}', String(cfg.preorderLeadTimes.local30kmMaxDays));
     } else {
       const baseOther = Math.max(cfg.preorderLeadTimes.otherCityMinDays, maxCartLead);
-      minDays = hasGlobal ? Math.max(baseOther, cfg.preorderLeadTimes.globalSourcingMinDays) : baseOther;
-      deliveryModeLabel = `Nationwide Shipping (${cfg.preorderLeadTimes.otherCityMinDays}–${cfg.preorderLeadTimes.otherCityMaxDays} days)`;
+      minDays = hasGlobal
+        ? Math.max(baseOther, cfg.preorderLeadTimes.globalSourcingMinDays)
+        : baseOther;
+      deliveryModeLabel = tr.fulfillmentNationwide
+        .replace('{min}', String(cfg.preorderLeadTimes.otherCityMinDays))
+        .replace('{max}', String(cfg.preorderLeadTimes.otherCityMaxDays));
     }
   } else {
-    // Service Booking
-    minDays = 0; // can be today if time allows
+    minDays = 0;
   }
 
-  const earliestDateObj = new Date(now.getTime());
-  earliestDateObj.setDate(earliestDateObj.getDate() + minDays);
-  const earliestDateStr = formatDateString(earliestDateObj);
+  const buildSlotsForDate = (targetDate: string) => {
+    const dayKey = getDayOfWeekKey(targetDate);
+    const dayHours = cfg.weeklyHours[dayKey] || {
+      isOpen: true,
+      openTime: '09:00',
+      closeTime: '21:00',
+    };
+    const isClosed = !dayHours.isOpen || cfg.closedDates.includes(targetDate);
+    const slots: TimeSlotOption[] = [];
+    let earliestFound = false;
 
-  const selectedDate = params.selectedDate && params.selectedDate >= earliestDateStr ? params.selectedDate : earliestDateStr;
+    if (!isClosed) {
+      const [openH, openM] = dayHours.openTime.split(':').map(Number);
+      const [closeH, closeM] = dayHours.closeTime.split(':').map(Number);
 
-  const dayKey = getDayOfWeekKey(selectedDate);
-  const dayHours = cfg.weeklyHours[dayKey] || { isOpen: true, openTime: '09:00', closeTime: '21:00' };
-  const isClosed = !dayHours.isOpen || cfg.closedDates.includes(selectedDate);
+      const openMinutes = openH * 60 + openM;
+      const closeLimitMinutes =
+        closeH * 60 + closeM - (isPreorder ? 0 : cfg.lastBookingBufferMinutes);
 
-  // Generate 24h slots between openTime and closeTime
-  const slots: TimeSlotOption[] = [];
-  let earliestFound = false;
+      const currentMinutesNow = now.getHours() * 60 + now.getMinutes();
+      const serviceMinLeadMins = cfg.serviceMinLeadMinutes;
 
-  if (!isClosed) {
-    const [openH, openM] = dayHours.openTime.split(':').map(Number);
-    const [closeH, closeM] = dayHours.closeTime.split(':').map(Number);
+      for (let m = openMinutes; m <= closeLimitMinutes; m += cfg.slotIntervalMinutes) {
+        const hh = Math.floor(m / 60);
+        const mm = m % 60;
+        const timeStr = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 
-    const openMinutes = openH * 60 + openM;
-    const closeLimitMinutes = closeH * 60 + closeM - (isPreorder ? 0 : cfg.lastBookingBufferMinutes);
-
-    const currentMinutesNow = now.getHours() * 60 + now.getMinutes();
-    const serviceMinLeadMins = cfg.serviceMinLeadMinutes;
-
-    for (let m = openMinutes; m <= closeLimitMinutes; m += cfg.slotIntervalMinutes) {
-      const hh = Math.floor(m / 60);
-      const mm = m % 60;
-      const timeStr = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
-
-      let isDisabled = false;
-      if (!params.urgentOverride) {
-        if (selectedDate === todayStr) {
+        let isDisabled = false;
+        if (!params.urgentOverride && targetDate === todayStr) {
           if (isPreorder) {
             const pickupBufferMins = cfg.preorderLeadTimes.pickupMinHours * 60;
             if (m < currentMinutesNow + pickupBufferMins) {
               isDisabled = true;
             }
-          } else {
-            if (m < currentMinutesNow + serviceMinLeadMins) {
-              isDisabled = true;
-            }
+          } else if (m < currentMinutesNow + serviceMinLeadMins) {
+            isDisabled = true;
           }
         }
-      }
 
-      let isEarliest = false;
-      if (!isDisabled && !earliestFound) {
-        isEarliest = true;
-        earliestFound = true;
-      }
+        let isEarliest = false;
+        if (!isDisabled && !earliestFound) {
+          isEarliest = true;
+          earliestFound = true;
+        }
 
-      slots.push({
-        timeStr,
-        label: isEarliest ? `${timeStr} (Earliest)` : timeStr,
-        isEarliest,
-        disabled: isDisabled,
-      });
+        slots.push({
+          timeStr,
+          label: isEarliest ? `${timeStr} ${tr.earliestTag}` : timeStr,
+          isEarliest,
+          disabled: isDisabled,
+        });
+      }
+    }
+
+    return {
+      dayHours,
+      isClosed,
+      available: slots.filter((s) => !s.disabled),
+    };
+  };
+
+  // Find earliest date with at least 1 valid slot (look ahead up to 14 days)
+  const baseDateObj = new Date(now.getTime());
+  baseDateObj.setDate(baseDateObj.getDate() + minDays);
+  let earliestDateStr = formatDateString(baseDateObj);
+
+  if (!params.urgentOverride) {
+    for (let offset = 0; offset < 14; offset++) {
+      const candidateObj = new Date(baseDateObj.getTime());
+      candidateObj.setDate(candidateObj.getDate() + offset);
+      const candidateStr = formatDateString(candidateObj);
+      const probe = buildSlotsForDate(candidateStr);
+      if (!probe.isClosed && probe.available.length > 0) {
+        earliestDateStr = candidateStr;
+        break;
+      }
     }
   }
 
-  // Build Helper Text
+  const selectedDate =
+    params.selectedDate && params.selectedDate >= earliestDateStr
+      ? params.selectedDate
+      : earliestDateStr;
+
+  const { dayHours, isClosed, available } = buildSlotsForDate(selectedDate);
+
+  // Build localized Helper Text
   let helperText = '';
   if (isPreorder) {
-    helperText = `Fulfillment: ${deliveryModeLabel} • Earliest dispatch: ${earliestDateStr}`;
-    if (hasGlobal) {
-      helperText = `⏳ Includes custom-prepared / globally sourced item — allow 10+ days (Earliest: ${earliestDateStr})`;
-    }
+    helperText = hasGlobal
+      ? tr.helperGlobalSourcing.replace('{date}', earliestDateStr)
+      : tr.helperPreorder
+          .replace('{mode}', deliveryModeLabel)
+          .replace('{date}', earliestDateStr);
   } else {
     const openClose = `${dayHours.openTime}–${dayHours.closeTime}`;
     helperText = isClosed
-      ? `Closed on ${selectedDate}. Please select another date.`
-      : `Open ${openClose} • Please book at least ${cfg.serviceMinLeadMinutes} mins before arrival.`;
+      ? tr.helperClosedDay.replace('{date}', selectedDate)
+      : tr.helperOpenService
+          .replace('{hours}', openClose)
+          .replace('{mins}', String(cfg.serviceMinLeadMinutes));
   }
 
   return {
     earliestDate: earliestDateStr,
     minLeadDays: minDays,
-    availableTimeSlots: slots.filter((s) => !s.disabled),
+    availableTimeSlots: available,
     helperText,
     isClosedDay: isClosed,
     requiresGlobalLeadWarning: hasGlobal,
