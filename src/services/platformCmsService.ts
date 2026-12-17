@@ -289,6 +289,9 @@ export async function fetchPublishedPlatformPostBySlug(
  * Root Admin read: fetch all platformPosts (published + drafts).
  */
 export async function fetchAllPlatformPostsForAdmin(): Promise<PlatformPost[]> {
+  if (typeof auth.authStateReady === 'function') {
+    await auth.authStateReady();
+  }
   assertRootAdminWrite();
   try {
     const q = query(collection(db, PLATFORM_POSTS_COLLECTION), limit(100));

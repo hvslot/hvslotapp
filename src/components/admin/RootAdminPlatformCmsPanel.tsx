@@ -219,9 +219,20 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
         setSiteConfig(createEmptySiteConfig());
       }
     } catch (err) {
+      let friendly = err instanceof Error ? err.message : 'Failed to load HVSlot.com CMS data.';
+      if (friendly.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(friendly) as { error?: string; path?: string };
+          if (parsed.error) {
+            friendly = parsed.path ? `${parsed.error} (${parsed.path})` : parsed.error;
+          }
+        } catch {
+          // keep original message
+        }
+      }
       setStatusMessage({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to load HVSlot.com CMS data.',
+        text: friendly,
       });
     } finally {
       setLoading(false);

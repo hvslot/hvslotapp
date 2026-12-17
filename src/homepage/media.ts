@@ -1,11 +1,16 @@
+import heroSpaDanangImg from '../assets/images/hvslot_hero_spa_danang_1797464624558.jpg';
+import showcaseSpaImg from '../assets/images/hvslot_showcase_spa_1797464627218.jpg';
+import showcaseSalonImg from '../assets/images/hvslot_showcase_salon_1797464626203.jpg';
+import showcaseDiningImg from '../assets/images/hvslot_showcase_dining_1797464627453.jpg';
+
 /**
  * Generated editorial hospitality assets for HVSlot public marketing pages.
  */
 export const HOMEPAGE_IMAGES = {
-  hero: '/src/assets/images/hvslot_hero_spa_danang_1797464624558.jpg',
-  spa: '/src/assets/images/hvslot_showcase_spa_1797464627218.jpg',
-  salon: '/src/assets/images/hvslot_showcase_salon_1797464626203.jpg',
-  dining: '/src/assets/images/hvslot_showcase_dining_1797464627453.jpg',
+  hero: heroSpaDanangImg,
+  spa: showcaseSpaImg,
+  salon: showcaseSalonImg,
+  dining: showcaseDiningImg,
 } as const;
 
 export const HVSLOT_LINKS = {

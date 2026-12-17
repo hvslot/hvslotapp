@@ -1,5 +1,10 @@
 import { sanitizeBrandSlug } from '../utils/resolveBrand';
 import { getDefaultBookingRules, getRosieBookingRules } from '../utils/i18nData';
+import rosieHeroImg from '../assets/images/rosie_spa_hero_1797164821647.jpg';
+import rosieHeadSpaImg from '../assets/images/rosie_head_spa_1797164822005.jpg';
+import henryCoffeeImg from '../assets/images/henry_coffee_bag_1797164820947.jpg';
+import henryRibeyeImg from '../assets/images/henry_ribeye_cut_1797164820945.jpg';
+import henryPantryImg from '../assets/images/henry_pantry_box_1797164821456.jpg';
 import type {
   BrandDocument,
   BrandUpdatePost,
@@ -90,11 +95,11 @@ export const HVSLOT_THEME_TOKENS = {
   slateHex: '#6E737B',
 } as const;
 
-export const ROSIE_HERO_IMAGE = '/src/assets/images/rosie_spa_hero_1797164821647.jpg';
-export const ROSIE_HEAD_SPA_IMAGE = '/src/assets/images/rosie_head_spa_1797164822005.jpg';
-export const HENRY_COFFEE_IMAGE = '/src/assets/images/henry_coffee_bag_1797164820947.jpg';
-export const HENRY_RIBEYE_IMAGE = '/src/assets/images/henry_ribeye_cut_1797164820945.jpg';
-export const HENRY_PANTRY_IMAGE = '/src/assets/images/henry_pantry_box_1797164821456.jpg';
+export const ROSIE_HERO_IMAGE = rosieHeroImg;
+export const ROSIE_HEAD_SPA_IMAGE = rosieHeadSpaImg;
+export const HENRY_COFFEE_IMAGE = henryCoffeeImg;
+export const HENRY_RIBEYE_IMAGE = henryRibeyeImg;
+export const HENRY_PANTRY_IMAGE = henryPantryImg;
 
 export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
   brandSlug: 'rosiewellnessspa',
