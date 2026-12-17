@@ -20,9 +20,13 @@ import { useLanguage } from '../../i18n/LanguageContext';
 import { getLocalizedItemText, getLocalizedReconfirmLabel } from '../../i18n/translations';
 import { BookingCalendarActions } from '../BookingCalendarActions';
 import {
+  buildBookingReconfirmQrUrl,
+  buildBrandReviewUrl,
+  buildDefaultThankYouNote,
   buildGuestBookingSummaryText,
   buildTelUrl,
   buildWhatsAppReconfirmUrl,
+  isPreorderBookingContext,
   reconfirmChannelToLegacy,
 } from '../../services/bookingService';
 import { getBrandModeCapabilities } from '../../services/catalogService';
@@ -647,11 +651,14 @@ export function FourBlockBookingForm({
           refCode: code,
           brandSlug: brandDoc.brandSlug,
           ownerUid: brandDoc.ownerUid,
+          brandName: brandDoc.businessName,
           guestUid: undefined,
           firstName: cleanFirstName,
           lastName: cleanLastName || undefined,
           guestName: fullGuestName,
           contact: formattedPhone,
+          phone: formattedPhone,
+          guestContact: formattedPhone,
           countryCode,
           guestEmail: cleanEmail || undefined,
           channel: reconfirmChannelToLegacy(reconfirmChannel),
@@ -670,6 +677,10 @@ export function FourBlockBookingForm({
           total: t.common.freeInquiry,
           status: 'lead',
           visits: 1,
+          thankYouNote: buildDefaultThankYouNote(
+            brandDoc.businessName,
+            isPreorderBookingContext({ pageType: brandDoc.pageType, mode: 'inquiry' })
+          ),
           staffNote: inquiryMessage.trim() || guestNote.trim() || 'Direct storefront inquiry.',
           unreadForStaff: true,
           messages:
@@ -714,12 +725,15 @@ export function FourBlockBookingForm({
           code,
           refCode: code,
           brandSlug: brandDoc.brandSlug,
+          brandName: brandDoc.businessName,
           ownerUid: brandDoc.ownerUid,
           guestUid: undefined,
           firstName: cleanFirstName,
           lastName: cleanLastName || undefined,
           guestName: fullGuestName,
           contact: formattedPhone,
+          phone: formattedPhone,
+          guestContact: formattedPhone,
           countryCode,
           guestEmail: cleanEmail || undefined,
           channel: reconfirmChannelToLegacy(reconfirmChannel),
@@ -753,6 +767,14 @@ export function FourBlockBookingForm({
           balanceNote: isPreorderMode ? 'COD / Pay upon confirmation' : undefined,
           status: 'Pending',
           visits: 1,
+          thankYouNote: buildDefaultThankYouNote(
+            brandDoc.businessName,
+            isPreorderBookingContext({
+              pageType: brandDoc.pageType,
+              mode: isPreorderMode ? 'preorder' : 'booking',
+              type: isPreorderMode ? 'Pre-Order' : 'Service',
+            })
+          ),
           staffNote:
             prefsParts.join(' · ') ||
             (isPreorderMode ? `${fulfillmentLabel} pre-order.` : 'Zero-deposit direct booking.'),
@@ -790,7 +812,16 @@ export function FourBlockBookingForm({
     );
     const waCallUrl = waDigits ? `https://wa.me/${waDigits}` : waTextUrl;
     const telUrl = buildTelUrl(brandDoc.businessInfo.phone || brandDoc.businessInfo.whatsapp);
-    const reviewQrUrl = `https://${brandDoc.brandSlug}.hvslot.com/reviews/${confirmedReceipt.code.toLowerCase()}`;
+    const isPreorderReceipt = isPreorderBookingContext({
+      pageType: brandDoc.pageType,
+      mode: confirmedReceipt.mode,
+      type: confirmedReceipt.type,
+    });
+    const trackQrUrl = buildBookingReconfirmQrUrl(brandDoc.brandSlug, confirmedReceipt.code);
+    const reviewLinkUrl = buildBrandReviewUrl(brandDoc.brandSlug, confirmedReceipt.code);
+    const receiptThankYouText = isPreorderReceipt
+      ? confirmedReceipt.thankYouNote || buildDefaultThankYouNote(brandDoc.businessName, true)
+      : confirmedReceipt.thankYouNote || rulesCopy.thankYouNote;
 
     const handleCopy = async () => {
       try {
@@ -824,7 +855,7 @@ export function FourBlockBookingForm({
         <div className="flex flex-col min-[380px]:flex-row items-center gap-3.5 rounded-xl bg-cream/75 border border-champagne/30 p-3">
           <div className="p-2 bg-white rounded-xl border border-champagne/35 shrink-0">
             <QRCodeSVG
-              value={reviewQrUrl}
+              value={trackQrUrl}
               size={96}
               fgColor="#4A3525"
               bgColor="#FFFFFF"
@@ -835,18 +866,38 @@ export function FourBlockBookingForm({
             <div className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-champagne">
               <QrCode className="w-3.5 h-3.5 shrink-0" />
               <span>
-                {lang === 'vi'
-                  ? 'Mã QR Xác Thực & Đánh Giá'
-                  : lang === 'ko'
-                    ? '체크인 & 리뷰 인증 QR'
-                    : lang === 'ja'
-                      ? '受付・レビュー認証QR'
-                      : 'Check-In & Review QR'}
+                {isPreorderReceipt
+                  ? lang === 'vi'
+                    ? 'Mã QR Theo Dõi Pre-Order & Đánh Giá'
+                    : 'Pre-Order Tracking QR & Review Link'
+                  : lang === 'vi'
+                    ? 'Mã QR Xác Thực & Đánh Giá'
+                    : lang === 'ko'
+                      ? '체크인 & 리뷰 인증 QR'
+                      : lang === 'ja'
+                        ? '受付・レビュー認証QR'
+                        : 'Check-In & Review QR'}
               </span>
             </div>
             <p className="text-xs text-espresso leading-relaxed">
-              {rulesCopy.thankYouNote}
+              {receiptThankYouText}
             </p>
+            <div className="pt-1 space-y-0.5 text-[11px] text-slate break-all">
+              <div>
+                <span className="font-semibold text-espresso">
+                  {isPreorderReceipt ? 'Track Pre-Order:' : 'Track:'}
+                </span>{' '}
+                <a href={trackQrUrl} className="underline hover:text-espresso">
+                  {trackQrUrl}
+                </a>
+              </div>
+              <div>
+                <span className="font-semibold text-espresso">Review:</span>{' '}
+                <a href={reviewLinkUrl} className="underline hover:text-espresso">
+                  {reviewLinkUrl}
+                </a>
+              </div>
+            </div>
           </div>
         </div>
 

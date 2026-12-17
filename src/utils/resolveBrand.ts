@@ -38,7 +38,11 @@ export function extractReviewRefCodeFromPath(pathRaw: string): string | undefine
   const cleanPath = (pathRaw || '').trim().replace(/^\/+|\/+$/g, '');
   const parts = cleanPath.split('/').filter(Boolean);
   if (parts.length >= 2 && parts[0].toLowerCase() === 'reviews') {
-    const rawCode = decodeURIComponent(parts[1] || '').trim().toUpperCase();
+    const rawCode = decodeURIComponent(parts[1] || '')
+      .replace(/[\u2010-\u2015\u2212]/g, '-')
+      .replace(/\s+/g, '')
+      .trim()
+      .toUpperCase();
     if (/^HVS-\d{6}$/.test(rawCode)) return rawCode;
     if (/^\d{6}$/.test(rawCode)) return `HVS-${rawCode}`;
   }

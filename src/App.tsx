@@ -128,7 +128,11 @@ import type {
 import { applyPortalNoIndexSeo, applyPublicBrandSeo } from './utils/seo';
 
 function normalizeUrlBookingCode(raw: string | null): string {
-  const clean = (raw || '').trim().toUpperCase();
+  const clean = (raw || '')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/\s+/g, '')
+    .trim()
+    .toUpperCase();
   if (/^[0-9]{6}$/.test(clean)) return `HVS-${clean}`;
   if (/^HVS-[0-9]{6}$/.test(clean)) return clean;
   return '';
@@ -797,6 +801,10 @@ export default function App() {
     url.searchParams.set('previewHost', `${clean}.hvslot.com`);
     url.searchParams.delete('previewPath');
     url.searchParams.delete('brand');
+    url.searchParams.delete('review');
+    if (url.pathname.toLowerCase().startsWith('/reviews/')) {
+      url.pathname = '/';
+    }
     if (extraParams?.mode) url.searchParams.set('mode', extraParams.mode);
     else url.searchParams.delete('mode');
     if (extraParams?.code) url.searchParams.set('code', extraParams.code);
@@ -1127,9 +1135,19 @@ export default function App() {
           ? 'Website Inquiry Form'
           : record.source || 'Direct Web';
 
+    const resolvedBrandName =
+      cur.brandDocuments?.[normalizedSlug]?.businessName ||
+      ownerProfile.brandDocument?.businessName ||
+      ownerProfile.businessName ||
+      normalizedSlug;
+    const rawPhoneContact = (record.phone || record.guestContact || record.contact || '').trim();
     const enrichedRecord: BookingRecord = {
       ...record,
       brandSlug: normalizedSlug,
+      brandName: record.brandName || resolvedBrandName,
+      contact: record.contact || rawPhoneContact,
+      phone: rawPhoneContact,
+      guestContact: rawPhoneContact,
       mode: resolvedMode,
       customerKey,
       visits: Math.max(record.visits || 1, existingForGuest.length + 1),
@@ -2108,11 +2126,16 @@ export default function App() {
         return <PendingSetupScreen brandDoc={publicBrandDoc} />;
       }
 
-      if (hostContext.mode === 'brand' && hostContext.reviewRefCode) {
+      const activePassRefCode =
+        (hostContext.mode === 'brand' ? hostContext.reviewRefCode : '') ||
+        urlParamsState.lookupCode ||
+        urlParamsState.reviewCode;
+
+      if (activePassRefCode) {
         return (
           <PublicReviewVerificationPage
             brandDoc={publicBrandDoc}
-            refCode={hostContext.reviewRefCode}
+            refCode={activePassRefCode}
             reviewMode={publicBrandDoc.reviewMode ?? db.reviewMode}
             gmapsUrl={publicBrandDoc.googleMapsReviewUrl ?? db.gmapsUrl}
             localBookings={db.bookings.filter((b) => b.brandSlug === publicBrandDoc.brandSlug)}

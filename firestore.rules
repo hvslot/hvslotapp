@@ -445,7 +445,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'code', 'refCode', 'brandSlug', 'brandName', 'ownerUid', 'guestUid', 'guestSessionUid',
-          'firstName', 'lastName', 'guestName', 'contact', 'countryCode', 'guestEmail', 'countryGroup',
+          'firstName', 'lastName', 'guestName', 'contact', 'phone', 'guestContact', 'countryCode', 'guestEmail', 'countryGroup',
           'channel', 'reconfirmChannel', 'source', 'sourceCode', 'mode',
           'type', 'item', 'items', 'estimatedTotal', 'productRefCode', 'options',
           'guestCount', 'preferences', 'datetime', 'arrivalDate', 'arrivalTime',
@@ -468,6 +468,8 @@ service cloud.firestore {
         && (!('lastName' in data) || (data.lastName is string && data.lastName.size() <= 80))
         && data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 100
         && data.contact is string && data.contact.size() >= 1 && data.contact.size() <= 80
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 80))
+        && (!('guestContact' in data) || (data.guestContact is string && data.guestContact.size() <= 80))
         && (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 16))
         && (!('guestEmail' in data) || (data.guestEmail is string && data.guestEmail.size() <= 160))
         && (!('countryGroup' in data) || (data.countryGroup is string && data.countryGroup.size() <= 60))

@@ -399,7 +399,11 @@ export function ManualBookingModal({
       setPreferences(editingBooking.preferences || '');
       setStaffNote(editingBooking.staffNote || '');
       setThankYouNote(
-        editingBooking.thankYouNote || buildDefaultThankYouNote(activeBusiness.businessName)
+        editingBooking.thankYouNote ||
+          buildDefaultThankYouNote(
+            activeBusiness.businessName,
+            activeBrandDoc.pageType === 'preorder' || editingBooking.mode === 'preorder' || !isSvc
+          )
       );
       setStatus(editingBooking.status || 'Pending');
 
@@ -479,7 +483,12 @@ export function ManualBookingModal({
     setReconfirmChannel('whatsapp_text');
     setPreferences('');
     setStaffNote('');
-    setThankYouNote(buildDefaultThankYouNote(initialDoc.businessName));
+    setThankYouNote(
+      buildDefaultThankYouNote(
+        initialDoc.businessName,
+        initialDoc.pageType === 'preorder' || initMode === 'preorder'
+      )
+    );
     setStatus('Pending');
 
     const firstRow = createDefaultRowForCatalog(initMode, initialDoc);
@@ -519,7 +528,12 @@ export function ManualBookingModal({
     if (isEdit) return;
     const firstRow = createDefaultRowForCatalog(resolvedMode, doc);
     setLineItems([firstRow]);
-    setThankYouNote(buildDefaultThankYouNote(doc.businessName));
+    setThankYouNote(
+      buildDefaultThankYouNote(
+        doc.businessName,
+        doc.pageType === 'preorder' || resolvedMode === 'preorder'
+      )
+    );
     if (firstRow.durationMins) setDurationMins(firstRow.durationMins);
     if (resolvedMode === 'preorder') {
       setProductRefCode(firstRow.refCode || '');
@@ -784,7 +798,12 @@ export function ManualBookingModal({
             : '',
         preferences: preferences.trim(),
         staffNote: staffNote.trim(),
-        thankYouNote: thankYouNote.trim() || buildDefaultThankYouNote(activeBrandDoc.businessName),
+        thankYouNote:
+          thankYouNote.trim() ||
+          buildDefaultThankYouNote(
+            activeBrandDoc.businessName,
+            activeBrandDoc.pageType === 'preorder' || recordMode === 'preorder'
+          ),
         customerKey,
         status,
       };
@@ -863,7 +882,12 @@ export function ManualBookingModal({
       assignedStaff: assignedStaff.trim() || undefined,
       assignedStationOrTable:
         recordMode === 'booking' ? therapistOrRoom.trim() || undefined : undefined,
-      thankYouNote: thankYouNote.trim() || buildDefaultThankYouNote(activeBrandDoc.businessName),
+      thankYouNote:
+        thankYouNote.trim() ||
+        buildDefaultThankYouNote(
+          activeBrandDoc.businessName,
+          activeBrandDoc.pageType === 'preorder' || recordMode === 'preorder'
+        ),
       archived: false,
       customerKey,
       createdByEmail: currentUserEmail || undefined,
@@ -1864,7 +1888,9 @@ export function ManualBookingModal({
             {!isStaffEditing && (
               <div>
                 <label className="text-xs font-bold text-espresso block mb-1">
-                  Thank You Note for Reservation (Shown on QR Booking Details Card)
+                  {activeBrandDoc.pageType === 'preorder' || recordMode === 'preorder'
+                    ? 'Thank You Note for Pre-Order (Shown on Pre-Order Tracking QR Card)'
+                    : 'Thank You Note for Reservation (Shown on QR Booking Details Card)'}
                 </label>
                 <textarea
                   rows={2}

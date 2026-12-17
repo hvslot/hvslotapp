@@ -16,8 +16,13 @@ import {
 import {
   buildDefaultThankYouNote,
   formatVndAmount,
+  isPreorderBookingContext,
   isServiceBookingRecord,
+  normalizePhoneLast4,
+  normalizeRefCode,
   splitBookingDateTime,
+  trackOrderByCodeAndPhone,
+  type VerifiedTrackedOrder,
 } from '../services/bookingService';
 import type {
   BookingRecord,
@@ -26,35 +31,7 @@ import type {
   ReviewMode,
 } from '../types/hvslot';
 
-interface VerifiedBookingPayload {
-  code: string;
-  brandSlug: string;
-  mode: BookingRecord['mode'];
-  guestName: string;
-  maskedContact: string;
-  item: string;
-  items?: BookingRecord['items'];
-  datetime: string;
-  arrivalDate?: string;
-  arrivalTime?: string;
-  durationMins?: number;
-  guestCount?: number;
-  options?: string;
-  preferences?: string;
-  seatingArea?: string;
-  therapistOrRoom?: string;
-  treatmentPreference?: string;
-  fulfillmentMethod?: string;
-  unitWeight?: string;
-  productRefCode?: string;
-  source?: string;
-  sourceCode?: string;
-  thankYouNote?: string;
-  total: string;
-  status: BookingRecord['status'];
-  messages: BookingRecord['messages'];
-  attachments?: BookingRecord['attachments'];
-}
+type VerifiedBookingPayload = VerifiedTrackedOrder;
 
 interface PublicReviewVerificationPageProps {
   brandDoc: BrandDocument;
@@ -68,14 +45,6 @@ interface PublicReviewVerificationPageProps {
   onBackToStorefront: () => void;
 }
 
-function maskContact(contact: string): string {
-  const digits = contact.replace(/\D/g, '');
-  if (digits.length >= 4) {
-    return `***-${digits.slice(-4)}`;
-  }
-  return 'Verified Guest';
-}
-
 export function PublicReviewVerificationPage({
   brandDoc,
   refCode,
@@ -87,7 +56,7 @@ export function PublicReviewVerificationPage({
   onSubmitReview,
   onBackToStorefront,
 }: PublicReviewVerificationPageProps) {
-  const normalizedCode = refCode.trim().toUpperCase();
+  const normalizedCode = normalizeRefCode(refCode);
   const brandSlug = brandDoc.brandSlug.trim().toLowerCase();
 
   const [phoneLast4, setPhoneLast4] = useState('');
@@ -105,13 +74,21 @@ export function PublicReviewVerificationPage({
   const [reviewerName, setReviewerName] = useState('');
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
 
+  const isPreorder = isPreorderBookingContext({
+    pageType: brandDoc.pageType,
+    mode: verifiedBooking?.mode,
+    type: verifiedBooking?.type,
+  });
+
   const alreadyReviewed = reviews.some(
-    (r) => r.brandSlug === brandSlug && (r.ref || '').toUpperCase() === normalizedCode
+    (r) =>
+      r.brandSlug === brandSlug &&
+      normalizeRefCode(r.ref || '') === normalizedCode
   );
 
   const handleVerifySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const digits = phoneLast4.replace(/\D/g, '');
+    const digits = normalizePhoneLast4(phoneLast4);
     if (digits.length !== 4) {
       setVerifyError('Please enter the exact last 4 digits of your Phone or WhatsApp number.');
       return;
@@ -121,129 +98,18 @@ export function PublicReviewVerificationPage({
     setVerifying(true);
 
     try {
-      const response = await fetch('/api/track', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          code: normalizedCode,
-          phoneLast4: digits,
-          brandSlug,
-        }),
+      const result = await trackOrderByCodeAndPhone(brandSlug, normalizedCode, digits, {
+        localBookings,
+        brandName: brandDoc.businessName,
+        isPreorder,
       });
 
-      if (response.ok) {
-        const data = (await response.json()) as { ok?: boolean; booking?: VerifiedBookingPayload };
-        if (data.ok && data.booking) {
-          setVerifiedBooking(data.booking);
-          setLocalMessages(data.booking.messages || []);
-          setReviewerName(data.booking.guestName || '');
-          setVerifying(false);
-          return;
-        }
-      }
-
-      if (response.status === 403) {
-        setVerifyError(
-          'Those last 4 digits do not match this reservation. Please check your Phone or WhatsApp number and try again.'
-        );
-        setVerifying(false);
-        return;
-      }
-
-      // Fallback to local state lookup (e.g. local preview or newly created offline seed)
-      const localMatch = localBookings.find(
-        (b) => b.code.toUpperCase() === normalizedCode && b.brandSlug === brandSlug
-      );
-      if (localMatch) {
-        const storedDigits = (localMatch.contact || '').replace(/\D/g, '');
-        if (storedDigits.length >= 4 && storedDigits.slice(-4) === digits) {
-          const safePayload: VerifiedBookingPayload = {
-            code: localMatch.code,
-            brandSlug: localMatch.brandSlug,
-            mode: localMatch.mode,
-            guestName: localMatch.guestName.split(' ')[0] || 'Guest',
-            maskedContact: maskContact(localMatch.contact),
-            item: localMatch.item,
-            items: localMatch.items,
-            datetime: localMatch.datetime,
-            arrivalDate: localMatch.arrivalDate,
-            arrivalTime: localMatch.arrivalTime,
-            durationMins: localMatch.durationMins,
-            guestCount: localMatch.guestCount,
-            options: localMatch.options,
-            preferences: localMatch.preferences,
-            seatingArea: localMatch.seatingArea,
-            therapistOrRoom: localMatch.therapistOrRoom || localMatch.assignedStationOrTable,
-            treatmentPreference: localMatch.treatmentPreference,
-            fulfillmentMethod: localMatch.fulfillmentMethod,
-            unitWeight: localMatch.unitWeight,
-            productRefCode: localMatch.productRefCode,
-            source: localMatch.source,
-            sourceCode: localMatch.sourceCode,
-            thankYouNote: localMatch.thankYouNote,
-            total: localMatch.total,
-            status: localMatch.status,
-            messages: localMatch.messages || [],
-            attachments: localMatch.attachments,
-          };
-          setVerifiedBooking(safePayload);
-          setLocalMessages(safePayload.messages);
-          setReviewerName(safePayload.guestName);
-          setVerifying(false);
-          return;
-        }
-        setVerifyError(
-          'Those last 4 digits do not match this reservation. Please double-check and try again.'
-        );
-        setVerifying(false);
-        return;
-      }
-
-      setVerifyError(
-        `We couldn't find reservation ${normalizedCode} under ${brandDoc.businessName}. Please check the code or contact our team.`
-      );
-    } catch {
-      // Network offline fallback
-      const localMatch = localBookings.find(
-        (b) => b.code.toUpperCase() === normalizedCode && b.brandSlug === brandSlug
-      );
-      if (localMatch && (localMatch.contact || '').replace(/\D/g, '').slice(-4) === digits) {
-        const safePayload: VerifiedBookingPayload = {
-          code: localMatch.code,
-          brandSlug: localMatch.brandSlug,
-          mode: localMatch.mode,
-          guestName: localMatch.guestName.split(' ')[0] || 'Guest',
-          maskedContact: maskContact(localMatch.contact),
-          item: localMatch.item,
-          items: localMatch.items,
-          datetime: localMatch.datetime,
-          arrivalDate: localMatch.arrivalDate,
-          arrivalTime: localMatch.arrivalTime,
-          durationMins: localMatch.durationMins,
-          guestCount: localMatch.guestCount,
-          options: localMatch.options,
-          preferences: localMatch.preferences,
-          seatingArea: localMatch.seatingArea,
-          therapistOrRoom: localMatch.therapistOrRoom || localMatch.assignedStationOrTable,
-          treatmentPreference: localMatch.treatmentPreference,
-          fulfillmentMethod: localMatch.fulfillmentMethod,
-          unitWeight: localMatch.unitWeight,
-          productRefCode: localMatch.productRefCode,
-          source: localMatch.source,
-          sourceCode: localMatch.sourceCode,
-          thankYouNote: localMatch.thankYouNote,
-          total: localMatch.total,
-          status: localMatch.status,
-          messages: localMatch.messages || [],
-          attachments: localMatch.attachments,
-        };
-        setVerifiedBooking(safePayload);
-        setLocalMessages(safePayload.messages);
-        setReviewerName(safePayload.guestName);
+      if (result.ok) {
+        setVerifiedBooking(result.booking);
+        setLocalMessages(result.booking.messages || []);
+        setReviewerName(result.booking.guestName || result.booking.guestFirstName || '');
       } else {
-        setVerifyError(
-          'Could not verify right now. Please check your last 4 phone digits and try again.'
-        );
+        setVerifyError(result.error);
       }
     } finally {
       setVerifying(false);
@@ -280,7 +146,7 @@ export function PublicReviewVerificationPage({
     setReviewText('');
   };
 
-  const genericThankYou = buildDefaultThankYouNote(brandDoc.businessName);
+  const genericThankYou = buildDefaultThankYouNote(brandDoc.businessName, isPreorder);
 
   return (
     <div className="min-h-screen bg-[#FAF8F5] text-[#2E1F14] flex flex-col">
@@ -315,7 +181,7 @@ export function PublicReviewVerificationPage({
             className="px-3 h-9 rounded-xl bg-[#FAF8F5] border border-[#E2C98F] hover:border-[#C89D44] text-xs font-bold text-[#2E1F14] inline-flex items-center gap-1.5 shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5 text-[#C89D44]" />
-            <span>Storefront</span>
+            <span>Back to Storefront</span>
           </button>
         </div>
       </header>
@@ -326,7 +192,9 @@ export function PublicReviewVerificationPage({
         <section className="bg-white rounded-3xl border-2 border-[#E2C98F] p-5 sm:p-6 shadow-xs text-center space-y-3">
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F6EBD2] border border-[#E2C98F] text-[11px] font-bold text-[#2E1F14]">
             <ShieldCheck className="w-3.5 h-3.5 text-[#C89D44]" />
-            <span>Verified HVSlot Reservation Pass</span>
+            <span>
+              {isPreorder ? 'Verified HVSlot Pre-Order Pass' : 'Verified HVSlot Reservation Pass'}
+            </span>
           </div>
 
           <div className="font-mono text-2xl sm:text-3xl font-extrabold tracking-tight text-[#2E1F14]">
@@ -352,7 +220,9 @@ export function PublicReviewVerificationPage({
                 <p className="text-xs text-slate mt-0.5 leading-relaxed">
                   To protect your personal contact details, enter the{' '}
                   <strong className="text-[#2E1F14]">last 4 digits of your Phone / WhatsApp</strong>{' '}
-                  used on this booking to unlock reservation details or leave a verified review.
+                  {isPreorder
+                    ? 'used on this pre-order to unlock pre-order details or leave a verified review.'
+                    : 'used on this booking to unlock reservation details or leave a verified review.'}
                 </p>
               </div>
             </div>
@@ -394,7 +264,11 @@ export function PublicReviewVerificationPage({
                 disabled={verifying || phoneLast4.length !== 4}
                 className="w-full h-12 rounded-xl bg-[#FFD166] hover:brightness-95 text-[#2E1F14] font-extrabold text-sm transition disabled:opacity-50"
               >
-                {verifying ? 'Verifying...' : 'Unlock My Reservation & Review'}
+                {verifying
+                  ? 'Verifying...'
+                  : isPreorder
+                    ? 'Unlock My Pre-Order & Review'
+                    : 'Unlock My Reservation & Review'}
               </button>
             </form>
           </section>
@@ -642,7 +516,11 @@ export function PublicReviewVerificationPage({
             <section className="bg-white rounded-3xl border border-[#E2C98F] p-5 space-y-3 shadow-xs">
               <div className="text-xs font-extrabold text-[#2E1F14] inline-flex items-center gap-1.5">
                 <MessageCircle className="w-4 h-4 text-[#C89D44]" />
-                <span>Direct Reservation Messages ({localMessages.length})</span>
+                <span>
+                  {isPreorder
+                    ? `Direct Pre-Order Messages (${localMessages.length})`
+                    : `Direct Reservation Messages (${localMessages.length})`}
+                </span>
               </div>
 
               {localMessages.length > 0 && (

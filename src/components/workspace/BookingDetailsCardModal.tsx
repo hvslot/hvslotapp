@@ -38,18 +38,21 @@ import {
   deriveFulfillmentBadge,
   evaluateAttendanceReportingWindow,
   formatVndAmount,
+  isPreorderBookingContext,
   isServiceBookingRecord,
   splitBookingDateTime,
 } from '../../services/bookingService';
 import type {
   BookingRecord,
   BookingStatus,
+  BrandDocument,
   BrandTeamRole,
 } from '../../types/hvslot';
 
 interface BookingDetailsCardModalProps {
   booking: BookingRecord;
   brandName: string;
+  brandPageType?: BrandDocument['pageType'];
   actorRole: BrandTeamRole | 'platform_admin';
   actorEmail: string;
   actorName: string;
@@ -96,6 +99,7 @@ const PREORDER_STATUSES: BookingStatus[] = [
 export function BookingDetailsCardModal({
   booking,
   brandName,
+  brandPageType,
   actorRole,
   actorEmail,
   actorName,
@@ -109,7 +113,12 @@ export function BookingDetailsCardModal({
   onOpenCustomerProfile,
   onOpenBrandWorkspace,
 }: BookingDetailsCardModalProps) {
-  const isService = isServiceBookingRecord(booking);
+  const isPreorder = isPreorderBookingContext({
+    pageType: brandPageType,
+    mode: booking.mode,
+    type: booking.type,
+  });
+  const isService = !isPreorder && isServiceBookingRecord(booking);
   const isRootAdmin = actorRole === 'platform_admin';
   const canArchiveOrCancel = actorRole !== 'staff';
   const canDeleteRecord = isRootAdmin && Boolean(onDeleteBooking);
@@ -146,12 +155,13 @@ export function BookingDetailsCardModal({
   const reconfirmQrUrl = buildBookingReconfirmQrUrl(booking.brandSlug, booking.code);
   const reviewUrl = buildBrandReviewUrl(booking.brandSlug, booking.code);
   const thankYouNote =
-    booking.thankYouNote?.trim() || buildDefaultThankYouNote(brandName);
+    booking.thankYouNote?.trim() || buildDefaultThankYouNote(brandName, isPreorder);
 
   const shareText = buildBookingCardShareText({
     businessName: brandName,
     brandSlug: booking.brandSlug,
     booking,
+    pageType: brandPageType,
   });
 
   const baseStatusList = isService ? SERVICE_STATUSES : PREORDER_STATUSES;
@@ -447,13 +457,15 @@ export function BookingDetailsCardModal({
               </div>
               <div className="space-y-1 max-w-sm">
                 <div className="text-[11px] font-bold text-[#2E1F14]">
-                  Scan QR to reconfirm or track booking
+                  {isPreorder
+                    ? 'Scan QR to track your pre-order'
+                    : 'Scan QR to reconfirm or track booking'}
                 </div>
                 <div className="font-mono text-[11px] font-bold text-[#C89D44] break-all">
                   {reconfirmQrUrl}
                 </div>
                 <div className="text-[11px] text-slate pt-0.5">
-                  Review link:{' '}
+                  {isPreorder ? 'Review:' : 'Review link:'}{' '}
                   <span className="font-mono font-semibold text-[#2E1F14] break-all">
                     {reviewUrl}
                   </span>
@@ -591,12 +603,12 @@ export function BookingDetailsCardModal({
               {copiedCard ? (
                 <>
                   <Check className="w-3.5 h-3.5 text-[#C89D44]" />
-                  <span>Booking Card Copied!</span>
+                  <span>{isPreorder ? 'Pre-Order Card Copied!' : 'Booking Card Copied!'}</span>
                 </>
               ) : (
                 <>
                   <Copy className="w-3.5 h-3.5 text-[#C89D44]" />
-                  <span>Copy Booking Card</span>
+                  <span>{isPreorder ? 'Copy Pre-Order Card' : 'Copy Booking Card'}</span>
                 </>
               )}
             </button>
@@ -1010,12 +1022,16 @@ export function BookingDetailsCardModal({
 
             <div className="flex-1 min-w-0 text-center sm:text-left space-y-2">
               <div className="text-xs font-extrabold text-[#2E1F14]">
-                Reconfirm Booking QR &amp; Direct Review Link
+                {isPreorder
+                  ? 'Pre-Order Tracking QR & Review Link'
+                  : 'Reconfirm Booking QR & Direct Review Link'}
               </div>
 
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5">
-                  <span className="text-[10px] font-bold uppercase text-slate">QR Booking Link:</span>
+                  <span className="text-[10px] font-bold uppercase text-slate">
+                    {isPreorder ? 'Track Pre-Order:' : 'QR Booking Link:'}
+                  </span>
                   <a
                     href={reconfirmQrUrl}
                     target="_blank"
@@ -1036,7 +1052,9 @@ export function BookingDetailsCardModal({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5">
-                  <span className="text-[10px] font-bold uppercase text-slate">Review Link:</span>
+                  <span className="text-[10px] font-bold uppercase text-slate">
+                    {isPreorder ? 'Review:' : 'Review Link:'}
+                  </span>
                   <a
                     href={reviewUrl}
                     target="_blank"

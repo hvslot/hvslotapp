@@ -18,6 +18,11 @@ import { getLocalizedReconfirmLabel } from '../../i18n/translations';
 import {
   buildTelUrl,
   buildWhatsAppReconfirmUrl,
+  isPreorderBookingContext,
+  normalizePhoneLast4,
+  normalizeRefCode,
+  trackOrderByCodeAndPhone,
+  type VerifiedTrackedOrder,
 } from '../../services/bookingService';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../../services/firebaseClient';
@@ -50,24 +55,7 @@ interface GuestChatDrawerProps {
   onLookupRemoteCode: (code: string) => Promise<BookingRecord | null>;
 }
 
-interface VerifiedTrackBooking {
-  code: string;
-  brandSlug: string;
-  guestFirstName: string;
-  maskedContact: string;
-  type: 'Service' | 'Pre-Order';
-  item: string;
-  options?: string;
-  total: string;
-  datetime: string;
-  status: string;
-  reconfirmChannel?: ReconfirmChannel;
-  confirmedTimeWindow?: string;
-  assignedStaff?: string;
-  assignedStationOrTable?: string;
-  messages: { sender: 'guest' | 'staff'; text: string; time: string }[];
-  attachments?: MediaAttachment[];
-}
+type VerifiedTrackBooking = VerifiedTrackedOrder;
 
 const DEFAULT_FAQ_CHIPS: Record<LangCode, string[]> = {
   en: ['Prices & services', 'Hours & location', 'Book with zero deposit', 'Talk to staff'],
@@ -82,18 +70,6 @@ const TALK_TO_STAFF_CHIP_SET = new Set([
   '직원 연결하기',
   'スタッフと話す',
 ]);
-
-function maskLocalContact(raw: string): string {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return '****';
-  if (trimmed.includes('@')) {
-    const [local, domain] = trimmed.split('@');
-    return `${(local || '').slice(0, 2)}***@${domain || '***'}`;
-  }
-  const digits = trimmed.replace(/\D/g, '');
-  if (digits.length >= 4) return `***${digits.slice(-4)}`;
-  return '****';
-}
 
 export function GuestChatDrawer({
   open,
@@ -139,7 +115,7 @@ export function GuestChatDrawer({
 
   useEffect(() => {
     if (initialBookingCode) {
-      setLookupInput(initialBookingCode);
+      setLookupInput(normalizeRefCode(initialBookingCode));
       setVerifiedBooking(null);
       setLookupError('');
     }
@@ -399,9 +375,8 @@ export function GuestChatDrawer({
 
   const handleSearchBooking = async (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = lookupInput.trim().toUpperCase();
-    const normalized = /^[0-9]{6}$/.test(clean) ? `HVS-${clean}` : clean;
-    const digits4 = phoneLast4Input.replace(/\D/g, '').slice(-4);
+    const normalized = normalizeRefCode(lookupInput);
+    const digits4 = normalizePhoneLast4(phoneLast4Input);
 
     if (!/^HVS-[0-9]{6}$/.test(normalized)) {
       setLookupError(t.chatExtra.errInvalidCode);
@@ -415,93 +390,22 @@ export function GuestChatDrawer({
     setLookupError('');
     setLookupBusy(true);
     try {
-      const res = await fetch('/api/track', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          code: normalized,
-          phoneLast4: digits4,
-          brandSlug: brandDoc.brandSlug,
-        }),
-      });
-
-      if (res.ok) {
-        const data = (await res.json()) as VerifiedTrackBooking;
-        setVerifiedBooking(data);
-        return;
-      }
-
-      if (res.status === 403) {
-        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-        setVerifiedBooking(null);
-        setLookupError(errBody.error || t.chatExtra.errPhoneMismatch);
-        return;
-      }
-
-      // Fall back to strictly verified local session/demo bookings only if server returns 404 or is unavailable
-      const localMatch = bookings.find(
-        (b) => b.code === normalized && b.brandSlug === brandDoc.brandSlug
-      );
-      if (localMatch) {
-        const storedDigits = (localMatch.contact || '').replace(/\D/g, '');
-        if (storedDigits.length >= 4 && storedDigits.slice(-4) === digits4) {
-          setVerifiedBooking({
-            code: localMatch.code,
-            brandSlug: localMatch.brandSlug,
-            guestFirstName: (localMatch.guestName || 'Guest').trim().split(/\s+/)[0] || 'Guest',
-            maskedContact: maskLocalContact(localMatch.contact),
-            type: localMatch.type,
-            item: localMatch.item,
-            options: localMatch.options,
-            total: localMatch.total,
-            datetime: localMatch.datetime,
-            status: localMatch.status,
-            reconfirmChannel: localMatch.reconfirmChannel,
-            confirmedTimeWindow: localMatch.confirmedTimeWindow,
-            assignedStaff: localMatch.assignedStaff,
-            assignedStationOrTable: localMatch.assignedStationOrTable,
-            messages: localMatch.messages,
-            attachments: localMatch.attachments,
-          });
-          return;
+      const result = await trackOrderByCodeAndPhone(
+        brandDoc.brandSlug,
+        normalized,
+        digits4,
+        {
+          localBookings: bookings,
+          brandName: brandDoc.businessName,
+          isPreorder: isPreorderBookingContext({ pageType: brandDoc.pageType }),
         }
-        setVerifiedBooking(null);
-        setLookupError(t.chatExtra.errPhoneMismatch);
-        return;
-      }
-
-      const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-      setVerifiedBooking(null);
-      setLookupError(errBody.error || t.chatExtra.errRecordNotFound.replace('{code}', normalized));
-    } catch {
-      const localMatch = bookings.find(
-        (b) => b.code === normalized && b.brandSlug === brandDoc.brandSlug
       );
-      if (
-        localMatch &&
-        (localMatch.contact || '').replace(/\D/g, '').slice(-4) === digits4
-      ) {
-        setVerifiedBooking({
-          code: localMatch.code,
-          brandSlug: localMatch.brandSlug,
-          guestFirstName: (localMatch.guestName || 'Guest').trim().split(/\s+/)[0] || 'Guest',
-          maskedContact: maskLocalContact(localMatch.contact),
-          type: localMatch.type,
-          item: localMatch.item,
-          options: localMatch.options,
-          total: localMatch.total,
-          datetime: localMatch.datetime,
-          status: localMatch.status,
-          reconfirmChannel: localMatch.reconfirmChannel,
-          confirmedTimeWindow: localMatch.confirmedTimeWindow,
-          assignedStaff: localMatch.assignedStaff,
-          assignedStationOrTable: localMatch.assignedStationOrTable,
-          messages: localMatch.messages,
-          attachments: localMatch.attachments,
-        });
+
+      if (result.ok) {
+        setVerifiedBooking(result.booking);
       } else {
         setVerifiedBooking(null);
-        setLookupError(t.chatExtra.errVerifyFailed.replace('{code}', normalized));
+        setLookupError(result.error);
       }
     } finally {
       setLookupBusy(false);

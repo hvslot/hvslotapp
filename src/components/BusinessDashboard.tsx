@@ -2293,6 +2293,7 @@ export function BusinessDashboard({
             <BookingDetailsCardModal
               booking={modalBooking}
               brandName={business.businessName}
+              brandPageType={brandDoc?.pageType || business.brandDocument?.pageType}
               actorRole={resolvedRole}
               actorEmail={currentUserEmail}
               actorName={currentUserEmail || business.businessName}

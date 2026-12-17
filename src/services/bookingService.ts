@@ -35,6 +35,32 @@ export function isServiceBookingRecord(booking: Pick<BookingRecord, 'mode' | 'ty
   return booking.type === 'Service';
 }
 
+export function isPreorderBookingContext(params: {
+  pageType?: string;
+  mode?: string;
+  type?: string;
+}): boolean {
+  if (params.pageType === 'preorder' || params.mode === 'preorder') return true;
+  if (!params.mode && params.type === 'Pre-Order') return true;
+  return false;
+}
+
+export function normalizeRefCode(raw: string | null | undefined): string {
+  const cleaned = String(raw || '')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/\s+/g, '')
+    .trim()
+    .toUpperCase();
+  if (/^\d{6}$/.test(cleaned)) return `HVS-${cleaned}`;
+  return cleaned;
+}
+
+export function normalizePhoneLast4(raw: string | null | undefined): string {
+  return String(raw || '')
+    .replace(/\D/g, '')
+    .slice(-4);
+}
+
 export function splitBookingDateTime(datetimeRaw: string): {
   dateLabel: string;
   timeLabel: string;
@@ -314,21 +340,299 @@ export function parseMoneyNumber(raw?: string): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-export function buildDefaultThankYouNote(businessName: string): string {
+export function buildDefaultThankYouNote(
+  businessName: string,
+  isPreorder = false
+): string {
   const cleanName = (businessName || 'our team').trim();
+  if (isPreorder) {
+    return `Thank you for your pre-order with ${cleanName}! We will verify stock with our partner shop and confirm your dispatch or pickup details shortly. Scan the QR code to track your pre-order status.`;
+  }
   return `Thank you for your reservation with ${cleanName}! We look forward to welcoming you. Scan the QR code below to reconfirm or track your reservation.`;
 }
 
 export function buildBookingReconfirmQrUrl(brandSlug: string, bookingCode: string): string {
   const cleanSlug = (brandSlug || '').trim().toLowerCase();
-  const cleanCode = (bookingCode || '').trim().toUpperCase();
+  const cleanCode = normalizeRefCode(bookingCode);
   return `https://${cleanSlug}.hvslot.com/?code=${encodeURIComponent(cleanCode)}`;
 }
 
 export function buildBrandReviewUrl(brandSlug: string, bookingCode: string): string {
   const cleanSlug = (brandSlug || '').trim().toLowerCase();
-  const cleanCode = (bookingCode || '').trim().toUpperCase();
+  const cleanCode = normalizeRefCode(bookingCode);
   return `https://${cleanSlug}.hvslot.com/?review=${encodeURIComponent(cleanCode)}`;
+}
+
+export interface VerifiedTrackedOrder {
+  code: string;
+  refCode: string;
+  brandSlug: string;
+  mode: BookingRecord['mode'];
+  type: 'Service' | 'Pre-Order';
+  guestName: string;
+  guestFirstName: string;
+  maskedContact: string;
+  item: string;
+  items?: BookingRecord['items'];
+  datetime: string;
+  arrivalDate?: string;
+  arrivalTime?: string;
+  durationMins?: number;
+  guestCount?: number;
+  options?: string;
+  preferences?: string;
+  seatingArea?: string;
+  therapistOrRoom?: string;
+  treatmentPreference?: string;
+  fulfillmentMethod?: string;
+  unitWeight?: string;
+  productRefCode?: string;
+  source?: string;
+  sourceCode?: string;
+  thankYouNote?: string;
+  total: string;
+  status: BookingRecord['status'];
+  reconfirmChannel?: ReconfirmChannel;
+  confirmedTimeWindow?: string;
+  assignedStaff?: string;
+  assignedStationOrTable?: string;
+  messages: BookingRecord['messages'];
+  attachments?: BookingRecord['attachments'];
+}
+
+export type TrackOrderResult =
+  | { ok: true; status: number; booking: VerifiedTrackedOrder }
+  | { ok: false; status: number; error: string };
+
+function maskContactDigits(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '****';
+  if (trimmed.includes('@')) {
+    const [local, domain] = trimmed.split('@');
+    return `${(local || '').slice(0, 2)}***@${domain || '***'}`;
+  }
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length >= 4) return `***-${digits.slice(-4)}`;
+  return '****';
+}
+
+function normalizeServerTrackedOrder(
+  raw: Record<string, any>,
+  fallbackBrandSlug: string,
+  fallbackRefCode: string
+): VerifiedTrackedOrder {
+  const code = normalizeRefCode(raw.refCode || raw.code || fallbackRefCode);
+  const firstName =
+    String(raw.guestFirstName || raw.firstName || '').trim() ||
+    String(raw.guestName || 'Guest').trim().split(/\s+/)[0] ||
+    'Guest';
+  const guestName = String(raw.guestName || firstName || 'Guest').trim();
+  const modeRaw = raw.mode as BookingRecord['mode'] | undefined;
+  const typeResolved: 'Service' | 'Pre-Order' =
+    raw.type === 'Pre-Order' || modeRaw === 'preorder' ? 'Pre-Order' : 'Service';
+
+  return {
+    code,
+    refCode: code,
+    brandSlug: String(raw.brandSlug || fallbackBrandSlug).trim().toLowerCase(),
+    mode: modeRaw || (typeResolved === 'Pre-Order' ? 'preorder' : 'booking'),
+    type: typeResolved,
+    guestName,
+    guestFirstName: firstName,
+    maskedContact: String(raw.maskedContact || '****'),
+    item: String(raw.item || ''),
+    items: Array.isArray(raw.items) ? raw.items : undefined,
+    datetime: String(raw.datetime || ''),
+    arrivalDate: raw.arrivalDate ? String(raw.arrivalDate) : undefined,
+    arrivalTime: raw.arrivalTime ? String(raw.arrivalTime) : undefined,
+    durationMins: typeof raw.durationMins === 'number' ? raw.durationMins : undefined,
+    guestCount: typeof raw.guestCount === 'number' ? raw.guestCount : undefined,
+    options: raw.options ? String(raw.options) : undefined,
+    preferences: raw.preferences ? String(raw.preferences) : undefined,
+    seatingArea: raw.seatingArea ? String(raw.seatingArea) : undefined,
+    therapistOrRoom: raw.therapistOrRoom ? String(raw.therapistOrRoom) : undefined,
+    treatmentPreference: raw.treatmentPreference ? String(raw.treatmentPreference) : undefined,
+    fulfillmentMethod: raw.fulfillmentMethod ? String(raw.fulfillmentMethod) : undefined,
+    unitWeight: raw.unitWeight ? String(raw.unitWeight) : undefined,
+    productRefCode: raw.productRefCode ? String(raw.productRefCode) : undefined,
+    source: raw.source ? String(raw.source) : undefined,
+    sourceCode: raw.sourceCode ? String(raw.sourceCode) : undefined,
+    thankYouNote: raw.thankYouNote ? String(raw.thankYouNote) : undefined,
+    total: String(raw.total || ''),
+    status: (raw.status || 'Pending') as BookingRecord['status'],
+    reconfirmChannel: raw.reconfirmChannel as ReconfirmChannel | undefined,
+    confirmedTimeWindow: raw.confirmedTimeWindow ? String(raw.confirmedTimeWindow) : undefined,
+    assignedStaff: raw.assignedStaff ? String(raw.assignedStaff) : undefined,
+    assignedStationOrTable: raw.assignedStationOrTable
+      ? String(raw.assignedStationOrTable)
+      : undefined,
+    messages: Array.isArray(raw.messages) ? raw.messages : [],
+    attachments: Array.isArray(raw.attachments) ? raw.attachments : undefined,
+  };
+}
+
+/**
+ * Shared 2nd-layer privacy verification helper used by BOTH the standalone
+ * Pass & Review screen (?code= / ?review= / /reviews/...) AND the Concierge
+ * "Track HVS-XXXXXX" tab.
+ */
+export async function trackOrderByCodeAndPhone(
+  brandSlug: string,
+  refCode: string,
+  phoneLast4: string,
+  options?: {
+    localBookings?: BookingRecord[];
+    brandName?: string;
+    isPreorder?: boolean;
+  }
+): Promise<TrackOrderResult> {
+  const cleanBrandSlug = String(brandSlug || '').trim().toLowerCase();
+  const cleanRefCode = normalizeRefCode(refCode);
+  const cleanPhoneLast4 = normalizePhoneLast4(phoneLast4);
+
+  if (!/^HVS-\d{6}$/.test(cleanRefCode)) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Please enter a valid reference code (e.g., HVS-123456).',
+    };
+  }
+  if (!/^\d{4}$/.test(cleanPhoneLast4)) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Please enter the exact last 4 digits of your Phone or WhatsApp number.',
+    };
+  }
+
+  const tryLocalFallback = (): TrackOrderResult | null => {
+    const localMatch = (options?.localBookings || []).find(
+      (b) =>
+        normalizeRefCode(b.refCode || b.code) === cleanRefCode &&
+        b.brandSlug.trim().toLowerCase() === cleanBrandSlug
+    );
+    if (!localMatch) return null;
+    const rawContact = localMatch.phone || localMatch.guestContact || localMatch.contact || '';
+    const storedDigits = rawContact.replace(/\D/g, '');
+    if (storedDigits.length >= 4 && storedDigits.slice(-4) === cleanPhoneLast4) {
+      const firstName = (localMatch.guestName || 'Guest').trim().split(/\s+/)[0] || 'Guest';
+      return {
+        ok: true,
+        status: 200,
+        booking: {
+          code: normalizeRefCode(localMatch.code),
+          refCode: normalizeRefCode(localMatch.refCode || localMatch.code),
+          brandSlug: localMatch.brandSlug,
+          mode: localMatch.mode || (localMatch.type === 'Pre-Order' ? 'preorder' : 'booking'),
+          type: localMatch.type,
+          guestName: firstName,
+          guestFirstName: firstName,
+          maskedContact: maskContactDigits(rawContact),
+          item: localMatch.item,
+          items: localMatch.items,
+          datetime: localMatch.datetime,
+          arrivalDate: localMatch.arrivalDate,
+          arrivalTime: localMatch.arrivalTime,
+          durationMins: localMatch.durationMins,
+          guestCount: localMatch.guestCount,
+          options: localMatch.options,
+          preferences: localMatch.preferences,
+          seatingArea: localMatch.seatingArea,
+          therapistOrRoom: localMatch.therapistOrRoom || localMatch.assignedStationOrTable,
+          treatmentPreference: localMatch.treatmentPreference,
+          fulfillmentMethod: localMatch.fulfillmentMethod,
+          unitWeight: localMatch.unitWeight,
+          productRefCode: localMatch.productRefCode,
+          source: localMatch.source,
+          sourceCode: localMatch.sourceCode,
+          thankYouNote: localMatch.thankYouNote,
+          total: localMatch.total,
+          status: localMatch.status,
+          reconfirmChannel: localMatch.reconfirmChannel,
+          confirmedTimeWindow: localMatch.confirmedTimeWindow,
+          assignedStaff: localMatch.assignedStaff,
+          assignedStationOrTable: localMatch.assignedStationOrTable,
+          messages: localMatch.messages || [],
+          attachments: localMatch.attachments,
+        },
+      };
+    }
+    return {
+      ok: false,
+      status: 403,
+      error: 'Verification failed: phone last 4 digits do not match.',
+    };
+  };
+
+  try {
+    const response = await fetch('/api/track', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        brandSlug: cleanBrandSlug,
+        refCode: cleanRefCode,
+        phoneLast4: cleanPhoneLast4,
+      }),
+    });
+
+    const data = (await response.json().catch(() => ({}))) as Record<string, any>;
+
+    if (response.ok) {
+      const payload =
+        data && typeof data.booking === 'object' && data.booking !== null ? data.booking : data;
+      if (payload && (payload.code || payload.refCode || payload.item || payload.status)) {
+        return {
+          ok: true,
+          status: response.status,
+          booking: normalizeServerTrackedOrder(payload, cleanBrandSlug, cleanRefCode),
+        };
+      }
+    }
+
+    // Surface exact server error for 400 / 403 / 404 / 502 responses without rewriting it
+    if (typeof data?.error === 'string' && data.error.trim()) {
+      // If 404 in local preview session with offline demo seed, check localBookings first
+      if (response.status === 404) {
+        const localResult = tryLocalFallback();
+        if (localResult?.ok) return localResult;
+      }
+      return {
+        ok: false,
+        status: response.status,
+        error: data.error.trim(),
+      };
+    }
+
+    if (response.status === 404) {
+      const localResult = tryLocalFallback();
+      if (localResult) return localResult;
+      const brandLabel = options?.brandName || cleanBrandSlug;
+      return {
+        ok: false,
+        status: 404,
+        error: options?.isPreorder
+          ? `We couldn't find pre-order ${cleanRefCode} under ${brandLabel}.`
+          : `We couldn't find reservation ${cleanRefCode} under ${brandLabel}.`,
+      };
+    }
+
+    return {
+      ok: false,
+      status: response.status || 502,
+      error: `Verification service returned HTTP ${response.status}. Please try again shortly.`,
+    };
+  } catch (err) {
+    const localResult = tryLocalFallback();
+    if (localResult) return localResult;
+    return {
+      ok: false,
+      status: 502,
+      error:
+        err instanceof Error && err.message
+          ? `Unable to reach verification service: ${err.message}`
+          : 'Unable to reach verification service. Please check your connection and try again.',
+    };
+  }
 }
 
 export function buildReviewQrUrl(brandSlug: string, bookingCode: string): string {
@@ -510,12 +814,18 @@ export function buildBookingCardShareText(params: {
   businessName: string;
   brandSlug: string;
   booking: BookingRecord;
+  pageType?: string;
 }): string {
-  const { businessName, brandSlug, booking } = params;
-  const isService = isServiceBookingRecord(booking);
+  const { businessName, brandSlug, booking, pageType } = params;
+  const isPreorder = isPreorderBookingContext({
+    pageType,
+    mode: booking.mode,
+    type: booking.type,
+  });
+  const isService = !isPreorder && isServiceBookingRecord(booking);
   const reconfirmUrl = buildBookingReconfirmQrUrl(brandSlug, booking.code);
   const reviewUrl = buildBrandReviewUrl(brandSlug, booking.code);
-  const thankYou = booking.thankYouNote || buildDefaultThankYouNote(businessName);
+  const thankYou = booking.thankYouNote || buildDefaultThankYouNote(businessName, isPreorder);
   const { dateLabel, timeLabel } = splitBookingDateTime(booking.datetime);
   const itemsLines =
     booking.items && booking.items.length > 0
@@ -553,8 +863,10 @@ export function buildBookingCardShareText(params: {
     booking.preferences ? `Special Requests: ${booking.preferences}` : '',
     '',
     thankYou,
-    `Reconfirm / Track Booking: ${reconfirmUrl}`,
-    `Leave a Review: ${reviewUrl}`,
+    isPreorder
+      ? `Track Pre-Order: ${reconfirmUrl}`
+      : `Reconfirm / Track Booking: ${reconfirmUrl}`,
+    `Review: ${reviewUrl}`,
   ]
     .filter((line) => line !== '')
     .join('\n');

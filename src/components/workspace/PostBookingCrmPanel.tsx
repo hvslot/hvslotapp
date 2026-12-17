@@ -34,6 +34,7 @@ import {
   deriveFulfillmentBadge,
   formatReconfirmChannelLabel,
   formatVndAmount,
+  isPreorderBookingContext,
   isServiceBookingRecord,
   splitBookingDateTime,
 } from '../../services/bookingService';
@@ -107,9 +108,15 @@ export function PostBookingCrmPanel({
   onOpenCustomerProfile,
   onDeleteBooking,
 }: PostBookingCrmPanelProps) {
+  const isPreorder =
+    isPreorderBookingContext({
+      pageType: business.brandDocument?.pageType,
+      mode: booking.mode,
+      type: booking.type,
+    }) || crmVariant === 'preorder';
   const variant: 'service' | 'preorder' =
-    crmVariant || (isServiceBookingRecord(booking) ? 'service' : 'preorder');
-  const isService = variant === 'service';
+    crmVariant || (isPreorder ? 'preorder' : isServiceBookingRecord(booking) ? 'service' : 'preorder');
+  const isService = variant === 'service' && !isPreorder;
   const resolvedBackLabel =
     backLabel || (isService ? 'Back to Bookings' : 'Back to Pre-Orders');
   const canArchive = actorRole !== 'staff';
@@ -165,6 +172,7 @@ export function PostBookingCrmPanel({
     businessName: business.businessName,
     brandSlug: business.brand,
     booking,
+    pageType: business.brandDocument?.pageType,
   });
 
   const reconfirmMessage = `Hello ${booking.guestName}, ${business.businessName} received your ${
@@ -180,7 +188,7 @@ export function PostBookingCrmPanel({
   const reconfirmQrUrl = buildBookingReconfirmQrUrl(business.brand, booking.code);
   const reviewUrl = buildBrandReviewUrl(business.brand, booking.code);
   const thankYouNote =
-    booking.thankYouNote?.trim() || buildDefaultThankYouNote(business.businessName);
+    booking.thankYouNote?.trim() || buildDefaultThankYouNote(business.businessName, isPreorder);
 
   const assignedStaffDisplay =
     [booking.assignedStaff, booking.therapistOrRoom || booking.assignedStationOrTable]
@@ -586,10 +594,14 @@ export function PostBookingCrmPanel({
             </div>
             <div className="min-w-0 flex-1 text-center sm:text-left space-y-1">
               <div className="text-[11px] font-bold text-[#2E1F14]">
-                Reconfirm Booking QR &amp; Review Link
+                {isPreorder
+                  ? 'Pre-Order Tracking QR & Review Link'
+                  : 'Reconfirm Booking QR & Review Link'}
               </div>
               <div className="text-[11px]">
-                <span className="text-slate font-semibold">QR Booking: </span>
+                <span className="text-slate font-semibold">
+                  {isPreorder ? 'Track Pre-Order: ' : 'QR Booking: '}
+                </span>
                 <a
                   href={reconfirmQrUrl}
                   target="_blank"
@@ -626,12 +638,12 @@ export function PostBookingCrmPanel({
               {copiedSummary ? (
                 <>
                   <Check className="w-3 h-3 text-[#2E1F14]" />
-                  <span>Booking Card Copied</span>
+                  <span>{isPreorder ? 'Pre-Order Card Copied' : 'Booking Card Copied'}</span>
                 </>
               ) : (
                 <>
                   <Copy className="w-3 h-3 text-[#2E1F14]" />
-                  <span>Copy Booking Card</span>
+                  <span>{isPreorder ? 'Copy Pre-Order Card' : 'Copy Booking Card'}</span>
                 </>
               )}
             </button>

@@ -221,7 +221,7 @@ export async function dispatchNewBookingAlert(
     console.warn("Notification Firestore write skipped:", err);
   }
 
-  // 2. Email webhook dispatch (Primary: same-origin /api/notify Worker; Fallback: VITE_NOTIFY_WEBHOOK_URL)
+  // 2. Email webhook dispatch (Primary: same-origin /api/notify; Fallback: VITE_NOTIFY_WEBHOOK_URL or https://app.hvslot.com/api/notify)
   const emailEnabled = input.brandData?.notificationSettings?.emailOnNewBooking !== false;
 
   if (emailEnabled && !input.skipEmail && typeof fetch !== "undefined") {
@@ -256,23 +256,80 @@ export async function dispatchNewBookingAlert(
       note: input.note || input.notes || "",
     };
 
+    const currentHost =
+      typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
+    const isLiveHvslotHost =
+      currentHost === "hvslot.com" || currentHost.endsWith(".hvslot.com");
+
+    const dispatchFallback = async (primaryErr: unknown) => {
+      const fallbackWebhookUrl = (import.meta.env.VITE_NOTIFY_WEBHOOK_URL || "").trim();
+      if (fallbackWebhookUrl) {
+        try {
+          await fetch(fallbackWebhookUrl, {
+            method: "POST",
+            mode: "no-cors",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify(emailPayload),
+          });
+          return;
+        } catch (webhookErr) {
+          console.warn(
+            `[HVSlot Notify] Fallback VITE_NOTIFY_WEBHOOK_URL dispatch failed for ${cleanRef}:`,
+            webhookErr
+          );
+        }
+      }
+
+      if (!isLiveHvslotHost) {
+        try {
+          const remoteRes = await fetch("https://app.hvslot.com/api/notify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(emailPayload),
+          });
+          if (!remoteRes.ok) {
+            console.warn(
+              `[HVSlot Notify] Fallback https://app.hvslot.com/api/notify returned HTTP ${remoteRes.status} for ${cleanRef}.`
+            );
+          }
+          return;
+        } catch (remoteErr) {
+          console.warn(
+            `[HVSlot Notify] Fallback https://app.hvslot.com/api/notify failed for ${cleanRef}:`,
+            remoteErr
+          );
+        }
+      }
+
+      console.warn(
+        `[HVSlot Notify] Email dispatch failed for ${cleanRef} (${brandSlug}):`,
+        primaryErr
+      );
+    };
+
     try {
       const res = await fetch("/api/notify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(emailPayload),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    } catch {
-      const fallbackUrl = (import.meta.env.VITE_NOTIFY_WEBHOOK_URL || "").trim();
-      if (fallbackUrl) {
-        fetch(fallbackUrl, {
-          method: "POST",
-          mode: "no-cors",
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify(emailPayload),
-        }).catch(() => {});
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => "");
+        throw new Error(`HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 200)}` : ""}`);
       }
+      const resJson = (await res.json().catch(() => null)) as
+        | { ok?: boolean; delivered?: boolean; reason?: string; error?: string }
+        | null;
+      if (resJson && resJson.ok === false) {
+        console.warn(
+          `[HVSlot Notify] /api/notify reported failure for ${cleanRef}:`,
+          resJson.error || resJson.reason || resJson
+        );
+      } else if (resJson && resJson.delivered === false && !isLiveHvslotHost) {
+        await dispatchFallback(new Error(resJson.reason || "Local /api/notify not configured for outbound delivery"));
+      }
+    } catch (primaryErr) {
+      await dispatchFallback(primaryErr);
     }
 
     // 3. Server-side email alert route (Resend / Gmail SMTP / Brevo / SendGrid if configured)
@@ -305,6 +362,8 @@ export async function dispatchNewBookingAlert(
           isManual: input.entryChannel === "manual_app_entry",
         },
       }),
-    }).catch(() => {});
+    }).catch((err) => {
+      console.warn(`[HVSlot Notify] Secondary /api/notify-email skipped for ${cleanRef}:`, err);
+    });
   }
 }

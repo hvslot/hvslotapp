@@ -148,6 +148,8 @@ export interface BookingRecord {
   lastName?: string;
   guestName: string;
   contact: string;
+  phone?: string;
+  guestContact?: string;
   countryCode?: string;
   guestEmail?: string;
   countryGroup?: string;

@@ -715,7 +715,10 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
 
     const cleanCode = String(record.code || '').trim().toUpperCase().slice(0, 24);
     const cleanGuestName = String(record.guestName || 'Guest').trim().slice(0, 100) || 'Guest';
-    const cleanContact = String(record.contact || 'N/A').trim().slice(0, 80) || 'N/A';
+    const rawContact = String(record.phone || record.guestContact || record.contact || 'N/A').trim().slice(0, 80) || 'N/A';
+    const cleanContact = String(record.contact || rawContact).trim().slice(0, 80) || 'N/A';
+    const cleanPhone = String(record.phone || cleanContact).trim().slice(0, 80) || cleanContact;
+    const cleanGuestContact = String(record.guestContact || cleanPhone).trim().slice(0, 80) || cleanPhone;
     const cleanItem = String(record.item || 'Booking').trim().slice(0, 400) || 'Booking';
     const cleanOwnerUid = resolvedOwnerUid ? resolvedOwnerUid.trim().slice(0, 128) || undefined : undefined;
 
@@ -731,6 +734,8 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
       lastName: record.lastName ? String(record.lastName).trim().slice(0, 80) : undefined,
       guestName: cleanGuestName,
       contact: cleanContact,
+      phone: cleanPhone,
+      guestContact: cleanGuestContact,
       countryCode: record.countryCode ? String(record.countryCode).slice(0, 16) : undefined,
       guestEmail: record.guestEmail ? String(record.guestEmail).trim().slice(0, 160) : undefined,
       countryGroup: record.countryGroup ? String(record.countryGroup).slice(0, 60) : undefined,
@@ -835,7 +840,18 @@ export async function updateBookingInFirebase(
     if (patch.firstName !== undefined) cleanPatch.firstName = String(patch.firstName).trim().slice(0, 80);
     if (patch.lastName !== undefined) cleanPatch.lastName = String(patch.lastName).trim().slice(0, 80);
     if (patch.guestName !== undefined) cleanPatch.guestName = String(patch.guestName).slice(0, 100);
-    if (patch.contact !== undefined) cleanPatch.contact = String(patch.contact).slice(0, 80);
+    if (patch.contact !== undefined) {
+      const nextContact = String(patch.contact).slice(0, 80);
+      cleanPatch.contact = nextContact;
+      cleanPatch.phone = patch.phone !== undefined ? String(patch.phone).slice(0, 80) : nextContact;
+      cleanPatch.guestContact =
+        patch.guestContact !== undefined ? String(patch.guestContact).slice(0, 80) : nextContact;
+    } else {
+      if (patch.phone !== undefined) cleanPatch.phone = String(patch.phone).slice(0, 80);
+      if (patch.guestContact !== undefined) {
+        cleanPatch.guestContact = String(patch.guestContact).slice(0, 80);
+      }
+    }
     if (patch.countryCode !== undefined) cleanPatch.countryCode = String(patch.countryCode).slice(0, 16);
     if (patch.guestEmail !== undefined) cleanPatch.guestEmail = String(patch.guestEmail).slice(0, 160);
     if (patch.countryGroup !== undefined) cleanPatch.countryGroup = String(patch.countryGroup).slice(0, 60);

@@ -3157,6 +3157,10 @@ export function PlatformAdminDashboard({
             <BookingDetailsCardModal
               booking={modalBooking}
               brandName={brandName}
+              brandPageType={
+                brandDocuments?.[modalBooking.brandSlug]?.pageType ||
+                businesses.find((biz) => biz.brand === modalBooking.brandSlug)?.brandDocument?.pageType
+              }
               actorRole="platform_admin"
               actorEmail={adminEmail}
               actorName={adminName || adminEmail}

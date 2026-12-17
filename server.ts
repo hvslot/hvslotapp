@@ -1271,26 +1271,36 @@ async function startServer() {
     }
   });
 
-  // Privacy-hardened booking status lookup (requires BOTH HVS-XXXXXX + last 4 phone digits)
+  // Privacy-hardened booking/pre-order status lookup (requires BOTH HVS-XXXXXX + last 4 phone digits)
   app.post('/api/track', express.json({ limit: '16kb' }), async (req: Request, res: Response) => {
     try {
-      const body = (req.body || {}) as { code?: string; phoneLast4?: string; brandSlug?: string };
-      const code = String(body.code || '').trim().toUpperCase();
-      const phoneLast4 = String(body.phoneLast4 || '').replace(/\D/g, '');
+      const body = (req.body || {}) as {
+        refCode?: string;
+        code?: string;
+        phoneLast4?: string;
+        brandSlug?: string;
+      };
+      const rawRef = String(body.refCode || body.code || '')
+        .replace(/[\u2010-\u2015\u2212]/g, '-')
+        .replace(/\s+/g, '')
+        .trim()
+        .toUpperCase();
+      const code = /^\d{6}$/.test(rawRef) ? `HVS-${rawRef}` : rawRef;
+      const phoneLast4 = String(body.phoneLast4 || '').replace(/\D/g, '').slice(-4);
       const requestedBrand = body.brandSlug ? sanitizeSlug(String(body.brandSlug)) : '';
 
       if (!/^HVS-\d{6}$/.test(code)) {
-        res.status(400).json({ error: 'Enter a valid booking code (HVS-XXXXXX).' });
+        res.status(400).json({ error: 'Enter a valid reference code (HVS-XXXXXX).' });
         return;
       }
       if (!/^\d{4}$/.test(phoneLast4)) {
-        res.status(400).json({ error: 'Enter the last 4 digits of the booking phone or WhatsApp.' });
+        res.status(400).json({ error: 'Enter the last 4 digits of the phone or WhatsApp number.' });
         return;
       }
 
       const fbCfg = loadFirebaseAppletConfig();
       if (!fbCfg.projectId || !fbCfg.firestoreDatabaseId) {
-        res.status(503).json({ error: 'Firebase configuration unavailable on server.' });
+        res.status(502).json({ error: 'Firebase configuration unavailable on server.' });
         return;
       }
 
@@ -1306,11 +1316,11 @@ async function startServer() {
 
       const fbRes = await fetch(restUrl, { headers });
       if (fbRes.status === 404) {
-        res.status(404).json({ error: `Booking ${code} was not found.` });
+        res.status(404).json({ error: `We couldn't find ${code}${requestedBrand ? ` under ${requestedBrand}` : ''}.` });
         return;
       }
       if (!fbRes.ok) {
-        res.status(fbRes.status).json({ error: 'Could not verify booking right now.' });
+        res.status(502).json({ error: `Could not verify ${code} right now (HTTP ${fbRes.status}).` });
         return;
       }
 
@@ -1320,12 +1330,13 @@ async function startServer() {
         data[k] = decodeFirestoreValue(val);
       });
 
-      if (requestedBrand && String(data.brandSlug || '') !== requestedBrand) {
-        res.status(404).json({ error: `Booking ${code} does not belong to this brand.` });
+      if (requestedBrand && String(data.brandSlug || '').trim().toLowerCase() !== requestedBrand) {
+        res.status(404).json({ error: `Reference ${code} does not belong to this brand.` });
         return;
       }
 
-      const storedDigits = String(data.contact || '').replace(/\D/g, '');
+      const rawStoredPhone = String(data.phone || data.guestContact || data.contact || '');
+      const storedDigits = rawStoredPhone.replace(/\D/g, '');
       if (storedDigits.length < 4 || storedDigits.slice(-4) !== phoneLast4) {
         res.status(403).json({ error: 'Verification failed: phone last 4 digits do not match.' });
         return;
@@ -1334,14 +1345,15 @@ async function startServer() {
       const fullGuestName = String(data.guestName || 'Guest').trim();
       const guestFirstName = fullGuestName.split(/\s+/)[0] || 'Guest';
 
-      res.status(200).json({
+      const trackedBooking = {
         code: String(data.code || code),
         refCode: String(data.refCode || code),
         brandSlug: String(data.brandSlug || ''),
+        guestName: guestFirstName,
         guestFirstName,
-        maskedContact: maskContactForPublicTracker(String(data.contact || '')),
-        type: data.type === 'Pre-Order' ? 'Pre-Order' : 'Service',
-        mode: data.mode || 'booking',
+        maskedContact: maskContactForPublicTracker(rawStoredPhone),
+        type: data.type === 'Pre-Order' || data.mode === 'preorder' ? 'Pre-Order' : 'Service',
+        mode: data.mode || (data.type === 'Pre-Order' ? 'preorder' : 'booking'),
         item: String(data.item || ''),
         items: Array.isArray(data.items) ? data.items : undefined,
         estimatedTotal: typeof data.estimatedTotal === 'number' ? data.estimatedTotal : undefined,
@@ -1372,10 +1384,16 @@ async function startServer() {
           : undefined,
         messages: Array.isArray(data.messages) ? data.messages : [],
         attachments: Array.isArray(data.attachments) ? data.attachments : [],
+      };
+
+      res.status(200).json({
+        ok: true,
+        booking: trackedBooking,
+        ...trackedBooking,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Tracker lookup failed.';
-      res.status(500).json({ error: msg });
+      res.status(502).json({ error: msg });
     }
   });
 
