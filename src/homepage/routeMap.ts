@@ -7,11 +7,13 @@ export interface LocalizedRoutePair {
   vi: string;
 }
 
+type StaticHomepagePageId = Exclude<HomepagePageId, 'newsPost'>;
+
 /**
  * Exact 1-to-1 EN <-> VI localized slug mapping.
  * Language switcher uses this table to switch to the exact equivalent page.
  */
-export const HOMEPAGE_ROUTE_MAP: Record<HomepagePageId, LocalizedRoutePair> = {
+export const HOMEPAGE_ROUTE_MAP: Record<StaticHomepagePageId, LocalizedRoutePair> = {
   home: {
     en: '/',
     vi: '/vi',
@@ -27,6 +29,10 @@ export const HOMEPAGE_ROUTE_MAP: Record<HomepagePageId, LocalizedRoutePair> = {
   pricing: {
     en: '/pricing',
     vi: '/vi/bang-gia',
+  },
+  news: {
+    en: '/news',
+    vi: '/vi/tin-tuc',
   },
   faq: {
     en: '/faq',
@@ -67,6 +73,8 @@ export const LEGACY_HTML_REDIRECTS: Record<string, string> = {
   '/vi/gioi-thieu.html': '/vi/gioi-thieu',
   '/showcase.html': '/showcase',
   '/vi/mau-giao-dien.html': '/vi/mau-giao-dien',
+  '/news.html': '/news',
+  '/vi/tin-tuc.html': '/vi/tin-tuc',
   '/faq.html': '/faq',
   '/vi/cau-hoi-thuong-gap.html': '/vi/cau-hoi-thuong-gap',
   '/inquiries.html': '/inquiries',
@@ -83,6 +91,7 @@ export interface ResolvedHomepageRoute {
   pageId: HomepagePageId;
   lang: MarketingLang;
   canonicalPath: string;
+  postSlug?: string;
   redirectTo?: string;
 }
 
@@ -93,8 +102,8 @@ export function normalizePathname(rawPathname: string): string {
   return collapsed.length > 1 ? collapsed.replace(/\/+$/, '') : collapsed;
 }
 
-const PATH_LOOKUP = new Map<string, { pageId: HomepagePageId; lang: MarketingLang }>();
-(Object.keys(HOMEPAGE_ROUTE_MAP) as HomepagePageId[]).forEach((pageId) => {
+const PATH_LOOKUP = new Map<string, { pageId: StaticHomepagePageId; lang: MarketingLang }>();
+(Object.keys(HOMEPAGE_ROUTE_MAP) as StaticHomepagePageId[]).forEach((pageId) => {
   const pair = HOMEPAGE_ROUTE_MAP[pageId];
   PATH_LOOKUP.set(pair.en, { pageId, lang: 'en' });
   PATH_LOOKUP.set(pair.vi, { pageId, lang: 'vi' });
@@ -105,6 +114,8 @@ export function isKnownHomepagePath(rawPathname: string): boolean {
   return (
     PATH_LOOKUP.has(normalized) ||
     Boolean(LEGACY_HTML_REDIRECTS[normalized]) ||
+    normalized.startsWith('/news/') ||
+    normalized.startsWith('/vi/tin-tuc/') ||
     normalized.startsWith('/vi/') ||
     normalized === '/vi'
   );
@@ -116,7 +127,10 @@ export function resolveHomepageRoute(rawPathname: string): ResolvedHomepageRoute
   // 1. Legacy .html redirect check
   const redirected = LEGACY_HTML_REDIRECTS[normalized];
   if (redirected) {
-    const target = PATH_LOOKUP.get(redirected) ?? { pageId: 'home' as HomepagePageId, lang: 'en' as MarketingLang };
+    const target = PATH_LOOKUP.get(redirected) ?? {
+      pageId: 'home' as StaticHomepagePageId,
+      lang: 'en' as MarketingLang,
+    };
     return {
       pageId: target.pageId,
       lang: target.lang,
@@ -125,7 +139,34 @@ export function resolveHomepageRoute(rawPathname: string): ResolvedHomepageRoute
     };
   }
 
-  // 2. Direct exact localized route match
+  // 2. Dynamic /news/[slug] and /vi/tin-tuc/[slug] routes
+  if (normalized.startsWith('/news/')) {
+    const slug = decodeURIComponent(normalized.slice('/news/'.length)).replace(/\/+$/, '').trim();
+    if (slug) {
+      return {
+        pageId: 'newsPost',
+        lang: 'en',
+        canonicalPath: `/news/${slug}`,
+        postSlug: slug,
+      };
+    }
+  }
+
+  if (normalized.startsWith('/vi/tin-tuc/')) {
+    const slug = decodeURIComponent(normalized.slice('/vi/tin-tuc/'.length))
+      .replace(/\/+$/, '')
+      .trim();
+    if (slug) {
+      return {
+        pageId: 'newsPost',
+        lang: 'vi',
+        canonicalPath: `/vi/tin-tuc/${slug}`,
+        postSlug: slug,
+      };
+    }
+  }
+
+  // 3. Direct exact localized route match
   const matched = PATH_LOOKUP.get(normalized);
   if (matched) {
     return {
@@ -135,7 +176,7 @@ export function resolveHomepageRoute(rawPathname: string): ResolvedHomepageRoute
     };
   }
 
-  // 3. Fallback within /vi/* -> VI home, otherwise EN home
+  // 4. Fallback within /vi/* -> VI home, otherwise EN home
   if (normalized === '/vi' || normalized.startsWith('/vi/')) {
     return {
       pageId: 'home',
@@ -153,16 +194,38 @@ export function resolveHomepageRoute(rawPathname: string): ResolvedHomepageRoute
   };
 }
 
-export function getLocalizedPath(pageId: HomepagePageId, lang: MarketingLang): string {
+export function getLocalizedPath(
+  pageId: HomepagePageId,
+  lang: MarketingLang,
+  postSlug?: string
+): string {
+  if (pageId === 'newsPost') {
+    const cleanSlug = (postSlug || '').trim();
+    if (!cleanSlug) return HOMEPAGE_ROUTE_MAP.news[lang];
+    return lang === 'vi' ? `/vi/tin-tuc/${cleanSlug}` : `/news/${cleanSlug}`;
+  }
   return HOMEPAGE_ROUTE_MAP[pageId][lang];
 }
 
-export function getAlternatePath(pageId: HomepagePageId, currentLang: MarketingLang): string {
+export function getAlternatePath(
+  pageId: HomepagePageId,
+  currentLang: MarketingLang,
+  postSlug?: string
+): string {
   const targetLang: MarketingLang = currentLang === 'en' ? 'vi' : 'en';
-  return HOMEPAGE_ROUTE_MAP[pageId][targetLang];
+  return getLocalizedPath(pageId, targetLang, postSlug);
 }
 
-export function getCanonicalUrl(pageId: HomepagePageId, lang: MarketingLang): string {
-  const path = HOMEPAGE_ROUTE_MAP[pageId][lang];
+export function getCanonicalUrl(
+  pageId: HomepagePageId,
+  lang: MarketingLang,
+  postSlug?: string
+): string {
+  if (pageId === 'newsPost' && postSlug) {
+    return lang === 'vi'
+      ? `${MARKETING_ORIGIN}/vi/tin-tuc/${postSlug}`
+      : `${MARKETING_ORIGIN}/news/${postSlug}`;
+  }
+  const path = getLocalizedPath(pageId, lang, postSlug);
   return path === '/' ? `${MARKETING_ORIGIN}/` : `${MARKETING_ORIGIN}${path}`;
 }

@@ -1,5 +1,11 @@
 import React from 'react';
 import { ArrowRight, ArrowUpRight, Check } from 'lucide-react';
+import {
+  getCategoryLabel,
+  getLocalizedPostView,
+  type PlatformPost,
+  type SiteShowcaseCardConfig,
+} from '../../services/platformCmsService';
 import { HOMEPAGE_IMAGES, HVSLOT_LINKS } from '../media';
 import { getLocalizedPath } from '../routeMap';
 import type { HomePageContent, MarketingLang } from '../types';
@@ -7,19 +13,49 @@ import type { HomePageContent, MarketingLang } from '../types';
 interface HomePageViewProps {
   content: HomePageContent;
   lang: MarketingLang;
+  publishedPosts?: PlatformPost[];
+  featuredShowcases?: SiteShowcaseCardConfig[];
+  primaryCtaHref?: string;
+  secondaryCtaHref?: string;
   onNavigate: (path: string) => void;
 }
 
-export const HomePageView: React.FC<HomePageViewProps> = ({ content, lang, onNavigate }) => {
+export const HomePageView: React.FC<HomePageViewProps> = ({
+  content,
+  lang,
+  publishedPosts = [],
+  featuredShowcases = [],
+  primaryCtaHref,
+  secondaryCtaHref,
+  onNavigate,
+}) => {
   const pricingPath = getLocalizedPath('pricing', lang);
   const inquiriesPath = getLocalizedPath('inquiries', lang);
   const showcasePath = getLocalizedPath('showcase', lang);
+  const newsPath = getLocalizedPath('news', lang);
+
+  const resolvedPrimaryHref = primaryCtaHref?.trim() || inquiriesPath;
+  const resolvedSecondaryHref = secondaryCtaHref?.trim() || pricingPath;
+  const isExternalHref = (href: string) => /^https?:\/\//i.test(href);
 
   const handleLink = (e: React.MouseEvent<HTMLAnchorElement>, path: string) => {
+    if (isExternalHref(path)) return;
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
     onNavigate(path);
   };
+
+  const formatDate = (iso: string) => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleDateString(lang === 'vi' ? 'vi-VN' : 'en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+  };
+
+  const latestPosts = publishedPosts.slice(0, 6);
 
   return (
     <div>
@@ -46,16 +82,20 @@ export const HomePageView: React.FC<HomePageViewProps> = ({ content, lang, onNav
             {/* Primary CTA + quiet secondary link */}
             <div className="flex flex-wrap items-center gap-4 pt-1">
               <a
-                href={inquiriesPath}
-                onClick={(e) => handleLink(e, inquiriesPath)}
+                href={resolvedPrimaryHref}
+                target={isExternalHref(resolvedPrimaryHref) ? '_blank' : undefined}
+                rel={isExternalHref(resolvedPrimaryHref) ? 'noopener noreferrer' : undefined}
+                onClick={(e) => handleLink(e, resolvedPrimaryHref)}
                 className="inline-flex items-center gap-2 px-6 py-3.5 rounded-lg bg-sunburst hover:bg-sunburst-hover text-espresso-dark font-semibold text-sm sm:text-base transition-colors"
               >
                 {content.hero.primaryCta}
                 <ArrowRight className="w-4 h-4" />
               </a>
               <a
-                href={pricingPath}
-                onClick={(e) => handleLink(e, pricingPath)}
+                href={resolvedSecondaryHref}
+                target={isExternalHref(resolvedSecondaryHref) ? '_blank' : undefined}
+                rel={isExternalHref(resolvedSecondaryHref) ? 'noopener noreferrer' : undefined}
+                onClick={(e) => handleLink(e, resolvedSecondaryHref)}
                 className="inline-flex items-center gap-1.5 px-4 py-3 text-sm sm:text-base font-semibold text-espresso-dark hover:text-champagne transition-colors"
               >
                 {content.hero.secondaryCta}
@@ -104,6 +144,73 @@ export const HomePageView: React.FC<HomePageViewProps> = ({ content, lang, onNav
           </div>
         </div>
       </section>
+
+      {/* OPTIONAL: Featured Live Client Storefronts (configured via siteConfig/hvslot_home) */}
+      {featuredShowcases.length > 0 && (
+        <section className="max-w-6xl mx-auto px-5 sm:px-8 pb-16">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
+            <div className="space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-champagne">
+                {lang === 'vi' ? 'KHÁCH HÀNG TIÊU BIỂU' : 'LIVE CLIENT STOREFRONTS'}
+              </p>
+              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-espresso-dark">
+                {lang === 'vi'
+                  ? 'Các thương hiệu đang nhận đặt lịch trực tiếp trên HVSlot.'
+                  : 'Local businesses running direct bookings on HVSlot.'}
+              </h2>
+            </div>
+            <a
+              href={showcasePath}
+              onClick={(e) => handleLink(e, showcasePath)}
+              className="text-sm font-semibold text-espresso-dark hover:text-champagne inline-flex items-center gap-1.5 shrink-0 transition-colors"
+            >
+              {lang === 'vi' ? 'Xem toàn bộ mẫu giao diện' : 'View full showcase'}
+              <ArrowRight className="w-4 h-4" />
+            </a>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            {featuredShowcases.map((card) => (
+              <a
+                key={card.id}
+                href={card.liveUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="bg-white rounded-xl border border-espresso/12 overflow-hidden flex flex-col justify-between group hover:border-champagne transition-colors"
+              >
+                <div>
+                  {card.imageUrl && (
+                    <div className="aspect-[16/10] w-full overflow-hidden bg-gold-soft/40">
+                      <img
+                        src={card.imageUrl}
+                        alt={card.businessName}
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                      />
+                    </div>
+                  )}
+                  <div className="p-5 space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-champagne">
+                      {card.category}
+                    </p>
+                    <h3 className="text-base font-bold text-espresso-dark">{card.businessName}</h3>
+                    {card.tagline && (
+                      <p className="text-sm text-espresso/75 leading-relaxed line-clamp-2">
+                        {card.tagline}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="px-5 pb-4 pt-3 border-t border-espresso/10 flex items-center justify-between text-xs">
+                  <span className="font-mono text-slate truncate">
+                    {card.liveUrl.replace(/^https?:\/\//i, '')}
+                  </span>
+                  <ArrowUpRight className="w-4 h-4 text-champagne shrink-0" />
+                </div>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* 2. PROBLEM VS DIRECT MODEL */}
       <section className="bg-white border-y border-espresso/10 py-16 sm:py-24">
@@ -328,7 +435,98 @@ export const HomePageView: React.FC<HomePageViewProps> = ({ content, lang, onNav
         </p>
       </section>
 
-      {/* 7. FINAL CONVERSION BAND */}
+      {/* 7. LATEST NEWS & SAAS UPDATES (Rendered when published platformPosts exist) */}
+      {latestPosts.length > 0 && (
+        <section className="max-w-6xl mx-auto px-5 sm:px-8 pb-16 sm:pb-24">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
+            <div className="max-w-2xl space-y-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-champagne">
+                {lang === 'vi' ? 'TIN TỨC & CẬP NHẬT SAAS' : 'LATEST NEWS & SAAS UPDATES'}
+              </p>
+              <h2
+                className="text-2xl sm:text-4xl font-bold tracking-tight text-espresso-dark"
+                style={{ textWrap: 'balance' }}
+              >
+                {lang === 'vi'
+                  ? 'Cập nhật mới nhất từ đội ngũ HVSlot.'
+                  : 'Product updates and notes from HVSlot.'}
+              </h2>
+            </div>
+            <a
+              href={newsPath}
+              onClick={(e) => handleLink(e, newsPath)}
+              className="text-sm font-semibold text-espresso-dark hover:text-champagne inline-flex items-center gap-1.5 shrink-0 transition-colors"
+            >
+              {lang === 'vi' ? 'Xem tất cả tin tức' : 'View all news & updates'}
+              <ArrowRight className="w-4 h-4" />
+            </a>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {latestPosts.map((post) => {
+              const loc = getLocalizedPostView(post, lang);
+              const postPath = getLocalizedPath('newsPost', lang, post.slug);
+              return (
+                <article
+                  key={post.id}
+                  className="bg-white rounded-xl border border-espresso/12 overflow-hidden flex flex-col justify-between group"
+                >
+                  <div>
+                    {post.coverImageUrl && (
+                      <a
+                        href={postPath}
+                        onClick={(e) => handleLink(e, postPath)}
+                        className="block aspect-[16/10] w-full overflow-hidden bg-gold-soft/40"
+                      >
+                        <img
+                          src={post.coverImageUrl}
+                          alt={loc.title}
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                        />
+                      </a>
+                    )}
+                    <div className="p-6 space-y-2.5">
+                      <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-champagne">
+                        <span>{getCategoryLabel(post.category, lang)}</span>
+                        <span className="text-espresso/25">·</span>
+                        <span className="font-mono text-slate normal-case tracking-normal font-medium">
+                          {formatDate(post.publishedAt)}
+                        </span>
+                      </div>
+                      <h3 className="text-lg font-bold text-espresso-dark tracking-tight leading-snug">
+                        <a
+                          href={postPath}
+                          onClick={(e) => handleLink(e, postPath)}
+                          className="hover:text-champagne transition-colors"
+                        >
+                          {loc.title}
+                        </a>
+                      </h3>
+                      {loc.summary && (
+                        <p className="text-sm text-espresso/75 leading-relaxed line-clamp-3">
+                          {loc.summary}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="px-6 pb-5 pt-3 border-t border-espresso/10">
+                    <a
+                      href={postPath}
+                      onClick={(e) => handleLink(e, postPath)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-espresso-dark hover:text-champagne transition-colors"
+                    >
+                      {lang === 'vi' ? 'Đọc chi tiết' : 'Read update'}
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* 8. FINAL CONVERSION BAND */}
       <section className="max-w-6xl mx-auto px-5 sm:px-8">
         <div className="bg-white rounded-2xl border border-espresso/12 px-6 py-10 sm:px-12 sm:py-14 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
           <div className="max-w-2xl space-y-3">

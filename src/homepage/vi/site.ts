@@ -7,6 +7,7 @@ export const VI_SITE: SiteChromeContent = {
   nav: {
     showcase: 'Mẫu giao diện',
     pricing: 'Bảng giá',
+    news: 'Tin tức',
     faq: 'Hỏi đáp',
     guides: 'Kiến thức',
     inquiries: 'Gửi yêu cầu',
@@ -26,6 +27,7 @@ export const VI_SITE: SiteChromeContent = {
       home: 'Trang chủ',
       showcase: 'Mẫu giao diện',
       pricing: 'Bảng giá 2027',
+      news: 'Tin tức & Cập nhật',
       faq: 'Câu hỏi thường gặp',
       inquiries: 'Gửi yêu cầu cài đặt',
       about: 'Giới thiệu HVSlot',

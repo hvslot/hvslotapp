@@ -367,6 +367,31 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "brandSlug", "fullName", "phone", "totalBookingsCount", "totalEstimatedSpend", "bookingHistory", "createdAt", "updatedAt"]
+    },
+    "PlatformPost": {
+      "title": "PlatformPost",
+      "description": "HVSlot.com public news, changelog, and SaaS update posts managed exclusively by Root Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "body": { "type": "string", "maxLength": 10000 },
+        "lang": { "type": "string", "enum": ["en", "vi"] },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["published"]
+    },
+    "SiteConfig": {
+      "title": "SiteConfig",
+      "description": "HVSlot.com editable public marketing homepage configuration managed exclusively by Root Admin.",
+      "type": "object",
+      "properties": {
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
     }
   },
   "firestore": {
@@ -433,6 +458,14 @@
     "/memberFollowUps/{followUpId}": {
       "schema": { "$ref": "#/entities/MemberFollowUp" },
       "description": "Member follow-up status, notes, outreach history, and schedules per brand."
+    },
+    "/platformPosts/{postId}": {
+      "schema": { "$ref": "#/entities/PlatformPost" },
+      "description": "HVSlot.com public news and SaaS updates readable when published (or by Root Admin) and writable only by Root Admin."
+    },
+    "/siteConfig/{configId}": {
+      "schema": { "$ref": "#/entities/SiteConfig" },
+      "description": "HVSlot.com public editable marketing homepage configuration readable publicly and writable only by Root Admin."
     }
   }
 }

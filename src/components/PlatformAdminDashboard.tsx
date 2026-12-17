@@ -18,6 +18,7 @@ import {
   Mail,
   Menu,
   MessageCircle,
+  Newspaper,
   Package,
   PackagePlus,
   Plus,
@@ -111,6 +112,7 @@ import {
   OwnerContactDrawer,
   RootAdminOwnersPanel,
 } from './admin/RootAdminOwnersPanel';
+import { RootAdminPlatformCmsPanel } from './admin/RootAdminPlatformCmsPanel';
 import { AdminTimeScheduleCard } from './workspace/AdminTimeScheduleCard';
 import { BookingDetailsCardModal } from './workspace/BookingDetailsCardModal';
 import { BookingRulesEditorCard } from './workspace/BookingRulesEditorCard';
@@ -132,7 +134,8 @@ type RootAdminSectionId =
   | 'admin_owners'
   | 'admin_customers'
   | 'admin_create_booking'
-  | 'admin_create_preorder';
+  | 'admin_create_preorder'
+  | 'admin_platform_cms';
 
 interface PlatformAdminDashboardProps {
   adminEmail: string;
@@ -866,6 +869,16 @@ export function PlatformAdminDashboard({
       shortLabel: 'Create Pre-Order',
       icon: PackagePlus,
     },
+    ...(isRootAdmin(adminEmail)
+      ? [
+          {
+            id: 'admin_platform_cms' as RootAdminSectionId,
+            label: 'HVSlot.com Site & News',
+            shortLabel: 'Site & News',
+            icon: Newspaper,
+          },
+        ]
+      : []),
   ];
 
   const activeNavMeta =
@@ -1202,6 +1215,15 @@ export function PlatformAdminDashboard({
                 setDetailModalJustCreated(false);
                 setDetailModalCode(booking.code);
               }}
+            />
+          )}
+
+          {/* SECTION 6: HVSLOT.COM SITE & NEWS CMS (ROOT ADMIN ONLY) */}
+          {adminSection === 'admin_platform_cms' && isRootAdmin(adminEmail) && (
+            <RootAdminPlatformCmsPanel
+              adminEmail={adminEmail}
+              businesses={businesses}
+              brandDocuments={brandDocuments}
             />
           )}
 

@@ -1,13 +1,22 @@
 import React, { useState } from 'react';
-import { Menu, X, ArrowUpRight } from 'lucide-react';
+import { Menu, X, ArrowUpRight, ArrowRight } from 'lucide-react';
 import { getAlternatePath, getLocalizedPath } from '../routeMap';
 import { HVSLOT_LINKS } from '../media';
 import type { HomepagePageId, MarketingLang, SiteChromeContent } from '../types';
+
+export interface HomepageAnnouncementStrip {
+  label?: string;
+  text: string;
+  href: string;
+  external?: boolean;
+}
 
 interface HomepageLayoutProps {
   site: SiteChromeContent;
   activePage: HomepagePageId;
   lang: MarketingLang;
+  postSlug?: string;
+  announcementStrip?: HomepageAnnouncementStrip | null;
   onNavigate: (path: string) => void;
   children: React.ReactNode;
 }
@@ -16,6 +25,8 @@ export const HomepageLayout: React.FC<HomepageLayoutProps> = ({
   site,
   activePage,
   lang,
+  postSlug,
+  announcementStrip,
   onNavigate,
   children,
 }) => {
@@ -28,20 +39,54 @@ export const HomepageLayout: React.FC<HomepageLayoutProps> = ({
     onNavigate(path);
   };
 
-  const navItems: { id: HomepagePageId; label: string; isGuides?: boolean }[] = [
+  // Strict 5 concise single-line nav links
+  const navItems: { id: HomepagePageId; label: string; isNews?: boolean }[] = [
     { id: 'showcase', label: site.nav.showcase },
     { id: 'pricing', label: site.nav.pricing },
+    { id: 'news', label: site.nav.news, isNews: true },
     { id: 'faq', label: site.nav.faq },
-    { id: 'ownersGuide', label: site.nav.guides, isGuides: true },
     { id: 'inquiries', label: site.nav.inquiries },
   ];
 
   const homePath = getLocalizedPath('home', lang);
   const inquiryPath = getLocalizedPath('inquiries', lang);
-  const alternatePath = getAlternatePath(activePage, lang);
+  const alternatePath = getAlternatePath(activePage, lang, postSlug);
 
   return (
     <div className="min-h-screen flex flex-col bg-cream text-espresso">
+      {/* Optional Slim Pinned Announcement Strip (from pinned platformPost or siteConfig) */}
+      {announcementStrip && announcementStrip.text.trim() && (
+        <div className="bg-espresso-dark text-cream border-b border-champagne/25">
+          <div className="max-w-6xl mx-auto px-5 sm:px-8 py-2 flex items-center justify-center gap-2.5 text-xs">
+            {announcementStrip.label && (
+              <span className="font-semibold uppercase tracking-[0.12em] text-sunburst shrink-0">
+                {announcementStrip.label}
+              </span>
+            )}
+            {announcementStrip.external ? (
+              <a
+                href={announcementStrip.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-cream/95 hover:text-white inline-flex items-center gap-1.5 truncate"
+              >
+                <span className="truncate">{announcementStrip.text}</span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-champagne shrink-0" />
+              </a>
+            ) : (
+              <a
+                href={announcementStrip.href}
+                onClick={(e) => handleLinkClick(e, announcementStrip.href)}
+                className="text-cream/95 hover:text-white inline-flex items-center gap-1.5 truncate"
+              >
+                <span className="truncate">{announcementStrip.text}</span>
+                <ArrowRight className="w-3.5 h-3.5 text-champagne shrink-0" />
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Strict 3-zone top bar */}
       <header className="sticky top-0 z-40 h-16 bg-cream/95 backdrop-blur-md border-b border-espresso/10">
         <div className="max-w-6xl mx-auto h-full px-5 sm:px-8 flex items-center justify-between gap-8">
@@ -69,8 +114,8 @@ export const HomepageLayout: React.FC<HomepageLayoutProps> = ({
           >
             {navItems.map((item) => {
               const targetPath = getLocalizedPath(item.id, lang);
-              const isActive = item.isGuides
-                ? activePage === 'ownersGuide' || activePage === 'googleMapsZaloGuide'
+              const isActive = item.isNews
+                ? activePage === 'news' || activePage === 'newsPost'
                 : activePage === item.id;
               return (
                 <a
@@ -137,8 +182,8 @@ export const HomepageLayout: React.FC<HomepageLayoutProps> = ({
             <nav className="flex flex-col space-y-3">
               {navItems.map((item) => {
                 const targetPath = getLocalizedPath(item.id, lang);
-                const isActive = item.isGuides
-                  ? activePage === 'ownersGuide' || activePage === 'googleMapsZaloGuide'
+                const isActive = item.isNews
+                  ? activePage === 'news' || activePage === 'newsPost'
                   : activePage === item.id;
                 return (
                   <a
@@ -153,6 +198,13 @@ export const HomepageLayout: React.FC<HomepageLayoutProps> = ({
                   </a>
                 );
               })}
+              <a
+                href={getLocalizedPath('ownersGuide', lang)}
+                onClick={(e) => handleLinkClick(e, getLocalizedPath('ownersGuide', lang))}
+                className="text-base font-medium py-1 text-espresso/80"
+              >
+                {site.nav.guides}
+              </a>
               <a
                 href={getLocalizedPath('about', lang)}
                 onClick={(e) => handleLinkClick(e, getLocalizedPath('about', lang))}
@@ -247,6 +299,7 @@ export const HomepageLayout: React.FC<HomepageLayoutProps> = ({
                     ['home', site.footer.links.home],
                     ['showcase', site.footer.links.showcase],
                     ['pricing', site.footer.links.pricing],
+                    ['news', site.footer.links.news],
                     ['faq', site.footer.links.faq],
                     ['inquiries', site.footer.links.inquiries],
                   ] as [HomepagePageId, string][]

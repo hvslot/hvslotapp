@@ -1601,5 +1601,20 @@ service cloud.firestore {
           || isBrandTeamMember(existing().brandSlug)
         );
     }
+
+    // 9. HVSlot.com Public News & SaaS Updates (Root Admin write only)
+    match /platformPosts/{postId} {
+      allow get: if isValidId(postId)
+        && (isPrimaryAdmin() || (resource != null && resource.data.published == true));
+      allow list: if isPrimaryAdmin() || resource.data.published == true;
+      allow create, update, delete: if isPrimaryAdmin() && isValidId(postId);
+    }
+
+    // 10. HVSlot.com Editable Marketing Homepage Config (Root Admin write only)
+    match /siteConfig/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if true;
+      allow create, update, delete: if isPrimaryAdmin() && isValidId(configId);
+    }
   }
 }

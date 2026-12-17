@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   EN_ABOUT,
   EN_FAQ,
@@ -26,16 +26,38 @@ import {
   VI_TERMS,
 } from './vi';
 import { HOMEPAGE_IMAGES } from './media';
-import { resolveHomepageRoute } from './routeMap';
+import { getLocalizedPath, resolveHomepageRoute } from './routeMap';
 import { applyMarketingSeo } from './seo';
-import { HomepageLayout } from './components/HomepageLayout';
+import {
+  HomepageLayout,
+  type HomepageAnnouncementStrip,
+} from './components/HomepageLayout';
 import { HomePageView } from './components/HomePageView';
 import { PricingPageView } from './components/PricingPageView';
 import { ShowcasePageView } from './components/ShowcasePageView';
 import { FaqPageView } from './components/FaqPageView';
 import { InquiriesPageView } from './components/InquiriesPageView';
 import { EditableArticleView } from './components/EditableArticleView';
-import type { EditableArticlePageContent, HomepagePageId, MarketingLang, PageMeta } from './types';
+import { NewsListView } from './components/NewsListView';
+import { NewsPostView } from './components/NewsPostView';
+import {
+  fetchPublishedPlatformPostBySlug,
+  fetchPublishedPlatformPosts,
+  fetchSiteHomeConfig,
+  getCategoryLabel,
+  getLocalizedPostView,
+  type PlatformPost,
+  type SiteHomeConfig,
+  type SiteHomeConfigLocaleFields,
+} from '../services/platformCmsService';
+import type {
+  EditableArticlePageContent,
+  FaqPageContent,
+  HomePageContent,
+  HomepagePageId,
+  MarketingLang,
+  PageMeta,
+} from './types';
 
 interface HomepageAppProps {
   isPreviewHost: boolean;
@@ -53,9 +75,59 @@ function getLocationSnapshot() {
 
 export const HomepageApp: React.FC<HomepageAppProps> = ({ isPreviewHost }) => {
   const [loc, setLoc] = useState(getLocationSnapshot);
+  const [publishedPosts, setPublishedPosts] = useState<PlatformPost[]>([]);
+  const [postsLoading, setPostsLoading] = useState(true);
+  const [siteConfig, setSiteConfig] = useState<SiteHomeConfig | null>(null);
+  const [fetchedSinglePost, setFetchedSinglePost] = useState<PlatformPost | null>(null);
+  const [singlePostLoading, setSinglePostLoading] = useState(false);
 
   const resolved = resolveHomepageRoute(loc.pathname);
-  const { pageId, lang, redirectTo } = resolved;
+  const { pageId, lang, postSlug, redirectTo } = resolved;
+
+  // Load public siteConfig/hvslot_home and published platformPosts from Firestore
+  useEffect(() => {
+    let active = true;
+    const loadPublicCms = async () => {
+      setPostsLoading(true);
+      const [cfg, posts] = await Promise.all([
+        fetchSiteHomeConfig(),
+        fetchPublishedPlatformPosts(24),
+      ]);
+      if (!active) return;
+      setSiteConfig(cfg);
+      setPublishedPosts(posts);
+      setPostsLoading(false);
+    };
+    void loadPublicCms();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Direct lookup if visiting /news/[slug] and post wasn't in initial batch
+  useEffect(() => {
+    if (pageId !== 'newsPost' || !postSlug) {
+      setFetchedSinglePost(null);
+      return;
+    }
+    const existing = publishedPosts.find((p) => p.slug === postSlug);
+    if (existing) {
+      setFetchedSinglePost(existing);
+      return;
+    }
+    if (postsLoading) return;
+
+    let active = true;
+    setSinglePostLoading(true);
+    void fetchPublishedPlatformPostBySlug(postSlug).then((found) => {
+      if (!active) return;
+      setFetchedSinglePost(found);
+      setSinglePostLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [pageId, postSlug, publishedPosts, postsLoading]);
 
   // Handle legacy .html or unknown slug redirects cleanly via history.replaceState
   useEffect(() => {
@@ -102,12 +174,107 @@ export const HomepageApp: React.FC<HomepageAppProps> = ({ isPreviewHost }) => {
     [isPreviewHost]
   );
 
+  // Resolve locale-specific overrides from siteConfig/hvslot_home (graceful fallback to hardcoded copy)
+  const localeOverrides: SiteHomeConfigLocaleFields | null = useMemo(() => {
+    if (!siteConfig) return null;
+    if (lang === 'vi' && siteConfig.i18n?.vi) {
+      return siteConfig.i18n.vi;
+    }
+    return siteConfig;
+  }, [siteConfig, lang]);
+
   const site = lang === 'vi' ? VI_SITE : EN_SITE;
-  const homeContent = lang === 'vi' ? VI_HOME : EN_HOME;
   const pricingContent = lang === 'vi' ? VI_PRICING : EN_PRICING;
   const showcaseContent = lang === 'vi' ? VI_SHOWCASE : EN_SHOWCASE;
-  const faqContent = lang === 'vi' ? VI_FAQ : EN_FAQ;
   const inquiriesContent = lang === 'vi' ? VI_INQUIRIES : EN_INQUIRIES;
+
+  const mergedHomeContent: HomePageContent = useMemo(() => {
+    const base = lang === 'vi' ? VI_HOME : EN_HOME;
+    if (!localeOverrides) return base;
+    const customPlans =
+      localeOverrides.pricingHighlights && localeOverrides.pricingHighlights.length > 0
+        ? localeOverrides.pricingHighlights.map((p) => ({
+            name: p.name,
+            price: p.price,
+            timeline: p.timeline,
+            note: p.note,
+          }))
+        : base.pricingPreview.featuredPlans;
+
+    return {
+      ...base,
+      hero: {
+        ...base.hero,
+        headline: localeOverrides.heroHeadline?.trim() || base.hero.headline,
+        subheadline: localeOverrides.heroSubtitle?.trim() || base.hero.subheadline,
+        primaryCta: localeOverrides.primaryCtaLabel?.trim() || base.hero.primaryCta,
+        secondaryCta: localeOverrides.secondaryCtaLabel?.trim() || base.hero.secondaryCta,
+      },
+      pricingPreview: {
+        ...base.pricingPreview,
+        featuredPlans: customPlans,
+      },
+    };
+  }, [lang, localeOverrides]);
+
+  const mergedFaqContent: FaqPageContent = useMemo(() => {
+    const base = lang === 'vi' ? VI_FAQ : EN_FAQ;
+    if (!localeOverrides?.faqItems || localeOverrides.faqItems.length === 0) {
+      return base;
+    }
+    const validCustom = localeOverrides.faqItems.filter(
+      (item) => item.question.trim() && item.answer.trim()
+    );
+    if (validCustom.length === 0) return base;
+    return {
+      ...base,
+      items: validCustom.map((item) => ({
+        category: item.category.trim() || (lang === 'vi' ? 'Câu hỏi chung' : 'General'),
+        question: item.question.trim(),
+        answer: item.answer.trim(),
+      })),
+    };
+  }, [lang, localeOverrides]);
+
+  const activePost: PlatformPost | null = useMemo(() => {
+    if (pageId !== 'newsPost' || !postSlug) return null;
+    return publishedPosts.find((p) => p.slug === postSlug) || fetchedSinglePost || null;
+  }, [pageId, postSlug, publishedPosts, fetchedSinglePost]);
+
+  // Slim top announcement strip: prioritize pinned published post, else optional siteConfig announcement bar
+  const announcementStrip: HomepageAnnouncementStrip | null = useMemo(() => {
+    const pinnedPost = publishedPosts.find((p) => p.published && p.pinnedToHomepage);
+    if (pinnedPost) {
+      const locPost = getLocalizedPostView(pinnedPost, lang);
+      return {
+        label: getCategoryLabel(pinnedPost.category, lang),
+        text: locPost.title,
+        href: getLocalizedPath('newsPost', lang, pinnedPost.slug),
+        external: false,
+      };
+    }
+
+    if (siteConfig?.announcementBarEnabled) {
+      const text =
+        (lang === 'vi' ? siteConfig.i18n?.vi?.announcementBarText : siteConfig.announcementBarText) ||
+        siteConfig.announcementBarText ||
+        '';
+      const href =
+        (lang === 'vi' ? siteConfig.i18n?.vi?.announcementBarLink : siteConfig.announcementBarLink) ||
+        siteConfig.announcementBarLink ||
+        getLocalizedPath('inquiries', lang);
+      if (text.trim()) {
+        return {
+          label: lang === 'vi' ? 'THÔNG BÁO' : 'UPDATE',
+          text: text.trim(),
+          href: href.trim(),
+          external: /^https?:\/\//i.test(href.trim()),
+        };
+      }
+    }
+
+    return null;
+  }, [publishedPosts, siteConfig, lang]);
 
   const getArticleContent = (
     id: Extract<
@@ -144,53 +311,155 @@ export const HomepageApp: React.FC<HomepageAppProps> = ({ isPreviewHost }) => {
     }
   };
 
-  // Resolve current page metadata for SEO & bidirectional hreflang
-  const getPageMeta = (): PageMeta => {
+  // Resolve current page metadata for SEO, canonical URLs, OG tags, and BlogPosting JSON-LD
+  const seoPayload = useMemo((): {
+    meta: PageMeta;
+    blogPost?: {
+      slug: string;
+      headline: string;
+      description: string;
+      coverImageUrl?: string;
+      publishedAt: string;
+      updatedAt?: string;
+      authorName: string;
+      category: string;
+    };
+  } => {
+    if (pageId === 'news') {
+      return {
+        meta:
+          lang === 'vi'
+            ? {
+                title: 'Tin Tức & Cập Nhật Nền Tảng — HVSlot',
+                description:
+                  'Cập nhật tính năng mới, thông báo và hướng dẫn đặt lịch trực tiếp không cọc từ đội ngũ HVSlot.',
+              }
+            : {
+                title: 'News & SaaS Updates — HVSlot',
+                description:
+                  'Latest product releases, platform announcements, and local booking guides from HVSlot.',
+              },
+      };
+    }
+
+    if (pageId === 'newsPost' && activePost) {
+      const locPost = getLocalizedPostView(activePost, lang);
+      return {
+        meta: {
+          title: `${locPost.seoTitle} | HVSlot`,
+          description: locPost.seoDescription || locPost.summary || locPost.title,
+        },
+        blogPost: {
+          slug: activePost.slug,
+          headline: locPost.title,
+          description: locPost.seoDescription || locPost.summary || locPost.title,
+          coverImageUrl: activePost.coverImageUrl || undefined,
+          publishedAt: activePost.publishedAt,
+          updatedAt: activePost.updatedAt,
+          authorName: activePost.authorName,
+          category: getCategoryLabel(activePost.category, lang),
+        },
+      };
+    }
+
     switch (pageId) {
       case 'home':
-        return homeContent.meta;
+        return { meta: mergedHomeContent.meta };
       case 'pricing':
-        return pricingContent.meta;
+        return { meta: pricingContent.meta };
       case 'showcase':
-        return showcaseContent.meta;
+        return { meta: showcaseContent.meta };
       case 'faq':
-        return faqContent.meta;
+        return { meta: mergedFaqContent.meta };
       case 'inquiries':
-        return inquiriesContent.meta;
+        return { meta: inquiriesContent.meta };
+      case 'newsPost':
+        return {
+          meta: {
+            title: lang === 'vi' ? 'Tin tức HVSlot' : 'HVSlot News',
+            description:
+              lang === 'vi'
+                ? 'Cập nhật nền tảng và tin tức từ HVSlot.'
+                : 'Platform news and updates from HVSlot.',
+          },
+        };
       case 'about':
       case 'ownersGuide':
       case 'googleMapsZaloGuide':
       case 'privacy':
       case 'terms':
-        return getArticleContent(pageId, lang).meta;
+        return { meta: getArticleContent(pageId, lang).meta };
     }
-  };
-
-  const currentMeta = getPageMeta();
+  }, [
+    pageId,
+    lang,
+    activePost,
+    mergedHomeContent.meta,
+    pricingContent.meta,
+    showcaseContent.meta,
+    mergedFaqContent.meta,
+    inquiriesContent.meta,
+  ]);
 
   useEffect(() => {
     applyMarketingSeo({
       pageId,
       lang,
-      meta: currentMeta,
+      meta: seoPayload.meta,
       ogImagePath: HOMEPAGE_IMAGES.hero,
-      faqItems: pageId === 'faq' ? faqContent.items : undefined,
+      faqItems: pageId === 'faq' ? mergedFaqContent.items : undefined,
+      postSlug,
+      blogPost: seoPayload.blogPost,
     });
-  }, [pageId, lang, currentMeta, faqContent.items]);
+  }, [pageId, lang, seoPayload, mergedFaqContent.items, postSlug]);
 
   const preselectedPlanId =
     new URLSearchParams(loc.search).get('plan') || undefined;
 
+  const featuredShowcases =
+    localeOverrides?.featuredShowcases && localeOverrides.featuredShowcases.length > 0
+      ? localeOverrides.featuredShowcases
+      : siteConfig?.featuredShowcases || [];
+
   const renderPage = () => {
     switch (pageId) {
       case 'home':
-        return <HomePageView content={homeContent} lang={lang} onNavigate={navigate} />;
+        return (
+          <HomePageView
+            content={mergedHomeContent}
+            lang={lang}
+            publishedPosts={publishedPosts}
+            featuredShowcases={featuredShowcases}
+            primaryCtaHref={localeOverrides?.primaryCtaLink}
+            secondaryCtaHref={localeOverrides?.secondaryCtaLink}
+            onNavigate={navigate}
+          />
+        );
       case 'pricing':
         return <PricingPageView content={pricingContent} lang={lang} onNavigate={navigate} />;
       case 'showcase':
         return <ShowcasePageView content={showcaseContent} lang={lang} onNavigate={navigate} />;
+      case 'news':
+        return (
+          <NewsListView
+            posts={publishedPosts}
+            loading={postsLoading}
+            lang={lang}
+            onNavigate={navigate}
+          />
+        );
+      case 'newsPost':
+        return (
+          <NewsPostView
+            post={activePost}
+            recentPosts={publishedPosts}
+            loading={postsLoading || singlePostLoading}
+            lang={lang}
+            onNavigate={navigate}
+          />
+        );
       case 'faq':
-        return <FaqPageView content={faqContent} lang={lang} onNavigate={navigate} />;
+        return <FaqPageView content={mergedFaqContent} lang={lang} onNavigate={navigate} />;
       case 'inquiries':
         return (
           <InquiriesPageView
@@ -220,6 +489,8 @@ export const HomepageApp: React.FC<HomepageAppProps> = ({ isPreviewHost }) => {
       site={site}
       activePage={pageId}
       lang={lang}
+      postSlug={postSlug}
+      announcementStrip={announcementStrip}
       onNavigate={navigate}
     >
       {renderPage()}

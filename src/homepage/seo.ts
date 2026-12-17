@@ -27,23 +27,46 @@ function setLink(rel: string, href: string, hreflang?: string): void {
   el.setAttribute('href', href);
 }
 
+export interface BlogPostingSeoPayload {
+  slug: string;
+  headline: string;
+  description: string;
+  coverImageUrl?: string;
+  publishedAt: string;
+  updatedAt?: string;
+  authorName: string;
+  category: string;
+}
+
 export function applyMarketingSeo(options: {
   pageId: HomepagePageId;
   lang: MarketingLang;
   meta: PageMeta;
   ogImagePath?: string;
   faqItems?: FaqItem[];
+  postSlug?: string;
+  blogPost?: BlogPostingSeoPayload;
 }): void {
   if (typeof document === 'undefined') return;
-  const { pageId, lang, meta, ogImagePath, faqItems } = options;
+  const { pageId, lang, meta, ogImagePath, faqItems, postSlug, blogPost } = options;
 
-  const canonicalUrl = getCanonicalUrl(pageId, lang);
-  const enUrl = getCanonicalUrl(pageId, 'en');
-  const viUrl = getCanonicalUrl(pageId, 'vi');
-  const ogImageUrl = ogImagePath
-    ? ogImagePath.startsWith('http')
-      ? ogImagePath
-      : `${MARKETING_ORIGIN}${ogImagePath}`
+  const resolvedSlug = blogPost?.slug || postSlug;
+  // For /news/[slug], canonical URL is strictly https://hvslot.com/news/[slug] (and localized for /vi/tin-tuc/[slug])
+  const canonicalUrl =
+    pageId === 'newsPost' && resolvedSlug
+      ? lang === 'en'
+        ? `${MARKETING_ORIGIN}/news/${resolvedSlug}`
+        : `${MARKETING_ORIGIN}/vi/tin-tuc/${resolvedSlug}`
+      : getCanonicalUrl(pageId, lang, resolvedSlug);
+
+  const enUrl = getCanonicalUrl(pageId, 'en', resolvedSlug);
+  const viUrl = getCanonicalUrl(pageId, 'vi', resolvedSlug);
+
+  const chosenImage = blogPost?.coverImageUrl || ogImagePath;
+  const ogImageUrl = chosenImage
+    ? chosenImage.startsWith('http')
+      ? chosenImage
+      : `${MARKETING_ORIGIN}${chosenImage}`
     : `${MARKETING_ORIGIN}/icon-512.png`;
 
   document.documentElement.lang = lang;
@@ -53,7 +76,7 @@ export function applyMarketingSeo(options: {
   setMeta('name', 'robots', 'index, follow');
 
   setMeta('property', 'og:site_name', 'HVSlot');
-  setMeta('property', 'og:type', 'website');
+  setMeta('property', 'og:type', blogPost ? 'article' : 'website');
   setMeta('property', 'og:title', meta.title);
   setMeta('property', 'og:description', meta.description);
   setMeta('property', 'og:url', canonicalUrl);
@@ -109,6 +132,31 @@ export function applyMarketingSeo(options: {
       },
     },
   ];
+
+  if (blogPost) {
+    graphNodes.push({
+      '@type': 'BlogPosting',
+      '@id': `${canonicalUrl}#article`,
+      mainEntityOfPage: {
+        '@type': 'WebPage',
+        '@id': canonicalUrl,
+      },
+      headline: blogPost.headline,
+      description: blogPost.description,
+      image: [ogImageUrl],
+      datePublished: blogPost.publishedAt,
+      dateModified: blogPost.updatedAt || blogPost.publishedAt,
+      articleSection: blogPost.category,
+      inLanguage: lang,
+      author: {
+        '@type': 'Person',
+        name: blogPost.authorName || 'Henry Vo • HVSlot',
+      },
+      publisher: {
+        '@id': `${MARKETING_ORIGIN}/#organization`,
+      },
+    });
+  }
 
   if (faqItems && faqItems.length > 0) {
     graphNodes.push({

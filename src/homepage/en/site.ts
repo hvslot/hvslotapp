@@ -7,6 +7,7 @@ export const EN_SITE: SiteChromeContent = {
   nav: {
     showcase: 'Showcase',
     pricing: 'Pricing',
+    news: 'News',
     faq: 'FAQ',
     guides: 'Guides',
     inquiries: 'Inquiries',
@@ -26,6 +27,7 @@ export const EN_SITE: SiteChromeContent = {
       home: 'Home',
       showcase: 'Showcase',
       pricing: '2027 Pricing',
+      news: 'News & Updates',
       faq: 'FAQ',
       inquiries: 'Request Setup',
       about: 'About HVSlot',

@@ -5,6 +5,8 @@ export type HomepagePageId =
   | 'about'
   | 'showcase'
   | 'pricing'
+  | 'news'
+  | 'newsPost'
   | 'faq'
   | 'inquiries'
   | 'ownersGuide'
@@ -24,6 +26,7 @@ export interface SiteChromeContent {
   nav: {
     showcase: string;
     pricing: string;
+    news: string;
     faq: string;
     guides: string;
     inquiries: string;
@@ -42,6 +45,7 @@ export interface SiteChromeContent {
       home: string;
       showcase: string;
       pricing: string;
+      news: string;
       faq: string;
       inquiries: string;
       about: string;
