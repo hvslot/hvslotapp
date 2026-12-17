@@ -212,22 +212,31 @@ export function buildVendorSummaryText(params: {
 }): string {
   const { businessName, brandSlug, booking } = params;
   const { dateLabel, timeLabel } = splitBookingDateTime(booking.datetime);
+  const trackUrl = buildBookingReconfirmQrUrl(brandSlug, booking.refCode || booking.code);
   const packingNotes =
-    [booking.preferences, booking.staffNote].filter(Boolean).join(' • ') ||
-    'Verify batch & packing slip prior to dispatch';
+    [booking.note || booking.notes, booking.preferences, booking.staffNote]
+      .filter(Boolean)
+      .filter((v, idx, arr) => arr.indexOf(v) === idx)
+      .join(' • ') || 'Verify batch & packing slip prior to dispatch';
 
   return [
-    `PRE-ORDER RECEIPT • ${businessName.toUpperCase()} (${brandSlug}.hvslot.com)`,
-    `Estimated Total: ${booking.total}`,
-    `${booking.code} • ${dateLabel} • ${timeLabel}`,
-    `Item: ${booking.item}`,
-    booking.productRefCode ? `Product Ref: ${booking.productRefCode}` : '',
-    booking.options ? `Options: ${booking.options}` : '',
-    `Location / Delivery: ${booking.address || deriveFulfillmentBadge(booking)}`,
-    `Guest: ${booking.guestName} (${booking.contact}) • ${formatReconfirmChannelLabel(booking.reconfirmChannel)}`,
-    booking.guestEmail ? `Email: ${booking.guestEmail}` : '',
-    `Prep / Packing Reminders: ${packingNotes}`,
-    `Assigned: ${booking.assignedStaff || 'Unassigned'}`,
+    `PRE-ORDER SUMMARY • ${businessName.toUpperCase()} (${brandSlug}.hvslot.com)`,
+    `Ref Code: ${booking.refCode || booking.code}`,
+    `Schedule: ${dateLabel} • ${timeLabel}`,
+    `Items: ${booking.servicesSummary || booking.itemName || booking.item}`,
+    booking.itemRefCode || booking.productRefCode
+      ? `Product Ref: ${booking.itemRefCode || booking.productRefCode}`
+      : '',
+    `Fulfillment: ${booking.fulfillmentOrVenue || booking.options || deriveFulfillmentBadge(booking)}`,
+    booking.deliveryAddress || booking.address
+      ? `Delivery / Shipping Address: ${booking.deliveryAddress || booking.address}`
+      : '',
+    `Estimated Subtotal (excl. VAT, shipping & arising fees): ${booking.totalAmount || booking.total}`,
+    `Balance Note: ${booking.balanceNote || 'COD / Pay upon confirmation'}`,
+    `Buyer: ${booking.guestName} (${booking.phone || booking.guestContact || booking.contact}) • ${formatReconfirmChannelLabel(booking.contactMethod || booking.reconfirmChannel)}`,
+    booking.email || booking.guestEmail ? `Email: ${booking.email || booking.guestEmail}` : '',
+    `Note: ${packingNotes}`,
+    `Track Pre-Order: ${trackUrl}`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -346,7 +355,7 @@ export function buildDefaultThankYouNote(
 ): string {
   const cleanName = (businessName || 'our team').trim();
   if (isPreorder) {
-    return `Thank you for your pre-order with ${cleanName}! We will verify stock with our partner shop and confirm your dispatch or pickup details shortly. Scan the QR code to track your pre-order status.`;
+    return `Thank you for your pre-order with ${cleanName}! We will check stock with our partner shop and confirm your dispatch or pickup details shortly. No upfront payment is required right now.`;
   }
   return `Thank you for your reservation with ${cleanName}! We look forward to welcoming you. Scan the QR code below to reconfirm or track your reservation.`;
 }

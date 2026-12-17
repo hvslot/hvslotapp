@@ -117,7 +117,8 @@ export function buildLocalCustomerUpsert(
     0
   );
 
-  const cleanEmail = (booking.guestEmail || '').trim();
+  const primaryPhone = (booking.phone || booking.guestContact || booking.contact || '').trim();
+  const cleanEmail = (booking.email || booking.guestEmail || '').trim();
   const resolvedEmail = cleanEmail || existing?.email || undefined;
   const resolvedCountryGroup = (booking.countryGroup || '').trim() || existing?.countryGroup || undefined;
   const resolvedSource: BookingSource = booking.source || existing?.lastSource || 'Direct Web';
@@ -127,7 +128,7 @@ export function buildLocalCustomerUpsert(
     brandSlug,
     ownerUid: ownerUid || booking.ownerUid || existing?.ownerUid,
     fullName: (booking.guestName || existing?.fullName || 'Guest').trim().slice(0, 100),
-    phone: (booking.contact || existing?.phone || '').trim().slice(0, 80),
+    phone: (primaryPhone || existing?.phone || '').trim().slice(0, 80),
     email: resolvedEmail ? resolvedEmail.slice(0, 160) : undefined,
     countryGroup: resolvedCountryGroup ? resolvedCountryGroup.slice(0, 60) : undefined,
     lastSource: resolvedSource,
@@ -219,7 +220,7 @@ export async function syncBookingToCustomerInFirebase(
     }
   } catch (error) {
     if (!isOfflineOrPermissionFallback(error)) {
-      console.error(`Failed syncing customer record at ${path}:`, error);
+      console.warn(`Best-effort customer sync skipped at ${path}:`, error);
     }
   }
 

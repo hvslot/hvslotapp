@@ -50,6 +50,42 @@ import {
   sortCatalogItems,
 } from '../../utils/seo';
 
+function getProductVariantChoices(
+  prod: BrandProductItem,
+  loc: ReturnType<typeof getLocalizedItemText>
+): { label: string; displayLabel: string; price: number }[] {
+  if (prod.variants && prod.variants.length > 0) {
+    return prod.variants.map((v, vi) => ({
+      label: v.label,
+      displayLabel: loc.variantLabels?.[vi] || v.label,
+      price: v.priceVnd,
+    }));
+  }
+  const spec1 = prod.defaultSpec1 || prod.spec1Opts?.[0] || 'Standard';
+  const spec2Opts =
+    prod.spec2Opts && prod.spec2Opts.length > 0
+      ? prod.spec2Opts
+      : [{ label: 'Standard', deltaPriceVnd: 0 }];
+  return spec2Opts.map((opt, idx) => {
+    const rawLabel = spec1 === opt.label ? spec1 : `${spec1} · ${opt.label}`;
+    const dispSpec2 = loc.spec2Opts?.[idx] || opt.label;
+    const dispLabel = spec1 === opt.label ? dispSpec2 : `${dispSpec2}`;
+    return {
+      label: rawLabel,
+      displayLabel: dispLabel,
+      price: prod.basePriceVnd + (opt.deltaPriceVnd || 0),
+    };
+  });
+}
+
+function isLongPrepProduct(prod: BrandProductItem): boolean {
+  return (
+    (typeof prod.minLeadDays === 'number' && prod.minLeadDays >= 7) ||
+    prod.productLeadTimeMode === 'global_sourcing' ||
+    prod.productLeadTimeMode === 'long_prep'
+  );
+}
+
 export function HenryVoSelectsTemplate({
   brandDoc,
   lang: propLang,
@@ -93,25 +129,28 @@ export function HenryVoSelectsTemplate({
   const [selectedProductId, setSelectedProductId] = useState(
     activeProducts[0]?.prod.id || ''
   );
+  const [selectedVariantIdxByProduct, setSelectedVariantIdxByProduct] = useState<
+    Record<string, number>
+  >({});
   const [cartItems, setCartItems] = useState<BookingCartItem[]>(() => {
     const first = activeProducts.find((x) => x.prod.stockStatus !== 'sold_out');
     if (!first) return [];
     const { prod, refCode } = first;
-    const spec1 = prod.defaultSpec1 || prod.spec1Opts[0] || 'Standard';
-    const spec2 = prod.spec2Opts[0] || { label: 'Standard', deltaPriceVnd: 0 };
-    const label =
-      prod.variants?.[0]?.label || (spec1 === spec2.label ? spec1 : `${spec1} · ${spec2.label}`);
-    const price = prod.variants?.[0]?.priceVnd ?? prod.basePriceVnd + (spec2.deltaPriceVnd || 0);
+    const loc = getLocalizedItemText(prod, activeLang);
+    const choices = getProductVariantChoices(prod, loc);
+    const firstChoice = choices[0];
     return [
       {
         id: prod.id,
         kind: 'product',
         refCode,
-        name: getLocalizedItemText(prod, activeLang).name,
-        variantLabel: label,
-        unitPrice: price,
+        name: loc.name,
+        variantLabel: firstChoice.label,
+        unitPrice: firstChoice.price,
         quantity: 1,
-        lineTotal: price,
+        lineTotal: firstChoice.price,
+        minLeadDays: prod.minLeadDays,
+        productLeadTimeMode: prod.productLeadTimeMode,
       },
     ];
   });
@@ -129,25 +168,39 @@ export function HenryVoSelectsTemplate({
   );
   const [chatBookingCode, setChatBookingCode] = useState(initialLookupCode || '');
 
-  const addProductToCart = (prod: BrandProductItem, refCode: string) => {
+  const addProductToCart = (
+    prod: BrandProductItem,
+    refCode: string,
+    variantIdxOverride?: number
+  ) => {
     if (prod.stockStatus === 'sold_out') return;
-    const spec1 = prod.defaultSpec1 || prod.spec1Opts[0] || 'Standard';
-    const spec2 = prod.spec2Opts[0] || { label: 'Standard', deltaPriceVnd: 0 };
-    const label =
-      prod.variants?.[0]?.label || (spec1 === spec2.label ? spec1 : `${spec1} · ${spec2.label}`);
-    const price = prod.variants?.[0]?.priceVnd ?? prod.basePriceVnd + (spec2.deltaPriceVnd || 0);
-    const locName = getLocalizedItemText(prod, activeLang).name;
+    const loc = getLocalizedItemText(prod, activeLang);
+    const choices = getProductVariantChoices(prod, loc);
+    const chosenIdx =
+      variantIdxOverride ?? selectedVariantIdxByProduct[prod.id] ?? 0;
+    const choice = choices[chosenIdx] || choices[0];
 
     setSelectedProductId(prod.id);
     setActiveMode('preorder');
     setHighlightedRefCode(refCode);
 
     setCartItems((prev) => {
-      const idx = prev.findIndex((i) => i.kind === 'product' && i.id === prod.id);
+      const idx = prev.findIndex(
+        (i) =>
+          i.kind === 'product' &&
+          i.id === prod.id &&
+          i.variantLabel === choice.label
+      );
       if (idx >= 0) {
         const next = [...prev];
         const qty = Math.min(50, next[idx].quantity + 1);
-        next[idx] = { ...next[idx], quantity: qty, lineTotal: qty * next[idx].unitPrice };
+        next[idx] = {
+          ...next[idx],
+          quantity: qty,
+          lineTotal: qty * next[idx].unitPrice,
+          minLeadDays: prod.minLeadDays,
+          productLeadTimeMode: prod.productLeadTimeMode,
+        };
         return next;
       }
       return [
@@ -156,11 +209,13 @@ export function HenryVoSelectsTemplate({
           id: prod.id,
           kind: 'product',
           refCode,
-          name: locName,
-          variantLabel: label,
-          unitPrice: price,
+          name: loc.name,
+          variantLabel: choice.label,
+          unitPrice: choice.price,
           quantity: 1,
-          lineTotal: price,
+          lineTotal: choice.price,
+          minLeadDays: prod.minLeadDays,
+          productLeadTimeMode: prod.productLeadTimeMode,
         },
       ];
     });
@@ -219,7 +274,10 @@ export function HenryVoSelectsTemplate({
   }
 
   const scrollToForm = () => {
-    document.getElementById('booking-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    (document.getElementById('preorder') || document.getElementById('booking-panel'))?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
   };
 
   const handleTriggerOffer = (post: BrandUpdatePost) => {
@@ -242,7 +300,7 @@ export function HenryVoSelectsTemplate({
   };
 
   const handleCopyItemLink = async (refCode: string) => {
-    const shareUrl = buildBrandItemUrl(brandDoc.brandSlug, refCode, 'preorder', true);
+    const shareUrl = buildBrandItemUrl(brandDoc.brandSlug, refCode, 'preorder', false);
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopiedLinkRef(refCode);
@@ -301,30 +359,26 @@ export function HenryVoSelectsTemplate({
                 className="inline-flex items-center gap-1.5 font-bold text-espresso hover:text-champagne"
               >
                 <MessageCircle className="w-4 h-4 text-champagne" />
-                <span>{brandDoc.businessInfo.whatsapp}</span>
+                <span>{brandDoc.businessInfo.whatsapp || '+84 899 945 679'}</span>
               </a>
               <span className="text-champagne">·</span>
               <a
-                href={`mailto:${brandDoc.businessInfo.email}`}
+                href={`mailto:${brandDoc.businessInfo.email || 'sales@henryvoselects.com'}`}
                 className="inline-flex items-center gap-1 font-semibold text-espresso hover:text-champagne"
               >
                 <Mail className="w-3.5 h-3.5 text-champagne" />
-                <span>{brandDoc.businessInfo.email}</span>
+                <span>{brandDoc.businessInfo.email || 'sales@henryvoselects.com'}</span>
               </a>
-              {brandDoc.businessInfo.contactPageUrl && (
-                <>
-                  <span className="text-champagne">·</span>
-                  <a
-                    href={brandDoc.businessInfo.contactPageUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-semibold text-champagne hover:underline"
-                  >
-                    <span>henryvoselects.com/contact</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                </>
-              )}
+              <span className="text-champagne">·</span>
+              <a
+                href={brandDoc.businessInfo.contactPageUrl || 'https://www.henryvoselects.com/contact'}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-champagne hover:underline"
+              >
+                <span>henryvoselects.com/contact</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
             </div>
           </div>
 
@@ -366,7 +420,7 @@ export function HenryVoSelectsTemplate({
           totalMatchingCount={filteredProducts.length}
         />
 
-        <section aria-label={t.nav.products} className="space-y-4">
+        <section id="products" aria-label={t.nav.products} className="scroll-mt-32 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-champagne/25 pb-3">
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-champagne">
@@ -397,6 +451,12 @@ export function HenryVoSelectsTemplate({
             <div className="grid grid-cols-1 gap-4">
               {filteredProducts.map(({ prod, refCode }) => {
                 const loc = getLocalizedItemText(prod, activeLang);
+                const variantChoices = getProductVariantChoices(prod, loc);
+                const activeVariantIdx = Math.min(
+                  selectedVariantIdxByProduct[prod.id] ?? 0,
+                  Math.max(0, variantChoices.length - 1)
+                );
+                const activeVariant = variantChoices[activeVariantIdx] || variantChoices[0];
                 const qtyInCart = cartItems
                   .filter((c) => c.kind === 'product' && c.id === prod.id)
                   .reduce((s, c) => s + c.quantity, 0);
@@ -404,6 +464,7 @@ export function HenryVoSelectsTemplate({
                 const isCopied = copiedRefCode === refCode;
                 const isLinkCopied = copiedLinkRef === refCode;
                 const soldOut = prod.stockStatus === 'sold_out';
+                const longPrep = isLongPrepProduct(prod);
                 const isExpanded = Boolean(expandedIds[`prod-${prod.id}`]);
                 const hasMoreDetails = loc.description.length > 120 || loc.highlights.length > 0;
 
@@ -455,6 +516,11 @@ export function HenryVoSelectsTemplate({
                                   {t.common.soldOut}
                                 </span>
                               )}
+                              {longPrep && (
+                                <span className="px-1.5 py-0.5 rounded bg-sunburst/35 border border-champagne/50 text-espresso text-[10px] normal-case tracking-normal">
+                                  10+ days prep / global sourcing
+                                </span>
+                              )}
                             </div>
 
                             <div className="flex items-center gap-1.5">
@@ -498,9 +564,11 @@ export function HenryVoSelectsTemplate({
                               {loc.subtitle}
                             </div>
                           )}
-                          <div className="text-xs font-semibold text-slate">
-                            {t.storefront.partnerOriginLabel} {prod.partnerOrigin}
-                          </div>
+                          {prod.partnerOrigin && (
+                            <div className="text-xs font-semibold text-slate">
+                              {t.storefront.partnerOriginLabel} {prod.partnerOrigin}
+                            </div>
+                          )}
                           <p
                             className={`text-xs sm:text-sm text-slate leading-relaxed ${
                               isExpanded ? '' : 'line-clamp-3'
@@ -539,28 +607,44 @@ export function HenryVoSelectsTemplate({
                             </button>
                           )}
 
-                          <div className="flex flex-wrap gap-2 pt-1 text-xs text-espresso tabular-nums">
-                            {prod.spec2Opts.map((opt, optIdx) => (
-                              <span
-                                key={opt.label}
-                                className="px-2 py-0.5 rounded bg-cream border border-champagne/30 font-semibold"
-                              >
-                                {loc.spec2Opts?.[optIdx] || opt.label}:{' '}
-                                {formatCatalogPrice(
-                                  prod.basePriceVnd + opt.deltaPriceVnd,
-                                  prod.currency || 'VND',
-                                  t.common.freeInquiry
-                                )}
-                              </span>
-                            ))}
-                          </div>
+                          {/* Interactive Pack / Weight Variant Selector */}
+                          {variantChoices.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 pt-1 text-xs tabular-nums">
+                              {variantChoices.map((choice, optIdx) => {
+                                const isSelected = optIdx === activeVariantIdx;
+                                return (
+                                  <button
+                                    key={choice.label}
+                                    type="button"
+                                    onClick={() =>
+                                      setSelectedVariantIdxByProduct((prev) => ({
+                                        ...prev,
+                                        [prod.id]: optIdx,
+                                      }))
+                                    }
+                                    className={`px-2.5 py-1 rounded-lg border font-semibold transition ${
+                                      isSelected
+                                        ? 'bg-sunburst/55 border-champagne text-espresso shadow-2xs'
+                                        : 'bg-cream border-champagne/30 text-espresso/85 hover:border-champagne'
+                                    }`}
+                                  >
+                                    {choice.displayLabel}:{' '}
+                                    {formatCatalogPrice(
+                                      choice.price,
+                                      prod.currency || 'VND',
+                                      t.common.freeInquiry
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-champagne/15">
                           <div className="text-base font-bold text-espresso tabular-nums">
-                            {t.common.fromPrice}{' '}
                             {formatCatalogPrice(
-                              prod.basePriceVnd,
+                              activeVariant?.price ?? prod.basePriceVnd,
                               prod.currency || 'VND',
                               t.common.freeInquiry
                             )}
@@ -581,7 +665,7 @@ export function HenryVoSelectsTemplate({
                             <button
                               type="button"
                               disabled={soldOut}
-                              onClick={() => addProductToCart(prod, refCode)}
+                              onClick={() => addProductToCart(prod, refCode, activeVariantIdx)}
                               className={`min-h-[36px] px-4 rounded-lg text-xs font-bold inline-flex items-center gap-1 transition disabled:opacity-45 disabled:cursor-not-allowed ${
                                 qtyInCart > 0
                                   ? 'bg-espresso text-white'
@@ -597,7 +681,7 @@ export function HenryVoSelectsTemplate({
                               ) : (
                                 <>
                                   <Plus className="w-3.5 h-3.5" />
-                                  <span>{t.common.add}</span>
+                                  <span>{t.storefront.addToPreorder || 'Add to Pre-Order'}</span>
                                 </>
                               )}
                             </button>
@@ -618,12 +702,16 @@ export function HenryVoSelectsTemplate({
         <div className="bg-white border border-champagne/35 rounded-2xl p-5 space-y-3">
           <div className="flex items-center gap-2 text-sm font-bold text-espresso">
             <PackageCheck className="w-4 h-4 text-champagne" />
-            <span>{t.footer.links.bookingPolicy}</span>
+            <span>{t.storefront.howToPreorderTitle || 'How to Pre-Order'}</span>
           </div>
           <ol className="space-y-2.5 text-xs sm:text-sm text-slate">
             {(localizedInfo.howToSteps.length > 0
               ? localizedInfo.howToSteps
-              : t.footer.modals.bookingPolicyBody
+              : [
+                  t.storefront.preorderStep1Desc,
+                  t.storefront.preorderStep2Desc,
+                  t.storefront.preorderStep3Desc,
+                ]
             ).map((step, i) => (
               <li key={step} className="flex items-start gap-2.5">
                 <span className="w-5 h-5 rounded-md bg-sunburst text-espresso font-bold text-xs flex items-center justify-center shrink-0 tabular-nums mt-0.5">
@@ -703,20 +791,22 @@ export function HenryVoSelectsTemplate({
         }
         leftContent={leftContent}
         rightStickyCard={
-          <FourBlockBookingForm
-            brandDoc={brandDoc}
-            activeMode={activeMode}
-            onChangeMode={setActiveMode}
-            selectedServiceId=""
-            onSelectServiceId={() => {}}
-            selectedProductId={selectedProductId}
-            onSelectProductId={setSelectedProductId}
-            cartItems={cartItems}
-            onUpdateCartItems={setCartItems}
-            existingBookings={bookings}
-            onCreateBooking={onCreateBooking}
-            onOpenGuestChat={(code) => openDrawer(code ? 'lookup' : 'chat', code)}
-          />
+          <div id="preorder-panel" className="scroll-mt-28">
+            <FourBlockBookingForm
+              brandDoc={brandDoc}
+              activeMode={activeMode}
+              onChangeMode={setActiveMode}
+              selectedServiceId=""
+              onSelectServiceId={() => {}}
+              selectedProductId={selectedProductId}
+              onSelectProductId={setSelectedProductId}
+              cartItems={cartItems}
+              onUpdateCartItems={setCartItems}
+              existingBookings={bookings}
+              onCreateBooking={onCreateBooking}
+              onOpenGuestChat={(code) => openDrawer(code ? 'lookup' : 'chat', code)}
+            />
+          </div>
         }
       />
 

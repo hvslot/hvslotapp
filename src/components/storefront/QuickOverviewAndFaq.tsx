@@ -38,6 +38,16 @@ export function QuickOverviewAndFaq({
   const bookingRules = getEffectiveBookingRules(brandDoc);
   const rulesCopy = formatBookingRulesCopy(bookingRules, lang);
   const isServiceOnly = supportsBooking && !supportsPreorder;
+  const isPreorderOnly = supportsPreorder && !supportsBooking;
+  const overviewHeading = isPreorderOnly
+    ? lang === 'vi'
+      ? 'Bảng Giá Sản Phẩm Nhanh'
+      : lang === 'ko'
+        ? '제품 및 가격 요약표'
+        : lang === 'ja'
+          ? '商品・価格一覧'
+          : 'Products & Prices Quick Overview'
+    : t.overview.tableHeading;
 
   const faqs: BrandFaqItem[] = [...localizedInfo.faqs];
   const faqTextLower = faqs.map((f) => `${f.q} ${f.a}`.toLowerCase()).join(' ');
@@ -126,7 +136,7 @@ export function QuickOverviewAndFaq({
 
   return (
     <div className="space-y-10">
-      {/* Services & Prices Quick Overview HTML Table */}
+      {/* Quick Overview HTML Table */}
       {(activeServices.length > 0 || activeProducts.length > 0) && (
         <section aria-labelledby="quick-overview-heading" className="space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-champagne/25 pb-2">
@@ -136,7 +146,7 @@ export function QuickOverviewAndFaq({
                 id="quick-overview-heading"
                 className="text-lg font-bold text-espresso tracking-tight"
               >
-                {t.overview.tableHeading}
+                {overviewHeading}
               </h2>
             </div>
             <span className="text-xs text-slate">

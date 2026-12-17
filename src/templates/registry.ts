@@ -30,7 +30,7 @@ export interface BrandTemplateProps {
   initialUpdateId?: string;
   initialReviewCode?: string;
   initialLookupCode?: string;
-  onCreateBooking: (record: BookingRecord) => void;
+  onCreateBooking: (record: BookingRecord) => Promise<void> | void;
   onSignUpAndBook?: (params: {
     brandSlug: string;
     name: string;

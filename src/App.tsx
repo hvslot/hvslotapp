@@ -1113,18 +1113,20 @@ export default function App() {
     return [nextProfile, ...list.filter((c) => !(c.brandSlug === slug && c.id === custId))];
   };
 
-  const handleCreateBooking = (
+  const handleCreateBooking = async (
     record: BookingRecord,
     entryChannel: BookingEntryChannel = 'live_booking_page'
-  ) => {
+  ): Promise<void> => {
     const cur = dbRef.current;
     const normalizedSlug = sanitizeSlug(record.brandSlug, true) || record.brandSlug;
     const ownerProfile = resolveBrandProfile(cur, normalizedSlug);
-    const customerKey = record.customerKey || normalizeCustomerKey(record.contact || record.guestName);
+    const rawPhoneContact = (record.phone || record.guestContact || record.contact || '').trim();
+    const customerKey =
+      record.customerKey || normalizeCustomerKey(rawPhoneContact || record.guestName);
     const existingForGuest = cur.bookings.filter(
       (b) =>
         b.brandSlug === normalizedSlug &&
-        normalizeCustomerKey(b.contact || b.guestName) === customerKey
+        normalizeCustomerKey(b.phone || b.guestContact || b.contact || b.guestName) === customerKey
     );
     const resolvedMode =
       record.mode || (record.type === 'Pre-Order' ? 'preorder' : 'booking');
@@ -1140,29 +1142,106 @@ export default function App() {
       ownerProfile.brandDocument?.businessName ||
       ownerProfile.businessName ||
       normalizedSlug;
-    const rawPhoneContact = (record.phone || record.guestContact || record.contact || '').trim();
+
+    const formatServicesSummary = (rec: BookingRecord): string => {
+      if (rec.servicesSummary && rec.servicesSummary.trim()) {
+        return rec.servicesSummary.trim().slice(0, 320);
+      }
+      if (Array.isArray(rec.items) && rec.items.length > 0) {
+        return rec.items
+          .map((it) => {
+            const label = it.variantLabel
+              ? `${it.name} (${it.variantLabel.replace(/\bmin\b/i, 'm')})`
+              : it.name;
+            return `${label.trim()} x ${Math.max(1, Number(it.quantity) || 1)}`;
+          })
+          .join(', ')
+          .slice(0, 320);
+      }
+      return (rec.item || 'Booking').trim().slice(0, 320);
+    };
+
+    const nameParts = (record.guestName || '').trim().split(/\s+/).filter(Boolean);
+    const resolvedFirstName =
+      (record.firstName || '').trim() || nameParts[0] || record.guestName || 'Guest';
+    const resolvedLastName =
+      record.lastName !== undefined
+        ? record.lastName.trim()
+        : nameParts.length > 1
+          ? nameParts.slice(1).join(' ')
+          : '';
+    const servicesSummary = formatServicesSummary(record);
+    const resolvedEmail = (record.email || record.guestEmail || '').trim();
+    const resolvedBalanceNote =
+      record.balanceNote ||
+      (resolvedMode === 'preorder' ? 'COD / Pay upon confirmation' : '');
+    const resolvedFulfillmentOrVenue =
+      record.fulfillmentOrVenue ||
+      record.fulfillmentMethod ||
+      record.seatingArea ||
+      record.therapistOrRoom ||
+      undefined;
+    const resolvedDeliveryAddress =
+      record.deliveryAddress !== undefined
+        ? record.deliveryAddress
+        : record.address !== undefined
+          ? record.address
+          : '';
+    const resolvedTotalAmount = record.totalAmount || record.total || '0 VND';
+    const resolvedNote = record.note || record.notes || record.preferences || record.staffNote || '';
+
     const enrichedRecord: BookingRecord = {
       ...record,
+      refCode: record.refCode || record.code,
       brandSlug: normalizedSlug,
       brandName: record.brandName || resolvedBrandName,
+      entryChannel: record.entryChannel || entryChannel,
+      firstName: resolvedFirstName,
+      lastName: resolvedLastName,
       contact: record.contact || rawPhoneContact,
       phone: rawPhoneContact,
       guestContact: rawPhoneContact,
+      email: resolvedEmail || undefined,
+      guestEmail: resolvedEmail || undefined,
+      contactMethod: record.contactMethod || record.reconfirmChannel,
+      itemName: record.itemName || servicesSummary || record.item,
+      servicesSummary,
+      itemRefCode: record.itemRefCode || record.productRefCode,
+      fulfillmentOrVenue: resolvedFulfillmentOrVenue,
+      deliveryAddress: resolvedDeliveryAddress,
+      address: resolvedDeliveryAddress,
+      date: record.date || record.arrivalDate,
+      time: record.time || record.arrivalTime,
+      timeWindow: record.timeWindow || record.arrivalTime,
+      totalAmount: resolvedTotalAmount,
+      total: record.total || resolvedTotalAmount,
+      balanceNote: resolvedBalanceNote || undefined,
+      note: resolvedNote || undefined,
+      notes: resolvedNote || undefined,
       mode: resolvedMode,
       customerKey,
       visits: Math.max(record.visits || 1, existingForGuest.length + 1),
       ownerUid: record.ownerUid || ownerProfile.uid || undefined,
       source: resolvedSource,
     };
-    const nextCustomers = upsertLocalCustomerList(cur.customers || [], enrichedRecord);
+
+    // Save-first to Cloud Firestore before swapping storefront UI to confirmation screen
+    await saveBookingToFirebase(enrichedRecord);
+
+    const latestDb = dbRef.current;
+    const nextCustomers = upsertLocalCustomerList(latestDb.customers || [], enrichedRecord);
     updateDb({
-      ...cur,
-      bookings: [enrichedRecord, ...cur.bookings],
+      ...latestDb,
+      bookings: [
+        enrichedRecord,
+        ...latestDb.bookings.filter((b) => b.code !== enrichedRecord.code),
+      ],
       customers: nextCustomers,
     });
     dispatchHvslotEvent('booking_created', enrichedRecord.brandSlug, enrichedRecord);
 
-    const brandDoc = cur.brandDocuments?.[enrichedRecord.brandSlug] || ownerProfile.brandDocument || null;
+    const brandDoc =
+      latestDb.brandDocuments?.[enrichedRecord.brandSlug] || ownerProfile.brandDocument || null;
     const brandName = brandDoc?.businessName || ownerProfile.businessName || enrichedRecord.brandSlug;
     const mergedBrandData: Record<string, unknown> = {
       ...(brandDoc ? (brandDoc as unknown as Record<string, unknown>) : {}),
@@ -1180,84 +1259,58 @@ export default function App() {
         ? auth.currentUser?.uid || session?.uid || ''
         : '';
 
-    const formatServicesSummary = (rec: BookingRecord): string => {
-      if (Array.isArray(rec.items) && rec.items.length > 0) {
-        return rec.items
-          .map((it) => {
-            const label = it.variantLabel
-              ? `${it.name} ${it.variantLabel.replace(/\bmin\b/i, 'm')}`
-              : it.name;
-            return `${label.trim()} x ${Math.max(1, Number(it.quantity) || 1)}`;
-          })
-          .join(', ')
-          .slice(0, 320);
-      }
-      return (rec.item || 'Booking').trim().slice(0, 320);
-    };
+    // Best-effort non-blocking email / webhook alert dispatch
+    void dispatchNewBookingAlert({
+      brandSlug: enrichedRecord.brandSlug,
+      brandName,
+      brandData: mergedBrandData,
+      refCode: enrichedRecord.code,
+      mode: resolvedMode,
+      entryChannel,
+      source: resolvedSource,
+      sourceCode: enrichedRecord.sourceCode,
+      addedBy: actorEmail || undefined,
+      actorUid: actorUid || undefined,
+      firstName: resolvedFirstName,
+      lastName: resolvedLastName,
+      guestName: enrichedRecord.guestName,
+      phone: enrichedRecord.phone || enrichedRecord.contact,
+      guestContact: enrichedRecord.guestContact || enrichedRecord.contact,
+      email: enrichedRecord.email || enrichedRecord.guestEmail,
+      guestEmail: enrichedRecord.guestEmail,
+      countryGroup: enrichedRecord.countryGroup,
+      date: enrichedRecord.date || enrichedRecord.arrivalDate || enrichedRecord.datetime,
+      time: enrichedRecord.time || enrichedRecord.arrivalTime || undefined,
+      timeWindow: enrichedRecord.timeWindow || enrichedRecord.arrivalTime || undefined,
+      guests: enrichedRecord.guestCount
+        ? String(enrichedRecord.guestCount)
+        : enrichedRecord.items?.length
+          ? String(enrichedRecord.items.reduce((s, it) => s + (it.quantity || 1), 0))
+          : '1',
+      quantityOrGuests:
+        enrichedRecord.quantityOrGuests ||
+        (enrichedRecord.guestCount
+          ? `${enrichedRecord.guestCount} guest(s)`
+          : enrichedRecord.options || undefined),
+      servicesSummary,
+      itemName: servicesSummary || enrichedRecord.item,
+      fulfillmentOrVenue: resolvedFulfillmentOrVenue,
+      deliveryAddress: resolvedDeliveryAddress || undefined,
+      totalAmount: resolvedTotalAmount,
+      totalCost: resolvedTotalAmount,
+      balanceNote: resolvedBalanceNote || undefined,
+      contactMethod:
+        enrichedRecord.contactMethod ||
+        enrichedRecord.reconfirmChannel ||
+        enrichedRecord.channel ||
+        'whatsapp_text',
+      note: resolvedNote || undefined,
+      notes: resolvedNote || undefined,
+    }).catch((err) => console.warn('Best-effort notification dispatch skipped:', err));
 
-    const nameParts = (enrichedRecord.guestName || '').trim().split(/\s+/).filter(Boolean);
-    const resolvedFirstName =
-      (enrichedRecord.firstName || '').trim() || nameParts[0] || enrichedRecord.guestName || 'Guest';
-    const resolvedLastName =
-      (enrichedRecord.lastName || '').trim() ||
-      (nameParts.length > 1 ? nameParts.slice(1).join(' ') : '');
-    const servicesSummary = formatServicesSummary(enrichedRecord);
-    const resolvedBalanceNote =
-      enrichedRecord.balanceNote ||
-      (resolvedMode === 'preorder' ? 'COD / Pay upon confirmation' : '');
-
-    saveBookingToFirebase(enrichedRecord)
-      .then(() => {
-        void dispatchNewBookingAlert({
-          brandSlug: enrichedRecord.brandSlug,
-          brandName,
-          brandData: mergedBrandData,
-          refCode: enrichedRecord.code,
-          mode: resolvedMode,
-          entryChannel,
-          source: resolvedSource,
-          sourceCode: enrichedRecord.sourceCode,
-          addedBy: actorEmail || undefined,
-          actorUid: actorUid || undefined,
-          firstName: resolvedFirstName,
-          lastName: resolvedLastName,
-          guestName: enrichedRecord.guestName,
-          phone: enrichedRecord.contact,
-          guestContact: enrichedRecord.contact,
-          email: enrichedRecord.guestEmail,
-          guestEmail: enrichedRecord.guestEmail,
-          countryGroup: enrichedRecord.countryGroup,
-          date: enrichedRecord.arrivalDate || enrichedRecord.datetime,
-          time: enrichedRecord.arrivalTime || undefined,
-          timeWindow: enrichedRecord.arrivalTime || undefined,
-          guests: enrichedRecord.guestCount
-            ? String(enrichedRecord.guestCount)
-            : enrichedRecord.items?.length
-              ? String(enrichedRecord.items.reduce((s, it) => s + (it.quantity || 1), 0))
-              : '1',
-          quantityOrGuests: enrichedRecord.guestCount
-            ? `${enrichedRecord.guestCount} guest(s)`
-            : enrichedRecord.options || undefined,
-          servicesSummary,
-          itemName: servicesSummary || enrichedRecord.item,
-          fulfillmentOrVenue:
-            enrichedRecord.fulfillmentMethod ||
-            enrichedRecord.seatingArea ||
-            enrichedRecord.therapistOrRoom ||
-            undefined,
-          deliveryAddress: enrichedRecord.address || undefined,
-          totalAmount: enrichedRecord.total,
-          totalCost: enrichedRecord.total,
-          balanceNote: resolvedBalanceNote || undefined,
-          contactMethod: enrichedRecord.reconfirmChannel || enrichedRecord.channel || 'whatsapp_text',
-          note: enrichedRecord.preferences || enrichedRecord.staffNote || undefined,
-          notes: enrichedRecord.preferences || enrichedRecord.staffNote || undefined,
-        });
-      })
-      .catch((err) => console.error('Failed to save booking to Firestore:', err));
-
-    syncBookingToCustomerInFirebase(enrichedRecord).catch((err) =>
-      console.error('Failed to sync customer profile to Firestore:', err)
+    // Best-effort non-blocking customer profile upsert (never rolls back saved pre-order)
+    void syncBookingToCustomerInFirebase(enrichedRecord).catch((err) =>
+      console.warn('Best-effort customer profile sync skipped:', err)
     );
   };
 

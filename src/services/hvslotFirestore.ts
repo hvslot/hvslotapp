@@ -526,7 +526,9 @@ export async function fetchBrandMediaFromFirebase(
 
 function normalizeBookingStatus(status: unknown): BookingRecord['status'] {
   const s = String(status || '').trim();
-  if (!s || s === 'New') return 'Pending';
+  if (!s) return 'Pending';
+  if (s === 'new') return 'new';
+  if (s === 'New') return 'Pending';
   return s as BookingRecord['status'];
 }
 
@@ -665,6 +667,16 @@ function sanitizeBookingItems(items: BookingRecord['items']) {
           ? Math.min(1440, Math.max(0, it.durationMins))
           : undefined,
       unitWeight: it.unitWeight ? String(it.unitWeight).slice(0, 60) : undefined,
+      minLeadDays:
+        typeof it.minLeadDays === 'number' && Number.isFinite(it.minLeadDays)
+          ? Math.min(365, Math.max(0, Math.round(it.minLeadDays)))
+          : undefined,
+      productLeadTimeMode:
+        it.productLeadTimeMode === 'standard' ||
+        it.productLeadTimeMode === 'long_prep' ||
+        it.productLeadTimeMode === 'global_sourcing'
+          ? it.productLeadTimeMode
+          : undefined,
       isCustom: it.isCustom ? true : undefined,
     })
   );
@@ -722,6 +734,19 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
     const cleanItem = String(record.item || 'Booking').trim().slice(0, 400) || 'Booking';
     const cleanOwnerUid = resolvedOwnerUid ? resolvedOwnerUid.trim().slice(0, 128) || undefined : undefined;
 
+    const cleanEmail = String(record.email || record.guestEmail || '').trim().slice(0, 160);
+    const cleanContactMethod = record.contactMethod || record.reconfirmChannel;
+    const cleanItemRefCode = String(record.itemRefCode || record.productRefCode || '').trim().slice(0, 40);
+    const cleanServicesSummary = String(record.servicesSummary || record.itemName || cleanItem).trim().slice(0, 400);
+    const cleanDeliveryAddress =
+      record.deliveryAddress !== undefined
+        ? String(record.deliveryAddress).slice(0, 240)
+        : record.address !== undefined
+          ? String(record.address).slice(0, 240)
+          : undefined;
+    const cleanTotal = String(record.totalAmount || record.total || '0₫').slice(0, 60);
+    const cleanNote = String(record.note ?? record.notes ?? record.preferences ?? record.staffNote ?? '').slice(0, 500);
+
     const payload = omitUndefined({
       code: cleanCode,
       refCode: cleanCode,
@@ -730,30 +755,37 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
       ownerUid: cleanOwnerUid,
       guestUid: resolvedGuestUid,
       guestSessionUid: resolvedGuestSessionUid,
-      firstName: record.firstName ? String(record.firstName).trim().slice(0, 80) : undefined,
-      lastName: record.lastName ? String(record.lastName).trim().slice(0, 80) : undefined,
+      firstName: record.firstName !== undefined ? String(record.firstName).trim().slice(0, 80) : undefined,
+      lastName: record.lastName !== undefined ? String(record.lastName).trim().slice(0, 80) : undefined,
       guestName: cleanGuestName,
       contact: cleanContact,
       phone: cleanPhone,
       guestContact: cleanGuestContact,
       countryCode: record.countryCode ? String(record.countryCode).slice(0, 16) : undefined,
-      guestEmail: record.guestEmail ? String(record.guestEmail).trim().slice(0, 160) : undefined,
+      email: cleanEmail || undefined,
+      guestEmail: cleanEmail || undefined,
       countryGroup: record.countryGroup ? String(record.countryGroup).slice(0, 60) : undefined,
       channel: record.channel,
-      reconfirmChannel: record.reconfirmChannel,
+      contactMethod: cleanContactMethod,
+      reconfirmChannel: cleanContactMethod,
+      entryChannel: record.entryChannel,
       source: record.source,
       sourceCode: record.sourceCode ? String(record.sourceCode).trim().slice(0, 64) : undefined,
       mode: record.mode,
       type: record.type,
       item: cleanItem,
+      itemName: cleanServicesSummary || cleanItem,
+      servicesSummary: cleanServicesSummary || cleanItem,
+      quantityOrGuests: record.quantityOrGuests
+        ? String(record.quantityOrGuests).slice(0, 120)
+        : undefined,
       items: sanitizeBookingItems(record.items),
       estimatedTotal:
         typeof record.estimatedTotal === 'number' && Number.isFinite(record.estimatedTotal)
           ? Math.max(0, record.estimatedTotal)
           : undefined,
-      productRefCode: record.productRefCode
-        ? String(record.productRefCode).slice(0, 40)
-        : undefined,
+      productRefCode: cleanItemRefCode || undefined,
+      itemRefCode: cleanItemRefCode || undefined,
       options: record.options !== undefined ? String(record.options).slice(0, 300) : undefined,
       guestCount:
         typeof record.guestCount === 'number'
@@ -762,6 +794,21 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
       preferences:
         record.preferences !== undefined ? String(record.preferences).slice(0, 400) : undefined,
       datetime: String(record.datetime || '').slice(0, 80),
+      date: record.date
+        ? String(record.date).slice(0, 40)
+        : record.arrivalDate
+          ? String(record.arrivalDate).slice(0, 40)
+          : undefined,
+      time: record.time
+        ? String(record.time).slice(0, 40)
+        : record.arrivalTime
+          ? String(record.arrivalTime).slice(0, 40)
+          : undefined,
+      timeWindow: record.timeWindow
+        ? String(record.timeWindow).slice(0, 100)
+        : record.arrivalTime
+          ? String(record.arrivalTime).slice(0, 100)
+          : undefined,
       arrivalDate: record.arrivalDate ? String(record.arrivalDate).slice(0, 24) : undefined,
       arrivalTime: record.arrivalTime ? String(record.arrivalTime).slice(0, 24) : undefined,
       durationMins:
@@ -778,19 +825,28 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
       fulfillmentMethod: record.fulfillmentMethod
         ? String(record.fulfillmentMethod).slice(0, 80)
         : undefined,
+      fulfillmentOrVenue: record.fulfillmentOrVenue
+        ? String(record.fulfillmentOrVenue).slice(0, 120)
+        : record.fulfillmentMethod
+          ? String(record.fulfillmentMethod).slice(0, 120)
+          : undefined,
       paymentMethod: record.paymentMethod
         ? String(record.paymentMethod).slice(0, 80)
         : undefined,
       unitWeight: record.unitWeight ? String(record.unitWeight).slice(0, 60) : undefined,
-      address: record.address !== undefined ? String(record.address).slice(0, 240) : undefined,
-      total: String(record.total || '0₫').slice(0, 40),
-      balanceNote: record.balanceNote !== undefined ? String(record.balanceNote).trim().slice(0, 160) : undefined,
+      address: cleanDeliveryAddress,
+      deliveryAddress: cleanDeliveryAddress,
+      total: cleanTotal,
+      totalAmount: cleanTotal,
+      balanceNote: record.balanceNote !== undefined ? String(record.balanceNote).trim().slice(0, 200) : undefined,
       status: normalizeBookingStatus(record.status),
       noShowNote: record.noShowNote !== undefined ? String(record.noShowNote).trim().slice(0, 400) : undefined,
       attendanceReportedAt: record.attendanceReportedAt ? String(record.attendanceReportedAt).slice(0, 64) : undefined,
       attendanceReportedBy: record.attendanceReportedBy ? String(record.attendanceReportedBy).slice(0, 160) : undefined,
       visits: Math.min(10000, Math.max(1, Number(record.visits) || 1)),
       staffNote: String(record.staffNote || '').slice(0, 500),
+      note: cleanNote || undefined,
+      notes: cleanNote || undefined,
       assignedStaff: record.assignedStaff
         ? String(record.assignedStaff).slice(0, 100)
         : undefined,

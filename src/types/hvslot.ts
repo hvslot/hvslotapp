@@ -19,7 +19,8 @@ export type BookingStatus =
   | 'Rescheduled'
   | 'Cancelled'
   | 'No-Show'
-  | 'lead';
+  | 'lead'
+  | 'new';
 
 export type BookingSource =
   | 'Direct Web'
@@ -133,6 +134,8 @@ export interface BookingCartItem {
   lineTotal: number;
   durationMins?: number;
   unitWeight?: string;
+  minLeadDays?: number;
+  productLeadTimeMode?: ProductLeadTimeMode;
   isCustom?: boolean;
 }
 
@@ -152,21 +155,31 @@ export interface BookingRecord {
   guestContact?: string;
   countryCode?: string;
   guestEmail?: string;
+  email?: string;
   countryGroup?: string;
   channel?: 'WhatsApp' | 'Email' | 'Zalo' | 'Phone';
   reconfirmChannel?: ReconfirmChannel;
+  contactMethod?: ReconfirmChannel;
+  entryChannel?: 'live_booking_page' | 'manual_app_entry';
   source?: BookingSource;
   sourceCode?: string;
   mode?: BookingIntentMode;
   type: BookingType;
   item: string;
+  itemName?: string;
+  servicesSummary?: string;
+  quantityOrGuests?: string;
   items?: BookingCartItem[];
   estimatedTotal?: number;
   productRefCode?: string;
+  itemRefCode?: string;
   options?: string;
   guestCount?: number;
   preferences?: string;
   datetime: string;
+  date?: string;
+  time?: string;
+  timeWindow?: string;
   arrivalDate?: string;
   arrivalTime?: string;
   durationMins?: number;
@@ -174,10 +187,13 @@ export interface BookingRecord {
   therapistOrRoom?: string;
   treatmentPreference?: string;
   fulfillmentMethod?: string;
+  fulfillmentOrVenue?: string;
   paymentMethod?: string;
   unitWeight?: string;
   address?: string;
+  deliveryAddress?: string;
   total: string;
+  totalAmount?: string;
   balanceNote?: string;
   status: BookingStatus;
   noShowNote?: string;
@@ -185,6 +201,8 @@ export interface BookingRecord {
   attendanceReportedBy?: string;
   visits: number;
   staffNote: string;
+  note?: string;
+  notes?: string;
   assignedStaff?: string;
   assignedStationOrTable?: string;
   confirmedTimeWindow?: string;

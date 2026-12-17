@@ -48,6 +48,7 @@ export function PublicStorefrontShell({
   const { businessName, brandSlug, businessInfo, media } = brandDoc;
   const { supportsBooking, supportsPreorder } = getBrandModeCapabilities(brandDoc);
   const isServiceOnly = supportsBooking && !supportsPreorder;
+  const isPreorderOnly = supportsPreorder && !supportsBooking;
   const localizedInfo = getLocalizedBusinessInfoText(businessInfo, activeLang, brandDoc.i18n);
   const bookingRules = getEffectiveBookingRules(brandDoc);
   const rulesCopy = formatBookingRulesCopy(bookingRules, activeLang);
@@ -55,7 +56,7 @@ export function PublicStorefrontShell({
   const whatsappUrl = buildWhatsAppReconfirmUrl(
     businessInfo.whatsapp || businessInfo.phone,
     `Hi ${businessName} (${brandSlug}.hvslot.com), I have a question from your ${
-      supportsPreorder && !supportsBooking ? 'pre-order' : 'booking'
+      isPreorderOnly ? 'pre-order' : 'booking'
     } page.`
   );
   const telUrl = buildTelUrl(businessInfo.phone || businessInfo.whatsapp);
@@ -66,7 +67,10 @@ export function PublicStorefrontShell({
   };
 
   const scrollToBookingPanel = () => {
-    const el = document.getElementById('booking-panel');
+    const el =
+      document.getElementById('preorder') ||
+      document.getElementById('booking-panel') ||
+      document.getElementById('book');
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
@@ -77,18 +81,18 @@ export function PublicStorefrontShell({
   const anchorNavItems = [
     { href: '#home', label: t.nav.home },
     {
-      href: '#catalog',
+      href: isPreorderOnly ? '#products' : '#catalog',
       label:
         supportsBooking && !supportsPreorder
           ? t.nav.services
-          : !supportsBooking && supportsPreorder
+          : isPreorderOnly
             ? t.nav.products
             : t.nav.catalog,
     },
     ...(hasUpdates ? [{ href: '#news', label: t.nav.news }] : []),
     {
-      href: '#book',
-      label: supportsPreorder && !supportsBooking ? t.nav.preorder : t.nav.book,
+      href: isPreorderOnly ? '#preorder' : '#book',
+      label: isPreorderOnly ? t.nav.preorder : t.nav.book,
     },
     { href: '#reviews', label: t.nav.reviews },
     { href: '#faq', label: t.nav.faq },
@@ -104,6 +108,15 @@ export function PublicStorefrontShell({
           ? 'キャンセル・保証金ポリシー'
           : 'Cancellation & Deposit Policy';
 
+  const preorderPolicyLabel =
+    activeLang === 'vi'
+      ? 'Chính Sách Đặt Trước'
+      : activeLang === 'ko'
+        ? '사전 주문 정책'
+        : activeLang === 'ja'
+          ? '事前予約ポリシー'
+          : 'Pre-Order Policy';
+
   const legalLinks: { id: LegalModalId; label: string }[] = isServiceOnly
     ? [
         { id: 'terms', label: t.footer.links.terms },
@@ -116,7 +129,10 @@ export function PublicStorefrontShell({
         { id: 'about', label: t.footer.links.about },
         { id: 'terms', label: t.footer.links.terms },
         { id: 'privacy', label: t.footer.links.privacy },
-        { id: 'bookingPolicy', label: t.footer.links.bookingPolicy },
+        {
+          id: 'bookingPolicy',
+          label: isPreorderOnly ? preorderPolicyLabel : t.footer.links.bookingPolicy,
+        },
         { id: 'cancellationPolicy', label: t.footer.links.cancellationPolicy },
         ...(hasPhysicalGoods
           ? [{ id: 'shippingPolicy' as const, label: t.footer.links.shippingPolicy }]
@@ -150,13 +166,20 @@ export function PublicStorefrontShell({
         return { title: t.footer.modals.privacyTitle, paragraphs: t.footer.modals.privacyBody };
       case 'bookingPolicy':
         return {
-          title: t.footer.modals.bookingPolicyTitle,
-          paragraphs: [
-            rulesCopy.depositDetail,
-            rulesCopy.therapistRule,
-            rulesCopy.healthSafetyNote,
-            ...rulesCopy.customRules,
-          ].filter(Boolean),
+          title: isPreorderOnly ? preorderPolicyLabel : t.footer.modals.bookingPolicyTitle,
+          paragraphs: isPreorderOnly
+            ? [
+                'Zero upfront online payment is required when submitting a pre-order. Your order is saved immediately with an HVS tracking code.',
+                'Our team confirms product stock, pack weights, delivery/shipping fee, and final total via your preferred channel (WhatsApp Text, WhatsApp Call, or Phone Call) before dispatch.',
+                'Payment is settled via COD or upon confirmation. Displayed subtotals exclude VAT, shipping, and any arising customs/courier fees.',
+                ...(localizedInfo.shippingPolicyNote ? [localizedInfo.shippingPolicyNote] : []),
+              ]
+            : [
+                rulesCopy.depositDetail,
+                rulesCopy.therapistRule,
+                rulesCopy.healthSafetyNote,
+                ...rulesCopy.customRules,
+              ].filter(Boolean),
         };
       case 'cancellationPolicy':
         return {
@@ -189,7 +212,7 @@ export function PublicStorefrontShell({
   };
 
   return (
-    <div className="min-h-[100dvh] flex flex-col bg-cream text-espresso overflow-x-clip">
+    <div className="min-h-[100dvh] flex flex-col bg-cream text-espresso overflow-x-hidden">
       {/* Optional Max-1 Pinned Announcement Bar */}
       {topAnnouncement}
 
@@ -297,10 +320,13 @@ export function PublicStorefrontShell({
       </header>
 
       {/* Main Content Area — Desktop >=1024px: 62% / 38% Sticky Right Card */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 pt-5 sm:pt-6 pb-24 lg:pb-14">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 pt-5 sm:pt-6 pb-28 lg:pb-14">
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,62%)_minmax(0,38%)] gap-6 lg:gap-8 items-start">
           <div className="min-w-0 space-y-10">{leftContent}</div>
-          <aside id="book" className="w-full min-w-0 scroll-mt-24 lg:sticky lg:top-[88px]">
+          <aside
+            id={isPreorderOnly ? 'preorder' : 'book'}
+            className="w-full min-w-0 scroll-mt-24 lg:sticky lg:top-[88px]"
+          >
             {rightStickyCard}
           </aside>
         </div>

@@ -122,6 +122,7 @@ export interface TimeSlotOption {
 
 export interface ScheduleCalculationResult {
   earliestDate: string;
+  recommendedDate: string;
   minLeadDays: number;
   availableTimeSlots: TimeSlotOption[];
   helperText: string;
@@ -131,6 +132,7 @@ export interface ScheduleCalculationResult {
 
 export function calculateScheduleOptions(params: {
   config?: Partial<BrandSchedulingConfig>;
+  schedulingConfig?: Partial<BrandSchedulingConfig>;
   mode: BookingIntentMode;
   fulfillmentMethod?: string;
   cartItems?: BookingCartItem[];
@@ -138,8 +140,9 @@ export function calculateScheduleOptions(params: {
   urgentOverride?: boolean;
   lang?: LangCode;
 }): ScheduleCalculationResult {
-  const cfg = getEffectiveSchedulingConfig(params.config);
-  const tr = STOREFRONT_TRANSLATIONS[params.lang || 'en'].scheduling;
+  const cfg = getEffectiveSchedulingConfig(params.schedulingConfig || params.config);
+  const lang = params.lang || 'en';
+  const tr = STOREFRONT_TRANSLATIONS[lang].scheduling;
   const now = new Date();
   const todayStr = formatDateString(now);
 
@@ -152,26 +155,45 @@ export function calculateScheduleOptions(params: {
   let deliveryModeLabel = '';
 
   if (isPreorder) {
-    const method = params.fulfillmentMethod || 'Store Pickup';
-    if (method.includes('Pickup')) {
-      minDays = Math.max(0, maxCartLead);
-      deliveryModeLabel = tr.fulfillmentPickup;
-    } else if (method.includes('30km') || method.includes('Local')) {
+    const rawMethod = (params.fulfillmentMethod || 'pickup').trim().toLowerCase();
+    const isPickup = rawMethod === 'pickup' || rawMethod.includes('pickup');
+    const isLocalDelivery =
+      rawMethod === 'delivery' ||
+      rawMethod === 'local' ||
+      rawMethod.includes('30km') ||
+      rawMethod.includes('local');
+
+    if (isPickup) {
+      const basePickup = Math.max(0, maxCartLead);
+      minDays = hasGlobal
+        ? Math.max(basePickup, cfg.preorderLeadTimes.globalSourcingMinDays)
+        : basePickup;
+      deliveryModeLabel =
+        lang === 'en'
+          ? `Store pickup (${cfg.preorderLeadTimes.pickupMinHours}h+ prep)`
+          : tr.fulfillmentPickup;
+    } else if (isLocalDelivery) {
       const baseLocal = Math.max(cfg.preorderLeadTimes.local30kmMinDays, maxCartLead);
       minDays = hasGlobal
         ? Math.max(baseLocal, cfg.preorderLeadTimes.globalSourcingMinDays)
         : baseLocal;
-      deliveryModeLabel = tr.fulfillmentLocal
-        .replace('{min}', String(cfg.preorderLeadTimes.local30kmMinDays))
-        .replace('{max}', String(cfg.preorderLeadTimes.local30kmMaxDays));
+      deliveryModeLabel =
+        lang === 'en'
+          ? `Local delivery (≤30km): ${cfg.preorderLeadTimes.local30kmMinDays}–${cfg.preorderLeadTimes.local30kmMaxDays} days`
+          : tr.fulfillmentLocal
+              .replace('{min}', String(cfg.preorderLeadTimes.local30kmMinDays))
+              .replace('{max}', String(cfg.preorderLeadTimes.local30kmMaxDays));
     } else {
       const baseOther = Math.max(cfg.preorderLeadTimes.otherCityMinDays, maxCartLead);
       minDays = hasGlobal
         ? Math.max(baseOther, cfg.preorderLeadTimes.globalSourcingMinDays)
         : baseOther;
-      deliveryModeLabel = tr.fulfillmentNationwide
-        .replace('{min}', String(cfg.preorderLeadTimes.otherCityMinDays))
-        .replace('{max}', String(cfg.preorderLeadTimes.otherCityMaxDays));
+      deliveryModeLabel =
+        lang === 'en'
+          ? `Other City / VN Shipping: ${cfg.preorderLeadTimes.otherCityMinDays}–${cfg.preorderLeadTimes.otherCityMaxDays} days`
+          : tr.fulfillmentNationwide
+              .replace('{min}', String(cfg.preorderLeadTimes.otherCityMinDays))
+              .replace('{max}', String(cfg.preorderLeadTimes.otherCityMaxDays));
     }
   } else {
     minDays = 0;
@@ -266,11 +288,20 @@ export function calculateScheduleOptions(params: {
   // Build localized Helper Text
   let helperText = '';
   if (isPreorder) {
-    helperText = hasGlobal
-      ? tr.helperGlobalSourcing.replace('{date}', earliestDateStr)
-      : tr.helperPreorder
-          .replace('{mode}', deliveryModeLabel)
-          .replace('{date}', earliestDateStr);
+    if (hasGlobal) {
+      const globalDays = Math.max(minDays, cfg.preorderLeadTimes.globalSourcingMinDays);
+      helperText =
+        lang === 'en'
+          ? `Includes long-prep / global-sourcing item — allow ${globalDays}+ days (earliest: ${earliestDateStr})`
+          : tr.helperGlobalSourcing.replace('{date}', earliestDateStr);
+    } else {
+      helperText =
+        lang === 'en'
+          ? `${deliveryModeLabel} · Earliest: ${earliestDateStr}`
+          : tr.helperPreorder
+              .replace('{mode}', deliveryModeLabel)
+              .replace('{date}', earliestDateStr);
+    }
   } else {
     const openClose = `${dayHours.openTime}–${dayHours.closeTime}`;
     helperText = isClosed
@@ -282,6 +313,7 @@ export function calculateScheduleOptions(params: {
 
   return {
     earliestDate: earliestDateStr,
+    recommendedDate: earliestDateStr,
     minLeadDays: minDays,
     availableTimeSlots: available,
     helperText,

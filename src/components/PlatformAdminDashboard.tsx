@@ -227,6 +227,7 @@ const STATUS_OPTIONS: BookingStatus[] = [
 ];
 
 const ADMIN_STATUS_STYLES: Record<BookingStatus, string> = {
+  new: 'bg-sunburst/75 text-espresso border-[#C89D44]',
   Pending: 'bg-sunburst/60 text-espresso border-[#C89D44]',
   Reconfirmed: 'bg-sunburst/25 text-espresso border-champagne',
   Confirmed: 'bg-sunburst/45 text-espresso border-champagne/70',

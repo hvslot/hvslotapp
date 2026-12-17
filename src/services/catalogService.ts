@@ -24,9 +24,13 @@ export interface BrandModeCapabilities {
  * Physical Pre-Order, or both based strictly on its enabledModes configuration.
  */
 export function getBrandModeCapabilities(
-  brandDoc?: Pick<BrandDocument, 'enabledModes' | 'category' | 'services' | 'products' | 'templateId'> | null
+  brandDoc?: Pick<
+    BrandDocument,
+    'enabledModes' | 'category' | 'services' | 'products' | 'templateId' | 'pageType'
+  > | null
 ): BrandModeCapabilities {
   const isPreorderBrand =
+    brandDoc?.pageType === 'preorder' ||
     brandDoc?.templateId === 'henryvoselects' ||
     brandDoc?.templateId === 'preorder-default' ||
     brandDoc?.templateId === 'product-preorder' ||

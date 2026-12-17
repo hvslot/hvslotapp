@@ -105,7 +105,7 @@ export function buildBrandItemUrl(
   includeHash = true
 ): string {
   const encodedRef = encodeURIComponent(refCode);
-  const base = `https://${brandSlug}.hvslot.com/?item=${encodedRef}&mode=${mode}`;
+  const base = `https://${brandSlug}.hvslot.com/?mode=${mode}&item=${encodedRef}`;
   return includeHash ? `${base}#item-${encodedRef}` : base;
 }
 
