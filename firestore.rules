@@ -460,83 +460,29 @@ service cloud.firestore {
         && data.code is string && data.code == bookingCode && data.code.size() <= 24 && data.code.matches('^HVS-[0-9]{6}$')
         && (!('refCode' in data) || (data.refCode is string && data.refCode == bookingCode))
         && isValidBrandSlug(data.brandSlug)
-        && (!('brandName' in data) || (data.brandName is string && data.brandName.size() <= 120))
         && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128))
         && (!('guestUid' in data) || (data.guestUid is string && data.guestUid.size() <= 128))
         && (!('guestSessionUid' in data) || (data.guestSessionUid is string && data.guestSessionUid.size() <= 128))
-        && (!('firstName' in data) || (data.firstName is string && data.firstName.size() <= 80))
-        && (!('lastName' in data) || (data.lastName is string && data.lastName.size() <= 80))
         && data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 100
         && data.contact is string && data.contact.size() >= 1 && data.contact.size() <= 80
-        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 80))
-        && (!('guestContact' in data) || (data.guestContact is string && data.guestContact.size() <= 80))
-        && (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 16))
-        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
-        && (!('guestEmail' in data) || (data.guestEmail is string && data.guestEmail.size() <= 160))
-        && (!('countryGroup' in data) || (data.countryGroup is string && data.countryGroup.size() <= 60))
-        && (!('channel' in data) || data.channel in ['WhatsApp', 'Email', 'Zalo', 'Phone'])
-        && (!('contactMethod' in data) || data.contactMethod in ['whatsapp_text', 'whatsapp_call', 'email', 'phone_call'])
-        && (!('reconfirmChannel' in data) || data.reconfirmChannel in ['whatsapp_text', 'whatsapp_call', 'email', 'phone_call'])
         && (!('entryChannel' in data) || data.entryChannel in ['live_booking_page', 'manual_app_entry'])
-        && (!('source' in data) || data.source in [
-          'Direct Web', 'WhatsApp Chat', 'Zalo', 'Phone Call', 'Walk-In',
-          'Website Inquiry Form', 'Business Partner / OTA', 'Social Media', 'Other'
-        ])
-        && (!('sourceCode' in data) || (data.sourceCode is string && data.sourceCode.size() <= 64))
         && (!('mode' in data) || data.mode in ['booking', 'preorder', 'inquiry'])
         && data.type in ['Service', 'Pre-Order']
         && data.item is string && data.item.size() >= 1 && data.item.size() <= 400
-        && (!('itemName' in data) || (data.itemName is string && data.itemName.size() <= 400))
-        && (!('servicesSummary' in data) || (data.servicesSummary is string && data.servicesSummary.size() <= 400))
-        && (!('quantityOrGuests' in data) || (data.quantityOrGuests is string && data.quantityOrGuests.size() <= 120))
         && (!('items' in data) || (data.items is list && data.items.size() <= 30 && (data.items.size() == 0 || data.items[0] is map)))
         && (!('estimatedTotal' in data) || (data.estimatedTotal is number && data.estimatedTotal >= 0))
-        && (!('productRefCode' in data) || (data.productRefCode is string && data.productRefCode.size() <= 200))
-        && (!('itemRefCode' in data) || (data.itemRefCode is string && data.itemRefCode.size() <= 200))
-        && (!('options' in data) || (data.options is string && data.options.size() <= 300))
         && (!('guestCount' in data) || (data.guestCount is number && data.guestCount >= 1 && data.guestCount <= 50))
-        && (!('preferences' in data) || (data.preferences is string && data.preferences.size() <= 400))
-        && data.datetime is string && data.datetime.size() <= 80
-        && (!('date' in data) || (data.date is string && data.date.size() <= 40))
-        && (!('time' in data) || (data.time is string && data.time.size() <= 40))
-        && (!('timeWindow' in data) || (data.timeWindow is string && data.timeWindow.size() <= 100))
-        && (!('arrivalDate' in data) || (data.arrivalDate is string && data.arrivalDate.size() <= 24))
-        && (!('arrivalTime' in data) || (data.arrivalTime is string && data.arrivalTime.size() <= 24))
         && (!('durationMins' in data) || (data.durationMins is number && data.durationMins >= 0 && data.durationMins <= 1440))
-        && (!('seatingArea' in data) || (data.seatingArea is string && data.seatingArea.size() <= 80))
-        && (!('therapistOrRoom' in data) || (data.therapistOrRoom is string && data.therapistOrRoom.size() <= 100))
-        && (!('treatmentPreference' in data) || (data.treatmentPreference is string && data.treatmentPreference.size() <= 200))
-        && (!('fulfillmentMethod' in data) || (data.fulfillmentMethod is string && data.fulfillmentMethod.size() <= 80))
-        && (!('fulfillmentOrVenue' in data) || (data.fulfillmentOrVenue is string && data.fulfillmentOrVenue.size() <= 120))
-        && (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 80))
-        && (!('unitWeight' in data) || (data.unitWeight is string && data.unitWeight.size() <= 60))
-        && (!('address' in data) || (data.address is string && data.address.size() <= 240))
-        && (!('deliveryAddress' in data) || (data.deliveryAddress is string && data.deliveryAddress.size() <= 240))
+        && data.datetime is string && data.datetime.size() <= 80
         && data.total is string && data.total.size() <= 60
-        && (!('totalAmount' in data) || (data.totalAmount is string && data.totalAmount.size() <= 60))
-        && (!('balanceNote' in data) || (data.balanceNote is string && data.balanceNote.size() <= 200))
         && data.status in [
           'new', 'Pending', 'Reconfirmed', 'Confirmed', 'In Progress / Packed',
           'Packed / Ready', 'Shipped', 'Completed / Delivered', 'Completed',
           'Partial Show', 'Rescheduled', 'Cancelled', 'No-Show', 'lead'
         ]
-        && (!('noShowNote' in data) || (data.noShowNote is string && data.noShowNote.size() <= 400))
-        && (!('attendanceReportedAt' in data) || (data.attendanceReportedAt is string && data.attendanceReportedAt.size() <= 64))
-        && (!('attendanceReportedBy' in data) || (data.attendanceReportedBy is string && data.attendanceReportedBy.size() <= 160))
         && data.visits is number && data.visits >= 1 && data.visits <= 10000
         && data.staffNote is string && data.staffNote.size() <= 500
-        && (!('note' in data) || (data.note is string && data.note.size() <= 500))
-        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
-        && (!('assignedStaff' in data) || (data.assignedStaff is string && data.assignedStaff.size() <= 100))
-        && (!('assignedStationOrTable' in data) || (data.assignedStationOrTable is string && data.assignedStationOrTable.size() <= 100))
-        && (!('confirmedTimeWindow' in data) || (data.confirmedTimeWindow is string && data.confirmedTimeWindow.size() <= 100))
-        && (!('bookedByAgent' in data) || (data.bookedByAgent is string && data.bookedByAgent.size() <= 120))
-        && (!('salesAgent' in data) || (data.salesAgent is string && data.salesAgent.size() <= 120))
-        && (!('thankYouNote' in data) || (data.thankYouNote is string && data.thankYouNote.size() <= 400))
         && (!('archived' in data) || data.archived is bool)
-        && (!('customerKey' in data) || (data.customerKey is string && data.customerKey.size() <= 128))
-        && (!('createdByEmail' in data) || (data.createdByEmail is string && data.createdByEmail.size() <= 160))
-        && (!('createdByRole' in data) || (data.createdByRole is string && data.createdByRole.size() <= 40))
         && (!('changeNotes' in data) || (data.changeNotes is list && data.changeNotes.size() <= 50 && (data.changeNotes.size() == 0 || data.changeNotes[0] is map)))
         && data.unreadForStaff is bool
         && data.messages is list && data.messages.size() <= 100
