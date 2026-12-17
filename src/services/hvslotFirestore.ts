@@ -735,8 +735,42 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
     const cleanOwnerUid = resolvedOwnerUid ? resolvedOwnerUid.trim().slice(0, 128) || undefined : undefined;
 
     const cleanEmail = String(record.email || record.guestEmail || '').trim().slice(0, 160);
-    const cleanContactMethod = record.contactMethod || record.reconfirmChannel;
-    const cleanItemRefCode = String(record.itemRefCode || record.productRefCode || '').trim().slice(0, 40);
+    const allowedContactMethods = new Set(['whatsapp_text', 'whatsapp_call', 'email', 'phone_call']);
+    const rawContactMethod = record.contactMethod || record.reconfirmChannel;
+    const cleanContactMethod =
+      rawContactMethod && allowedContactMethods.has(rawContactMethod)
+        ? rawContactMethod
+        : undefined;
+    const allowedChannels = new Set(['WhatsApp', 'Email', 'Zalo', 'Phone']);
+    const cleanChannel =
+      record.channel && allowedChannels.has(record.channel) ? record.channel : undefined;
+    const allowedEntryChannels = new Set(['live_booking_page', 'manual_app_entry']);
+    const cleanEntryChannel =
+      record.entryChannel && allowedEntryChannels.has(record.entryChannel)
+        ? record.entryChannel
+        : undefined;
+    const allowedSources = new Set([
+      'Direct Web',
+      'WhatsApp Chat',
+      'Zalo',
+      'Phone Call',
+      'Walk-In',
+      'Website Inquiry Form',
+      'Business Partner / OTA',
+      'Social Media',
+      'Other',
+    ]);
+    const cleanSource =
+      record.source && allowedSources.has(record.source) ? record.source : 'Direct Web';
+    const allowedModes = new Set(['booking', 'preorder', 'inquiry']);
+    const cleanMode = record.mode && allowedModes.has(record.mode) ? record.mode : undefined;
+    const cleanType: 'Service' | 'Pre-Order' =
+      record.type === 'Service' || record.type === 'Pre-Order'
+        ? record.type
+        : cleanMode === 'preorder'
+          ? 'Pre-Order'
+          : 'Service';
+    const cleanItemRefCode = String(record.itemRefCode || record.productRefCode || '').trim().slice(0, 200);
     const cleanServicesSummary = String(record.servicesSummary || record.itemName || cleanItem).trim().slice(0, 400);
     const cleanDeliveryAddress =
       record.deliveryAddress !== undefined
@@ -765,14 +799,14 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
       email: cleanEmail || undefined,
       guestEmail: cleanEmail || undefined,
       countryGroup: record.countryGroup ? String(record.countryGroup).slice(0, 60) : undefined,
-      channel: record.channel,
+      channel: cleanChannel,
       contactMethod: cleanContactMethod,
       reconfirmChannel: cleanContactMethod,
-      entryChannel: record.entryChannel,
-      source: record.source,
+      entryChannel: cleanEntryChannel,
+      source: cleanSource,
       sourceCode: record.sourceCode ? String(record.sourceCode).trim().slice(0, 64) : undefined,
-      mode: record.mode,
-      type: record.type,
+      mode: cleanMode,
+      type: cleanType,
       item: cleanItem,
       itemName: cleanServicesSummary || cleanItem,
       servicesSummary: cleanServicesSummary || cleanItem,

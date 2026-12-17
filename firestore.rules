@@ -491,8 +491,8 @@ service cloud.firestore {
         && (!('quantityOrGuests' in data) || (data.quantityOrGuests is string && data.quantityOrGuests.size() <= 120))
         && (!('items' in data) || (data.items is list && data.items.size() <= 30 && (data.items.size() == 0 || data.items[0] is map)))
         && (!('estimatedTotal' in data) || (data.estimatedTotal is number && data.estimatedTotal >= 0))
-        && (!('productRefCode' in data) || (data.productRefCode is string && data.productRefCode.size() <= 40))
-        && (!('itemRefCode' in data) || (data.itemRefCode is string && data.itemRefCode.size() <= 40))
+        && (!('productRefCode' in data) || (data.productRefCode is string && data.productRefCode.size() <= 200))
+        && (!('itemRefCode' in data) || (data.itemRefCode is string && data.itemRefCode.size() <= 200))
         && (!('options' in data) || (data.options is string && data.options.size() <= 300))
         && (!('guestCount' in data) || (data.guestCount is number && data.guestCount >= 1 && data.guestCount <= 50))
         && (!('preferences' in data) || (data.preferences is string && data.preferences.size() <= 400))
@@ -1395,9 +1395,12 @@ service cloud.firestore {
               isAdmin()
               || isOwnerOf(incoming().brandSlug)
               || !exists(/databases/$(database)/documents/brands/$(incoming().brandSlug))
+              || !('ownerUid' in brandData(incoming().brandSlug))
+              || brandData(incoming().brandSlug).ownerUid == null
+              || brandData(incoming().brandSlug).ownerUid == ''
               || (
                 'ownerUid' in incoming()
-                && incoming().ownerUid == get(/databases/$(database)/documents/brands/$(incoming().brandSlug)).data.ownerUid
+                && incoming().ownerUid == brandData(incoming().brandSlug).ownerUid
               )
             )
           )
