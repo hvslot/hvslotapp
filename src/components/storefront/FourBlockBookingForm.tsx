@@ -253,32 +253,34 @@ export function FourBlockBookingForm({
           ? 'Nationwide Shipping'
           : 'Local Delivery (within 30km)';
     return calculateScheduleOptions({
-      config: brandDoc.schedulingConfig,
+      config: brandDoc?.schedulingConfig,
       mode: activeMode,
       fulfillmentMethod: fulfillmentMethodLabel,
       cartItems,
       selectedDate: selectedDateIso,
       lang,
     });
-  }, [brandDoc.schedulingConfig, activeMode, fulfillmentType, cartItems, selectedDateIso, lang]);
+  }, [brandDoc?.schedulingConfig, activeMode, fulfillmentType, cartItems, selectedDateIso, lang]);
 
   const [selectedTime24h, setSelectedTime24h] = useState(() => {
     return scheduleResult.availableTimeSlots[0]?.timeStr || '10:00';
   });
 
   useEffect(() => {
+    if (activeMode === 'inquiry' || !scheduleResult.earliestDate) return;
     if (selectedDateIso < scheduleResult.earliestDate) {
       setSelectedDateIso(scheduleResult.earliestDate);
     }
-  }, [scheduleResult.earliestDate, selectedDateIso]);
+  }, [activeMode, scheduleResult.earliestDate, selectedDateIso]);
 
   useEffect(() => {
+    if (activeMode === 'inquiry') return;
     if (scheduleResult.availableTimeSlots.length > 0) {
       if (!scheduleResult.availableTimeSlots.some((s) => s.timeStr === selectedTime24h)) {
         setSelectedTime24h(scheduleResult.availableTimeSlots[0].timeStr);
       }
     }
-  }, [scheduleResult.availableTimeSlots, selectedTime24h]);
+  }, [activeMode, scheduleResult.availableTimeSlots, selectedTime24h]);
   const [deliveryAddress, setDeliveryAddress] = useState('');
 
   // Inquiry state
@@ -387,6 +389,17 @@ export function FourBlockBookingForm({
     });
     return taken;
   }, [existingBookings, brandDoc.brandSlug, selectedDateIso]);
+
+  const quickTimeChips = useMemo(() => {
+    if (activeMode === 'inquiry' || !scheduleResult.availableTimeSlots.length) return [];
+    const avail = scheduleResult.availableTimeSlots.filter(
+      (slot) => !bookedTimesForDate.has(slot.timeStr)
+    );
+    if (avail.length <= 8) return avail;
+    const selectedIdx = avail.findIndex((s) => s.timeStr === selectedTime24h);
+    const startIdx = Math.max(0, Math.min(avail.length - 8, selectedIdx >= 0 ? selectedIdx - 2 : 0));
+    return avail.slice(startIdx, startIdx + 8);
+  }, [activeMode, scheduleResult.availableTimeSlots, bookedTimesForDate, selectedTime24h]);
 
   const isSlotInPastToday = (slot: string): boolean => {
     if (selectedDateIso !== todayIso) return false;
@@ -998,16 +1011,6 @@ export function FourBlockBookingForm({
       ? activeProducts.filter((x) => x.prod.stockStatus !== 'sold_out')
       : [];
 
-  const quickTimeChips = useMemo(() => {
-    const avail = scheduleResult.availableTimeSlots.filter(
-      (slot) => !bookedTimesForDate.has(slot.timeStr)
-    );
-    if (avail.length <= 8) return avail;
-    const selectedIdx = avail.findIndex((s) => s.timeStr === selectedTime24h);
-    const startIdx = Math.max(0, Math.min(avail.length - 8, selectedIdx >= 0 ? selectedIdx - 2 : 0));
-    return avail.slice(startIdx, startIdx + 8);
-  }, [scheduleResult.availableTimeSlots, bookedTimesForDate, selectedTime24h]);
-
   const showGroupDepositNotice =
     activeMode === 'booking' &&
     (bookingRules.depositPolicyMode === 'deposit_required' ||
@@ -1297,20 +1300,20 @@ export function FourBlockBookingForm({
               <span className="font-bold text-espresso text-xs">{t.booking.preferredDate}</span>
               <span>{t.booking.timezoneHint}</span>
             </div>
-            <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input
                 aria-label={t.booking.preferredDate}
                 type="date"
                 min={scheduleResult.earliestDate}
                 value={selectedDateIso}
                 onChange={(e) => setSelectedDateIso(e.target.value || scheduleResult.earliestDate)}
-                className="w-full min-w-0 max-w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
+                className="w-full min-w-0 max-w-full box-border min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-[16px] font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
               />
               <select
                 aria-label={t.booking.timeSlot24h}
                 value={selectedTime24h}
                 onChange={(e) => setSelectedTime24h(e.target.value)}
-                className="w-full min-w-0 max-w-full min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-base sm:text-sm font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
+                className="w-full min-w-0 max-w-full box-border min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-[16px] font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
               >
                 {scheduleResult.availableTimeSlots.length === 0 ? (
                   <option value="" disabled>{t.formOptions.noSlotsOnDate}</option>

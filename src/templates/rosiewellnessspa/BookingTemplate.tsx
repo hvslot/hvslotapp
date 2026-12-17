@@ -315,6 +315,22 @@ export function RosieWellnessSpaTemplate({
     });
   }, [activeServices, selectedCategory, needle, activeLang]);
 
+  const trustPillars = useMemo(() => {
+    const raw = localizedInfo.trustPillars || [];
+    if (raw.length === 0) return [rulesCopy.depositShortBadge];
+    const hasDepositMention = /deposit|cọc|보증금|デポジット/i.test(raw[0] || '');
+    return hasDepositMention
+      ? [rulesCopy.depositShortBadge, ...raw.slice(1)]
+      : [rulesCopy.depositShortBadge, ...raw.slice(0, 3)];
+  }, [localizedInfo.trustPillars, rulesCopy.depositShortBadge]);
+
+  const howItWorksSteps = useMemo(() => {
+    if (localizedInfo.howToSteps && localizedInfo.howToSteps.length >= 3) {
+      return localizedInfo.howToSteps.slice(0, 3);
+    }
+    return getDefaultHowItWorksSteps(activeLang);
+  }, [localizedInfo.howToSteps, activeLang]);
+
   if (
     effectiveBrandDoc.status === 'pending_setup' ||
     effectiveBrandDoc.subdomainStatus === 'pending'
@@ -360,22 +376,6 @@ export function RosieWellnessSpaTemplate({
       t.common.freeInquiry
     ),
   };
-
-  const trustPillars = useMemo(() => {
-    const raw = localizedInfo.trustPillars || [];
-    if (raw.length === 0) return [rulesCopy.depositShortBadge];
-    const hasDepositMention = /deposit|cọc|보증금|デポジット/i.test(raw[0] || '');
-    return hasDepositMention
-      ? [rulesCopy.depositShortBadge, ...raw.slice(1)]
-      : [rulesCopy.depositShortBadge, ...raw.slice(0, 3)];
-  }, [localizedInfo.trustPillars, rulesCopy.depositShortBadge]);
-
-  const howItWorksSteps = useMemo(() => {
-    if (localizedInfo.howToSteps && localizedInfo.howToSteps.length >= 3) {
-      return localizedInfo.howToSteps.slice(0, 3);
-    }
-    return getDefaultHowItWorksSteps(activeLang);
-  }, [localizedInfo.howToSteps, activeLang]);
 
   const howItWorksHeading =
     activeLang === 'vi'
