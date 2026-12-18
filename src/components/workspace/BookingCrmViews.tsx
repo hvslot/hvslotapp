@@ -41,10 +41,36 @@ export interface BookingCrmViewProps {
   onOpenManualCreate?: () => void;
 }
 
+function toIsoStringSafe(raw: unknown): string {
+  if (!raw) return '';
+  if (typeof raw === 'string') return raw;
+  if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? '' : raw.toISOString();
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? '' : d.toISOString();
+  }
+  if (typeof raw === 'object') {
+    const maybeTs = raw as { toDate?: () => Date; seconds?: number };
+    if (typeof maybeTs.toDate === 'function') {
+      try {
+        const d = maybeTs.toDate();
+        return d && !Number.isNaN(d.getTime()) ? d.toISOString() : '';
+      } catch {
+        return '';
+      }
+    }
+    if (typeof maybeTs.seconds === 'number') {
+      const d = new Date(maybeTs.seconds * 1000);
+      return Number.isNaN(d.getTime()) ? '' : d.toISOString();
+    }
+  }
+  return String(raw);
+}
+
 function getIsoDateOnly(b: BookingRecord): string {
-  const raw = b.arrivalDate || b.date || '';
+  const raw = toIsoStringSafe(b.arrivalDate || b.date);
   if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
-  const dt = b.datetime || '';
+  const dt = toIsoStringSafe(b.datetime);
   const match = dt.match(/\d{4}-\d{2}-\d{2}/);
   return match ? match[0] : '';
 }
@@ -147,7 +173,9 @@ export function ServiceBookingCrmView({
         if (filter === 'today' || filter === 'upcoming') {
           return aDate.localeCompare(bDate);
         }
-        return (b.createdAt || bDate).localeCompare(a.createdAt || aDate);
+        return (toIsoStringSafe(b.createdAt) || bDate).localeCompare(
+          toIsoStringSafe(a.createdAt) || aDate
+        );
       });
   }, [activeBookings, filter, search, todayIso]);
 
@@ -408,7 +436,9 @@ export function PreorderCrmView({
             getIsoDateOnly(b) || '9999-12-31'
           );
         }
-        return (b.createdAt || b.datetime || '').localeCompare(a.createdAt || a.datetime || '');
+        return (toIsoStringSafe(b.createdAt) || toIsoStringSafe(b.datetime)).localeCompare(
+          toIsoStringSafe(a.createdAt) || toIsoStringSafe(a.datetime)
+        );
       });
   }, [activeOrders, filter, search, todayIso]);
 

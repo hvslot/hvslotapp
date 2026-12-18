@@ -36,6 +36,32 @@ interface OwnerOverviewTabProps {
   onJumpToShareKit: () => void;
 }
 
+function toIsoStringSafe(raw: unknown): string {
+  if (!raw) return '';
+  if (typeof raw === 'string') return raw;
+  if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? '' : raw.toISOString();
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? '' : d.toISOString();
+  }
+  if (typeof raw === 'object') {
+    const maybeTs = raw as { toDate?: () => Date; seconds?: number };
+    if (typeof maybeTs.toDate === 'function') {
+      try {
+        const d = maybeTs.toDate();
+        return d && !Number.isNaN(d.getTime()) ? d.toISOString() : '';
+      } catch {
+        return '';
+      }
+    }
+    if (typeof maybeTs.seconds === 'number') {
+      const d = new Date(maybeTs.seconds * 1000);
+      return Number.isNaN(d.getTime()) ? '' : d.toISOString();
+    }
+  }
+  return String(raw);
+}
+
 function parseVndNumber(raw?: string | number): number {
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
   if (!raw) return 0;
@@ -82,7 +108,7 @@ export function OwnerOverviewTab({
     const cancelledStatuses = new Set(['Cancelled', 'No-Show', 'Unclaimed']);
 
     const todayCount = activeRecords.filter((b) => {
-      const d = (b.arrivalDate || b.date || b.datetime || '').slice(0, 10);
+      const d = toIsoStringSafe(b.arrivalDate || b.date || b.datetime).slice(0, 10);
       return d === todayIso;
     }).length;
 
@@ -91,7 +117,7 @@ export function OwnerOverviewTab({
 
     const monthRevenueVnd = activeRecords.reduce((sum, b) => {
       if (cancelledStatuses.has(b.status)) return sum;
-      const dateStamp = (b.arrivalDate || b.date || b.createdAt || '').slice(0, 7);
+      const dateStamp = toIsoStringSafe(b.arrivalDate || b.date || b.createdAt).slice(0, 7);
       if (dateStamp && dateStamp !== currentMonthPrefix) return sum;
       const est =
         typeof b.estimatedTotal === 'number' && b.estimatedTotal > 0
@@ -109,10 +135,10 @@ export function OwnerOverviewTab({
   }, [bookings, todayIso, currentMonthPrefix]);
 
   const checklist = useMemo(() => {
-    const info = brandDoc.businessInfo;
+    const info = brandDoc.businessInfo || ({} as BrandDocument['businessInfo']);
     const hasActiveItems = isPreorder
-      ? brandDoc.products.some((p) => p.stockStatus !== 'hidden' && p.isActive !== false)
-      : brandDoc.services.some((s) => s.stockStatus !== 'hidden' && s.isActive !== false);
+      ? (brandDoc.products || []).some((p) => p.stockStatus !== 'hidden' && p.isActive !== false)
+      : (brandDoc.services || []).some((s) => s.stockStatus !== 'hidden' && s.isActive !== false);
     const hasAlertEmail = Boolean(
       (brandDoc.notificationSettings?.notifyEmails || []).length > 0 ||
         brandDoc.notificationSettings?.webhookEmail ||
@@ -170,7 +196,7 @@ export function OwnerOverviewTab({
   const attentionBookings = useMemo(() => {
     return bookings
       .filter((b) => !b.archived && (b.status === 'new' || b.status === 'Pending' || b.status === 'lead'))
-      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+      .sort((a, b) => toIsoStringSafe(b.createdAt).localeCompare(toIsoStringSafe(a.createdAt)))
       .slice(0, 5);
   }, [bookings]);
 
