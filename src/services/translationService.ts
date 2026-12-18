@@ -503,7 +503,7 @@ export async function translateMissingBrandContentOnDemand(params: {
   if (targetLang === 'en') return null;
   if (Date.now() < onDemandQuotaCooldownUntil) return null;
 
-  const cacheKey = `${brandDoc.brandSlug}:${targetLang}:${brandDoc.services.length}:${updates.length}`;
+  const cacheKey = `${brandDoc.brandSlug}:${targetLang}:${brandDoc.services.length}:${brandDoc.products.length}:${updates.length}`;
   const cached = guestSessionTranslationCache.get(cacheKey);
   if (cached) return cached;
 
@@ -519,6 +519,9 @@ export async function translateMissingBrandContentOnDemand(params: {
   if (!infoI18n?.highlightBadge && brandDoc.businessInfo.highlightBadge) {
     entries['brand:highlightBadge'] = brandDoc.businessInfo.highlightBadge;
   }
+  if (!infoI18n?.shippingPolicyNote && brandDoc.businessInfo.shippingPolicyNote) {
+    entries['brand:shippingPolicyNote'] = brandDoc.businessInfo.shippingPolicyNote;
+  }
 
   brandDoc.services.slice(0, 18).forEach((srv) => {
     const loc = srv.i18n?.[targetLang];
@@ -530,6 +533,25 @@ export async function translateMissingBrandContentOnDemand(params: {
     }
     if (!loc?.description && srv.description) {
       entries[`svc:${srv.id}:desc`] = srv.description;
+    }
+  });
+
+  brandDoc.products.slice(0, 24).forEach((prd) => {
+    const loc = prd.i18n?.[targetLang];
+    if (!loc?.name && prd.name) {
+      entries[`prd:${prd.id}:name`] = prd.name;
+    }
+    if (!loc?.category && prd.category) {
+      entries[`prd:${prd.id}:category`] = prd.category;
+    }
+    if (!loc?.subtitle && prd.subtitle) {
+      entries[`prd:${prd.id}:subtitle`] = prd.subtitle;
+    }
+    if (!loc?.description && prd.description) {
+      entries[`prd:${prd.id}:desc`] = prd.description;
+    }
+    if (!loc?.badge && prd.badge) {
+      entries[`prd:${prd.id}:badge`] = prd.badge;
     }
   });
 
@@ -561,6 +583,9 @@ export async function translateMissingBrandContentOnDemand(params: {
       ...(langMap['brand:tagline'] ? { tagline: langMap['brand:tagline'] } : {}),
       ...(langMap['brand:hours'] ? { hours: langMap['brand:hours'] } : {}),
       ...(langMap['brand:highlightBadge'] ? { highlightBadge: langMap['brand:highlightBadge'] } : {}),
+      ...(langMap['brand:shippingPolicyNote']
+        ? { shippingPolicyNote: langMap['brand:shippingPolicyNote'] }
+        : {}),
     };
 
     const nextServices = brandDoc.services.map((srv) => {
@@ -577,6 +602,29 @@ export async function translateMissingBrandContentOnDemand(params: {
             ...(trName ? { name: trName } : {}),
             ...(trCat ? { category: trCat } : {}),
             ...(trDesc ? { description: trDesc } : {}),
+          },
+        },
+      };
+    });
+
+    const nextProducts = brandDoc.products.map((prd) => {
+      const trName = langMap[`prd:${prd.id}:name`];
+      const trCat = langMap[`prd:${prd.id}:category`];
+      const trSub = langMap[`prd:${prd.id}:subtitle`];
+      const trDesc = langMap[`prd:${prd.id}:desc`];
+      const trBadge = langMap[`prd:${prd.id}:badge`];
+      if (!trName && !trCat && !trSub && !trDesc && !trBadge) return prd;
+      return {
+        ...prd,
+        i18n: {
+          ...(prd.i18n || {}),
+          [targetLang]: {
+            ...(prd.i18n?.[targetLang] || {}),
+            ...(trName ? { name: trName } : {}),
+            ...(trCat ? { category: trCat } : {}),
+            ...(trSub ? { subtitle: trSub } : {}),
+            ...(trDesc ? { description: trDesc } : {}),
+            ...(trBadge ? { badge: trBadge } : {}),
           },
         },
       };
@@ -613,6 +661,7 @@ export async function translateMissingBrandContentOnDemand(params: {
         },
       },
       services: nextServices,
+      products: nextProducts,
     };
 
     const result = { brandDoc: mergedBrandDoc, updates: nextUpdates };

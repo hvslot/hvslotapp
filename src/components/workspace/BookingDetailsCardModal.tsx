@@ -121,7 +121,7 @@ export function BookingDetailsCardModal({
   const isService = !isPreorder && isServiceBookingRecord(booking);
   const isRootAdmin = actorRole === 'platform_admin';
   const canArchiveOrCancel = actorRole !== 'staff';
-  const canDeleteRecord = isRootAdmin && Boolean(onDeleteBooking);
+  const canDeleteRecord = (isRootAdmin || actorRole === 'primary_owner') && Boolean(onDeleteBooking);
 
   const [screenshotMode, setScreenshotMode] = useState(false);
   const [copiedCard, setCopiedCard] = useState(false);

@@ -130,6 +130,61 @@ export interface ScheduleCalculationResult {
   requiresGlobalLeadWarning: boolean;
 }
 
+/**
+ * Extract duration in minutes from a variant label like "90 min", "120m", or "60 phút".
+ * Falls back cleanly to the service's default durationMins.
+ */
+export function parseDurationFromVariantLabel(
+  variantLabel: string | undefined,
+  fallbackMins: number
+): number {
+  const safeFallback = Number.isFinite(fallbackMins) && fallbackMins > 0 ? Math.round(fallbackMins) : 60;
+  if (!variantLabel) return safeFallback;
+  const hourMatch = variantLabel.match(/(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours|giờ)\b/i);
+  if (hourMatch) {
+    const hours = Number(hourMatch[1]);
+    if (Number.isFinite(hours) && hours > 0) return Math.round(hours * 60);
+  }
+  const minMatch = variantLabel.match(/(\d+)\s*(?:min|mins|m|phút|분|分)\b/i);
+  if (minMatch) {
+    const mins = Number(minMatch[1]);
+    if (Number.isFinite(mins) && mins > 0) return mins;
+  }
+  return safeFallback;
+}
+
+function getNowInTimezone(timezone: string): { todayStr: string; currentMinutesNow: number } {
+  try {
+    const now = new Date();
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone || 'Asia/Ho_Chi_Minh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+    const get = (type: string) => parts.find((p) => p.type === type)?.value || '00';
+    const year = get('year');
+    const month = get('month');
+    const day = get('day');
+    const rawHour = Number(get('hour')) % 24;
+    const minute = Number(get('minute')) || 0;
+    return {
+      todayStr: `${year}-${month}-${day}`,
+      currentMinutesNow: rawHour * 60 + minute,
+    };
+  } catch {
+    // Fallback to fixed GMT+7 (Vietnam) if browser Intl timezone fails
+    const nowGmt7 = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    return {
+      todayStr: nowGmt7.toISOString().slice(0, 10),
+      currentMinutesNow: nowGmt7.getUTCHours() * 60 + nowGmt7.getUTCMinutes(),
+    };
+  }
+}
+
 export function calculateScheduleOptions(params: {
   config?: Partial<BrandSchedulingConfig>;
   schedulingConfig?: Partial<BrandSchedulingConfig>;
@@ -143,8 +198,7 @@ export function calculateScheduleOptions(params: {
   const cfg = getEffectiveSchedulingConfig(params.schedulingConfig || params.config);
   const lang = params.lang || 'en';
   const tr = STOREFRONT_TRANSLATIONS[lang].scheduling;
-  const now = new Date();
-  const todayStr = formatDateString(now);
+  const { todayStr, currentMinutesNow } = getNowInTimezone(cfg.timezone || 'Asia/Ho_Chi_Minh');
 
   const isPreorder = params.mode === 'preorder';
   const cart = params.cartItems || [];
@@ -214,15 +268,20 @@ export function calculateScheduleOptions(params: {
       const [openH, openM] = dayHours.openTime.split(':').map(Number);
       const [closeH, closeM] = dayHours.closeTime.split(':').map(Number);
 
-      const openMinutes = openH * 60 + openM;
+      const openMinutes = (Number.isFinite(openH) ? openH : 9) * 60 + (Number.isFinite(openM) ? openM : 0);
+      let rawCloseMinutes = (Number.isFinite(closeH) ? closeH : 21) * 60 + (Number.isFinite(closeM) ? closeM : 0);
+      // Support late-night / overnight operating hours (e.g., 09:00 -> 02:00 next morning)
+      if (rawCloseMinutes <= openMinutes) {
+        rawCloseMinutes += 24 * 60;
+      }
       const closeLimitMinutes =
-        closeH * 60 + closeM - (isPreorder ? 0 : cfg.lastBookingBufferMinutes);
+        rawCloseMinutes - (isPreorder ? 0 : cfg.lastBookingBufferMinutes);
 
-      const currentMinutesNow = now.getHours() * 60 + now.getMinutes();
       const serviceMinLeadMins = cfg.serviceMinLeadMinutes;
+      const step = Math.max(15, cfg.slotIntervalMinutes || 30);
 
-      for (let m = openMinutes; m <= closeLimitMinutes; m += cfg.slotIntervalMinutes) {
-        const hh = Math.floor(m / 60);
+      for (let m = openMinutes; m <= closeLimitMinutes; m += step) {
+        const hh = Math.floor(m / 60) % 24;
         const mm = m % 60;
         const timeStr = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 
@@ -261,15 +320,16 @@ export function calculateScheduleOptions(params: {
   };
 
   // Find earliest date with at least 1 valid slot (look ahead up to 14 days)
-  const baseDateObj = new Date(now.getTime());
-  baseDateObj.setDate(baseDateObj.getDate() + minDays);
-  let earliestDateStr = formatDateString(baseDateObj);
+  const [todayY, todayM, todayD] = todayStr.split('-').map(Number);
+  const addDaysIso = (days: number): string => {
+    const dt = new Date(Date.UTC(todayY || 2026, (todayM || 1) - 1, (todayD || 1) + days));
+    return dt.toISOString().slice(0, 10);
+  };
+  let earliestDateStr = addDaysIso(minDays);
 
   if (!params.urgentOverride) {
     for (let offset = 0; offset < 14; offset++) {
-      const candidateObj = new Date(baseDateObj.getTime());
-      candidateObj.setDate(candidateObj.getDate() + offset);
-      const candidateStr = formatDateString(candidateObj);
+      const candidateStr = addDaysIso(minDays + offset);
       const probe = buildSlotsForDate(candidateStr);
       if (!probe.isClosed && probe.available.length > 0) {
         earliestDateStr = candidateStr;

@@ -49,6 +49,7 @@ import {
   checkAdminAccessFromFirebase,
   deleteBookingFromFirebase,
   deleteMemberFollowUpFromFirebase,
+  deleteReviewFromFirebase,
   fetchAllUsersForAdminFromFirebase,
   fetchApprovedBrandReviewsFromFirebase,
   fetchBookingByCodeFromFirebase,
@@ -173,7 +174,7 @@ export default function App() {
       mode: parseInitialBookingMode(p.get('mode')),
       updateId: (p.get('update') || '').trim(),
       reviewCode: normalizeUrlBookingCode(p.get('review')),
-      lookupCode: normalizeUrlBookingCode(p.get('code')),
+      lookupCode: normalizeUrlBookingCode(p.get('code') || p.get('track')),
       inviteBrand: sanitizeSlug(p.get('inviteBrand') || '', true),
       itemCode: (p.get('item') || '').trim(),
     };
@@ -747,16 +748,18 @@ export default function App() {
     void hydrateBrandScopedWorkspaceData(fbUser.uid, workspaceRouteSlug);
   }, [workspaceRouteSlug, session?.uid, adminState.isAdmin]);
 
-  // Hydrate deep-linked ?code=HVS-XXXXXX booking on fresh devices
+  // Hydrate deep-linked ?code=HVS-XXXXXX booking for signed-in users (public guests verify via /api/track)
   useEffect(() => {
     if (!activePublicSlug || !urlParamsState.lookupCode) return;
+    const fbUser = auth.currentUser;
+    if (!fbUser || fbUser.isAnonymous) return;
     const existsLocally = dbRef.current.bookings.some(
       (b) => b.code === urlParamsState.lookupCode && b.brandSlug === activePublicSlug
     );
     if (!existsLocally) {
       void handleLookupRemoteCode(urlParamsState.lookupCode);
     }
-  }, [activePublicSlug, urlParamsState.lookupCode]);
+  }, [activePublicSlug, urlParamsState.lookupCode, session?.uid]);
 
   // Sync browser back/forward navigation across previewHost/previewPath/pathname
   useEffect(() => {
@@ -768,7 +771,7 @@ export default function App() {
         mode: parseInitialBookingMode(p.get('mode')),
         updateId: (p.get('update') || '').trim(),
         reviewCode: normalizeUrlBookingCode(p.get('review')),
-        lookupCode: normalizeUrlBookingCode(p.get('code')),
+        lookupCode: normalizeUrlBookingCode(p.get('code') || p.get('track')),
         inviteBrand: sanitizeSlug(p.get('inviteBrand') || '', true),
         itemCode: (p.get('item') || '').trim(),
       });
@@ -962,18 +965,49 @@ export default function App() {
   const isAdminSession =
     !isBrandMode && (isRootAdminSession || adminState.isAdmin || session?.role === 'admin');
 
-  const accessibleBrands: { brand: string; businessName: string }[] = isAdminSession
+  const accessibleBrands: { brand: string; businessName: string }[] = isRootAdminSession
     ? db.users.businesses.map((b) => ({ brand: b.brand, businessName: b.businessName }))
-    : userBrandSlugs.map((slug) => {
-        const resolved = resolveBrandProfile(db, slug);
-        return { brand: slug, businessName: resolved.businessName };
-      });
+    : (() => {
+        const currentUid = session?.uid || auth.currentUser?.uid || '';
+        const ownedEntry = Object.values(db.brandDocuments || {}).find(
+          (doc) => Boolean(currentUid && doc.ownerUid === currentUid)
+        );
+        const primarySlug = ownedEntry?.brandSlug || signedInBusiness?.brand || userBrandSlugs[0];
+        if (!primarySlug) return [];
+        const resolved = resolveBrandProfile(db, primarySlug);
+        return [{ brand: primarySlug, businessName: resolved.businessName }];
+      })();
+
+  const existingOwnersByEmail: Record<string, string> = {};
+  Object.values(db.brandDocuments || {}).forEach((doc) => {
+    const email = (doc.ownerEmail || '').trim().toLowerCase();
+    if (email && email !== PLATFORM_ADMIN_EMAIL) {
+      existingOwnersByEmail[email] = doc.brandSlug;
+    }
+  });
+
+  const isUniqueOwnerOfBrand = (targetSlug?: string): boolean => {
+    if (!targetSlug) return false;
+    const currentUid = session?.uid || auth.currentUser?.uid || '';
+    if (!currentUid) return false;
+    const doc = db.brandDocuments?.[targetSlug];
+    if (doc?.ownerUid) return doc.ownerUid === currentUid;
+    return Boolean(signedInBusiness?.brand === targetSlug && signedInBusiness?.uid === currentUid);
+  };
 
   const hasBrandAccess = (targetSlug?: string) =>
     Boolean(
       isRootAdminSession ||
-        isAdminSession ||
-        (targetSlug ? userBrandSlugs.includes(targetSlug) : userBrandSlugs.length > 0)
+        (targetSlug
+          ? isUniqueOwnerOfBrand(targetSlug) ||
+            Boolean(
+              (session?.uid || auth.currentUser?.uid) &&
+                db.brandDocuments?.[targetSlug]?.teamMembers?.[
+                  session?.uid || auth.currentUser?.uid || ''
+                ]
+            ) ||
+            (!db.brandDocuments?.[targetSlug] && userBrandSlugs.includes(targetSlug))
+          : userBrandSlugs.length > 0)
     );
 
   const publicBrandDoc: BrandDocument = resolveEffectiveBrandDocument(
@@ -985,7 +1019,16 @@ export default function App() {
   // Sync dynamic SEO / <meta name="robots"> / JSON-LD based on View Type
   useEffect(() => {
     if (hostContext.mode === 'brand') {
-      applyPublicBrandSeo(publicBrandDoc, lang, urlParamsState.itemCode || undefined);
+      const isPrivatePassOrReview = Boolean(
+        hostContext.reviewRefCode || urlParamsState.lookupCode || urlParamsState.reviewCode
+      );
+      const approvedBrandReviews = db.reviews.filter(
+        (r) => r.brandSlug === publicBrandDoc.brandSlug && r.approved === true
+      );
+      applyPublicBrandSeo(publicBrandDoc, lang, urlParamsState.itemCode || undefined, {
+        isPrivatePass: isPrivatePassOrReview,
+        approvedReviews: approvedBrandReviews,
+      });
       return;
     }
     if (hostContext.mode === 'portal_admin') {
@@ -1006,7 +1049,15 @@ export default function App() {
       'HVSlot Portal — app.hvslot.com',
       'Sign in or request a booking storefront on HVSlot.'
     );
-  }, [hostContext, publicBrandDoc, lang, urlParamsState.itemCode]);
+  }, [
+    hostContext,
+    publicBrandDoc,
+    lang,
+    urlParamsState.itemCode,
+    urlParamsState.lookupCode,
+    urlParamsState.reviewCode,
+    db.reviews,
+  ]);
 
   const handleAuthSubmit = async (
     action: AuthAction,
@@ -1174,13 +1225,19 @@ export default function App() {
     const resolvedEmail = (record.email || record.guestEmail || '').trim();
     const resolvedBalanceNote =
       record.balanceNote ||
-      (resolvedMode === 'preorder' ? 'COD / Pay upon confirmation' : '');
+      (resolvedMode === 'preorder'
+        ? 'COD / Pay upon confirmation'
+        : resolvedMode === 'inquiry'
+          ? 'Free consultation · Front desk will reply shortly'
+          : 'Pay on arrival · Zero deposit');
     const resolvedFulfillmentOrVenue =
       record.fulfillmentOrVenue ||
       record.fulfillmentMethod ||
       record.seatingArea ||
       record.therapistOrRoom ||
-      undefined;
+      (resolvedMode === 'booking' && record.guestCount
+        ? `In-Store Visit · ${record.guestCount} Guest${record.guestCount > 1 ? 's' : ''}`
+        : undefined);
     const resolvedDeliveryAddress =
       record.deliveryAddress !== undefined
         ? record.deliveryAddress
@@ -1573,9 +1630,15 @@ export default function App() {
     }
   };
 
-  const handleDeleteBooking = async (code: string, _brandSlug: string) => {
-    if (!isAdminSession) return;
+  const handleDeleteBooking = async (code: string, brandSlug: string) => {
+    const cleanBrand = (brandSlug || activeWorkspaceBrand || '').trim().toLowerCase();
+    const canDelete = isRootAdminSession || isUniqueOwnerOfBrand(cleanBrand);
+    if (!canDelete) return;
     const cur = dbRef.current;
+    const targetBooking = cur.bookings.find((b) => b.code === code);
+    if (!isRootAdminSession && targetBooking && targetBooking.brandSlug !== cleanBrand) {
+      return;
+    }
     updateDb({
       ...cur,
       bookings: cur.bookings.filter((b) => b.code !== code),
@@ -1744,6 +1807,26 @@ export default function App() {
     if (auth.currentUser) {
       updateReviewApprovalInFirebase(id, nextApproved, ownerReply).catch((err) =>
         console.error('Failed to update review in Firestore:', err)
+      );
+    }
+  };
+
+  const handleDeleteReview = async (id: number, brandSlug?: string) => {
+    const cleanBrand = (brandSlug || activeWorkspaceBrand || '').trim().toLowerCase();
+    const canDelete = isRootAdminSession || isUniqueOwnerOfBrand(cleanBrand);
+    if (!canDelete) return;
+    const cur = dbRef.current;
+    const target = cur.reviews.find((r) => r.id === id);
+    if (!isRootAdminSession && target && target.brandSlug !== cleanBrand) {
+      return;
+    }
+    updateDb({
+      ...cur,
+      reviews: cur.reviews.filter((r) => r.id !== id),
+    });
+    if (auth.currentUser) {
+      await deleteReviewFromFirebase(id).catch((err) =>
+        console.error('Failed to delete review from Firestore:', err)
       );
     }
   };
@@ -2264,52 +2347,21 @@ export default function App() {
     const isStrictRootAdmin = currentAuthEmail === PLATFORM_ADMIN_EMAIL;
 
     if (!isStrictRootAdmin) {
-      const fallbackSlug = signedInBusiness?.brand || userBrandSlugs[0];
+      const fallbackSlug = accessibleBrands[0]?.brand || signedInBusiness?.brand || userBrandSlugs[0];
+      const fallbackName = fallbackSlug
+        ? resolveBrandProfile(db, fallbackSlug).businessName
+        : undefined;
       return (
-        <div className="min-h-[100dvh] flex flex-col bg-cream text-espresso">
-          <main className="flex-1 w-full max-w-lg mx-auto px-4 sm:px-6 pt-12 pb-14">
-            <div className="bg-white rounded-3xl border-2 border-espresso/80 p-6 space-y-4">
-              <div className="flex items-start gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-espresso text-sunburst flex items-center justify-center shrink-0">
-                  <ShieldAlert className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="text-xs font-mono font-bold text-champagne">
-                    app.hvslot.com/admin
-                  </div>
-                  <h1 className="text-lg font-bold text-espresso">
-                    Access Denied — Root Admin Console Only
-                  </h1>
-                  <p className="text-xs text-slate mt-1 leading-relaxed">
-                    The Root Admin Console is strictly restricted to{' '}
-                    <span className="font-mono text-espresso">{PLATFORM_ADMIN_EMAIL}</span>. Sign in
-                    with the Root Admin account to manage all brands, owners, customers, and agent
-                    bookings.
-                  </p>
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {fallbackSlug && (
-                  <button
-                    type="button"
-                    onClick={() => navigateToPrivateWorkspace(fallbackSlug)}
-                    className="h-10 px-4 rounded-xl bg-sunburst text-espresso font-bold text-xs"
-                  >
-                    Go to {fallbackSlug} Workspace
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  className="h-10 px-4 rounded-xl bg-cream border border-champagne text-espresso font-bold text-xs inline-flex items-center gap-1.5"
-                >
-                  <LogOut className="w-3.5 h-3.5 text-champagne" />
-                  <span>Sign Out</span>
-                </button>
-              </div>
-            </div>
-          </main>
-        </div>
+        <WorkspaceAccessDenied
+          requestedSlug="admin"
+          signedInEmail={currentAuthEmail}
+          assignedBrandSlug={fallbackSlug}
+          assignedBrandName={fallbackName}
+          onGoToOwnWorkspace={
+            fallbackSlug ? () => navigateToPrivateWorkspace(fallbackSlug) : undefined
+          }
+          onSignOut={handleSignOut}
+        />
       );
     }
 
@@ -2377,6 +2429,7 @@ export default function App() {
         <CreateBrandModal
           isOpen={createBrandModalOpen}
           existingSlugs={db.users.businesses.map((b) => b.brand)}
+          existingOwnersByEmail={existingOwnersByEmail}
           onClose={() => setCreateBrandModalOpen(false)}
           onCreateBrand={handleCreateBrand}
         />
@@ -2389,13 +2442,28 @@ export default function App() {
   // =========================================================================
   if (hostContext.mode === 'portal_workspace') {
     const routeSlug = hostContext.routeSlug;
-    const isAuthorizedOwner = Boolean(isAdminSession || userBrandSlugs.includes(routeSlug));
-    const isWrongOwner = Boolean(
-      session && !isAuthorizedOwner && (signedInBusiness || userBrandSlugs.length > 0)
+    const currentUid = session?.uid || auth.currentUser?.uid || '';
+    const routeBrandDoc = db.brandDocuments?.[routeSlug];
+    const isUniquePrimaryOwner = Boolean(
+      currentUid &&
+        (routeBrandDoc?.ownerUid === currentUid ||
+          (!routeBrandDoc &&
+            signedInBusiness?.brand === routeSlug &&
+            signedInBusiness?.uid === currentUid))
     );
+    const isSingleBrandStaff = Boolean(
+      currentUid && routeBrandDoc?.teamMembers?.[currentUid]
+    );
+    const isAuthorizedOwner = Boolean(
+      isRootAdminSession ||
+        isUniquePrimaryOwner ||
+        isSingleBrandStaff ||
+        (!routeBrandDoc && userBrandSlugs.includes(routeSlug))
+    );
+    const isWrongOwner = Boolean(session && !isAuthorizedOwner);
     const workspaceBusiness = isAuthorizedOwner ? resolveBrandProfile(db, routeSlug) : null;
 
-    if (!session || (!isAuthorizedOwner && !isWrongOwner)) {
+    if (!session) {
       return (
         <div className="min-h-[100dvh] flex flex-col bg-cream text-espresso">
           <header className="h-14 bg-white border-b border-champagne/30 px-4 sm:px-6 flex items-center justify-between">
@@ -2420,7 +2488,7 @@ export default function App() {
           <WorkspaceAuthGate
             routeSlug={routeSlug}
             businesses={db.users.businesses}
-            isGuestSignedIn={session?.role === 'guest'}
+            isGuestSignedIn={false}
             inviteBrand={urlParamsState.inviteBrand}
             onSubmitAuth={handleAuthSubmit}
             onSignOutGuest={handleSignOut}
@@ -2432,21 +2500,18 @@ export default function App() {
     }
 
     if (isWrongOwner) {
-      const signedInLabel =
-        session?.role === 'guest'
-          ? `${session.name}${session.email ? ` (${session.email})` : ''}`
-          : signedInBusiness?.businessName || auth.currentUser?.email || 'Team Member';
+      const ownBrand = accessibleBrands[0];
       return (
-        <div className="min-h-[100dvh] flex flex-col bg-cream text-espresso">
-          <WorkspaceAccessDenied
-            routeSlug={routeSlug}
-            signedInBusiness={signedInBusiness}
-            signedInLabel={signedInLabel}
-            accessibleBrands={accessibleBrands}
-            onGoToOwnWorkspace={navigateToPrivateWorkspace}
-            onSignOut={handleSignOut}
-          />
-        </div>
+        <WorkspaceAccessDenied
+          requestedSlug={routeSlug}
+          signedInEmail={activeSessionEmail}
+          assignedBrandSlug={ownBrand?.brand}
+          assignedBrandName={ownBrand?.businessName}
+          onGoToOwnWorkspace={
+            ownBrand ? () => navigateToPrivateWorkspace(ownBrand.brand) : undefined
+          }
+          onSignOut={handleSignOut}
+        />
       );
     }
 
@@ -2459,29 +2524,28 @@ export default function App() {
       const workspaceBrandRole = resolveUserBrandRole({
         brand: workspaceBusiness,
         brandDoc: workspaceBrandDoc,
-        uid: session?.uid || auth.currentUser?.uid,
-        isPlatformAdmin: isAdminSession,
+        uid: currentUid,
+        isPlatformAdmin: isRootAdminSession,
         userBrandSlugs,
         brandSlug: workspaceBusiness.brand,
       });
-      const brandScopedGuests = isAdminSession
-        ? db.users.guests
-        : db.users.guests.filter(
-            (g) =>
-              db.bookings.some(
-                (b) =>
-                  b.brandSlug === workspaceBusiness.brand &&
-                  ((g.uid && b.guestUid === g.uid) ||
-                    (g.email && b.contact.toLowerCase() === g.email.toLowerCase()) ||
-                    (g.contact && b.contact.toLowerCase() === g.contact.toLowerCase()))
-              ) ||
-              (db.followUps || []).some(
-                (f) =>
-                  f.brandSlug === workspaceBusiness.brand &&
-                  ((g.uid && f.memberUid === g.uid) ||
-                    (g.email && f.memberEmail?.toLowerCase() === g.email.toLowerCase()))
-              )
-          );
+      const canManageOwnBrand = isRootAdminSession || isUniquePrimaryOwner || workspaceBrandRole === 'primary_owner';
+      const brandScopedGuests = db.users.guests.filter(
+        (g) =>
+          db.bookings.some(
+            (b) =>
+              b.brandSlug === workspaceBusiness.brand &&
+              ((g.uid && b.guestUid === g.uid) ||
+                (g.email && b.contact.toLowerCase() === g.email.toLowerCase()) ||
+                (g.contact && b.contact.toLowerCase() === g.contact.toLowerCase()))
+          ) ||
+          (db.followUps || []).some(
+            (f) =>
+              f.brandSlug === workspaceBusiness.brand &&
+              ((g.uid && f.memberUid === g.uid) ||
+                (g.email && f.memberEmail?.toLowerCase() === g.email.toLowerCase()))
+          )
+      );
 
       return (
         <>
@@ -2501,31 +2565,22 @@ export default function App() {
             </div>
           )}
           <BusinessDashboard
+            key={workspaceBusiness.brand}
             business={workspaceBusiness}
             brandDoc={workspaceBrandDoc}
             bookings={db.bookings.filter((b) => b.brandSlug === workspaceBusiness.brand)}
             reviews={db.reviews.filter((r) => r.brandSlug === workspaceBusiness.brand)}
             updates={(db.updates || []).filter((u) => u.brandSlug === workspaceBusiness.brand)}
-            followUps={
-              isAdminSession
-                ? db.followUps || []
-                : (db.followUps || []).filter((f) => f.brandSlug === workspaceBusiness.brand)
-            }
+            followUps={(db.followUps || []).filter((f) => f.brandSlug === workspaceBusiness.brand)}
             guests={brandScopedGuests}
-            customers={
-              isAdminSession
-                ? db.customers || []
-                : (db.customers || []).filter((c) => c.brandSlug === workspaceBusiness.brand)
-            }
+            customers={(db.customers || []).filter((c) => c.brandSlug === workspaceBusiness.brand)}
             brandMedia={brandMediaMap[workspaceBusiness.brand] || []}
-            isPlatformAdmin={isAdminSession}
+            isPlatformAdmin={isRootAdminSession}
             currentBrandRole={workspaceBrandRole}
             accessibleBrands={accessibleBrands}
-            onSwitchBrand={(slug) => navigateToPrivateWorkspace(slug)}
-            currentUserUid={session?.uid || auth.currentUser?.uid || ''}
-            currentUserEmail={
-              (session && 'email' in session ? session.email : auth.currentUser?.email) || ''
-            }
+            onSwitchBrand={isRootAdminSession ? (slug) => navigateToPrivateWorkspace(slug) : undefined}
+            currentUserUid={currentUid}
+            currentUserEmail={activeSessionEmail}
             onTeamChanged={() => handleTeamChanged(workspaceBusiness.brand)}
             reviewMode={workspaceBrandDoc.reviewMode ?? db.reviewMode}
             gmapsUrl={workspaceBrandDoc.googleMapsReviewUrl ?? db.gmapsUrl}
@@ -2536,7 +2591,7 @@ export default function App() {
             onUpdateStatus={handleUpdateBookingStatus}
             onUpdateBookingDetails={handleUpdateBookingDetails}
             onUpdateBookingWithAudit={handleUpdateBookingWithAudit}
-            onDeleteBooking={isAdminSession ? handleDeleteBooking : undefined}
+            onDeleteBooking={canManageOwnBrand ? handleDeleteBooking : undefined}
             onOpenChat={handleOpenStaffChat}
             onSendStaffReply={handleSendStaffReply}
             onSaveStaffNote={handleSaveStaffNote}
@@ -2544,6 +2599,11 @@ export default function App() {
             onSetGmapsUrl={handleSetGmapsUrl}
             onToggleReviewApproval={(id, ownerReply) =>
               handleToggleReviewApproval(id, ownerReply)
+            }
+            onDeleteReview={
+              canManageOwnBrand
+                ? (id) => handleDeleteReview(id, workspaceBusiness.brand)
+                : undefined
             }
             onUpdateSettings={handleAuthSubmit}
             onSaveBrandDocumentPatch={handleSaveBrandDocumentPatch}
@@ -2555,17 +2615,18 @@ export default function App() {
             onUpsertCustomer={handleUpsertCustomer}
             onDeleteCustomer={handleDeleteCustomer}
             onAdminUpdateBrandConfig={
-              isRootAdminSession || isAdminSession ? handleAdminUpdateBrandConfig : undefined
+              isRootAdminSession ? handleAdminUpdateBrandConfig : undefined
             }
             onDeleteBrand={isRootAdminSession ? handleDeleteBrand : undefined}
             onOpenCreateBrandModal={
               isRootAdminSession ? () => setCreateBrandModalOpen(true) : undefined
             }
-            onOpenAdminConsole={isAdminSession ? navigateToAdminConsole : undefined}
+            onOpenAdminConsole={isRootAdminSession ? navigateToAdminConsole : undefined}
           />
           <CreateBrandModal
             isOpen={createBrandModalOpen}
             existingSlugs={db.users.businesses.map((b) => b.brand)}
+            existingOwnersByEmail={existingOwnersByEmail}
             onClose={() => setCreateBrandModalOpen(false)}
             onCreateBrand={handleCreateBrand}
           />
@@ -2810,31 +2871,22 @@ export default function App() {
           </div>
         )}
         <BusinessDashboard
+          key={rootWorkspaceBiz.brand}
           business={rootWorkspaceBiz}
           brandDoc={signedBrandDoc}
           bookings={db.bookings.filter((b) => b.brandSlug === rootWorkspaceBiz.brand)}
           reviews={db.reviews.filter((r) => r.brandSlug === rootWorkspaceBiz.brand)}
           updates={(db.updates || []).filter((u) => u.brandSlug === rootWorkspaceBiz.brand)}
-          followUps={
-            isAdminSession
-              ? db.followUps || []
-              : (db.followUps || []).filter((f) => f.brandSlug === rootWorkspaceBiz.brand)
-          }
+          followUps={(db.followUps || []).filter((f) => f.brandSlug === rootWorkspaceBiz.brand)}
           guests={brandScopedGuests}
-          customers={
-            isAdminSession
-              ? db.customers || []
-              : (db.customers || []).filter((c) => c.brandSlug === rootWorkspaceBiz.brand)
-          }
+          customers={(db.customers || []).filter((c) => c.brandSlug === rootWorkspaceBiz.brand)}
           brandMedia={brandMediaMap[rootWorkspaceBiz.brand] || []}
-          isPlatformAdmin={isAdminSession}
+          isPlatformAdmin={isRootAdminSession}
           currentBrandRole={rootWorkspaceRole}
           accessibleBrands={accessibleBrands}
-          onSwitchBrand={(slug) => navigateToPrivateWorkspace(slug)}
+          onSwitchBrand={isRootAdminSession ? (slug) => navigateToPrivateWorkspace(slug) : undefined}
           currentUserUid={session?.uid || auth.currentUser?.uid || ''}
-          currentUserEmail={
-            (session && 'email' in session ? session.email : auth.currentUser?.email) || ''
-          }
+          currentUserEmail={activeSessionEmail}
           onTeamChanged={() => handleTeamChanged(rootWorkspaceBiz.brand)}
           reviewMode={signedBrandDoc.reviewMode ?? db.reviewMode}
           gmapsUrl={signedBrandDoc.googleMapsReviewUrl ?? db.gmapsUrl}
@@ -2845,7 +2897,13 @@ export default function App() {
           onUpdateStatus={handleUpdateBookingStatus}
           onUpdateBookingDetails={handleUpdateBookingDetails}
           onUpdateBookingWithAudit={handleUpdateBookingWithAudit}
-          onDeleteBooking={isAdminSession ? handleDeleteBooking : undefined}
+          onDeleteBooking={
+            isRootAdminSession ||
+            isUniqueOwnerOfBrand(rootWorkspaceBiz.brand) ||
+            rootWorkspaceRole === 'primary_owner'
+              ? handleDeleteBooking
+              : undefined
+          }
           onOpenChat={handleOpenStaffChat}
           onSendStaffReply={handleSendStaffReply}
           onSaveStaffNote={handleSaveStaffNote}
@@ -2853,6 +2911,13 @@ export default function App() {
           onSetGmapsUrl={handleSetGmapsUrl}
           onToggleReviewApproval={(id, ownerReply) =>
             handleToggleReviewApproval(id, ownerReply)
+          }
+          onDeleteReview={
+            isRootAdminSession ||
+            isUniqueOwnerOfBrand(rootWorkspaceBiz.brand) ||
+            rootWorkspaceRole === 'primary_owner'
+              ? (id) => handleDeleteReview(id, rootWorkspaceBiz.brand)
+              : undefined
           }
           onUpdateSettings={handleAuthSubmit}
           onSaveBrandDocumentPatch={handleSaveBrandDocumentPatch}
@@ -2864,17 +2929,18 @@ export default function App() {
           onUpsertCustomer={handleUpsertCustomer}
           onDeleteCustomer={handleDeleteCustomer}
           onAdminUpdateBrandConfig={
-            isRootAdminSession || isAdminSession ? handleAdminUpdateBrandConfig : undefined
+            isRootAdminSession ? handleAdminUpdateBrandConfig : undefined
           }
           onDeleteBrand={isRootAdminSession ? handleDeleteBrand : undefined}
           onOpenCreateBrandModal={
             isRootAdminSession ? () => setCreateBrandModalOpen(true) : undefined
           }
-          onOpenAdminConsole={isAdminSession ? navigateToAdminConsole : undefined}
+          onOpenAdminConsole={isRootAdminSession ? navigateToAdminConsole : undefined}
         />
         <CreateBrandModal
           isOpen={createBrandModalOpen}
           existingSlugs={db.users.businesses.map((b) => b.brand)}
+          existingOwnersByEmail={existingOwnersByEmail}
           onClose={() => setCreateBrandModalOpen(false)}
           onCreateBrand={handleCreateBrand}
         />

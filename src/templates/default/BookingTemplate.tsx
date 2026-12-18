@@ -35,6 +35,7 @@ import type {
   BrandServiceItem,
   BrandUpdatePost,
 } from '../../types/hvslot';
+import { parseDurationFromVariantLabel } from '../../utils/schedulingRules';
 import {
   buildBrandItemUrl,
   findBrandItemByRefCode,
@@ -133,6 +134,7 @@ export function DefaultBookingTemplate({
       const firstVariant = srv.variants?.[0];
       const label = firstVariant ? firstVariant.label : `${srv.durationMins} ${t.common.minShort}`;
       const price = firstVariant ? firstVariant.priceVnd : srv.priceVnd;
+      const durationMins = parseDurationFromVariantLabel(firstVariant?.label, srv.durationMins);
       return [
         {
           id: srv.id,
@@ -140,6 +142,7 @@ export function DefaultBookingTemplate({
           refCode,
           name: getLocalizedItemText(srv, activeLang).name,
           variantLabel: label,
+          durationMins,
           unitPrice: price,
           quantity: 1,
           lineTotal: price,
@@ -181,6 +184,7 @@ export function DefaultBookingTemplate({
     const firstVariant = srv.variants?.[0];
     const label = firstVariant ? firstVariant.label : `${srv.durationMins} ${t.common.minShort}`;
     const price = firstVariant ? firstVariant.priceVnd : srv.priceVnd;
+    const durationMins = parseDurationFromVariantLabel(firstVariant?.label, srv.durationMins);
     const locName = getLocalizedItemText(srv, activeLang).name;
 
     setSelectedServiceId(srv.id);
@@ -192,7 +196,7 @@ export function DefaultBookingTemplate({
       if (idx >= 0) {
         const next = [...prev];
         const qty = Math.min(50, next[idx].quantity + 1);
-        next[idx] = { ...next[idx], quantity: qty, lineTotal: qty * next[idx].unitPrice };
+        next[idx] = { ...next[idx], durationMins, quantity: qty, lineTotal: qty * next[idx].unitPrice };
         return next;
       }
       return [
@@ -203,6 +207,7 @@ export function DefaultBookingTemplate({
           refCode,
           name: locName,
           variantLabel: label,
+          durationMins,
           unitPrice: price,
           quantity: 1,
           lineTotal: price,

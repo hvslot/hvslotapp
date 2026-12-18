@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, Share2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Check, ListTree, Share2, Sparkles } from 'lucide-react';
 import {
   DEFAULT_POST_AUTHOR,
   getCategoryLabel,
@@ -7,7 +7,7 @@ import {
   type PlatformPost,
 } from '../../services/platformCmsService';
 import { getCanonicalUrl, getLocalizedPath } from '../routeMap';
-import { MarkdownContent } from './MarkdownContent';
+import { extractMarkdownHeadings, MarkdownContent } from './MarkdownContent';
 import type { MarketingLang } from '../types';
 
 interface NewsPostViewProps {
@@ -25,7 +25,30 @@ export const NewsPostView: React.FC<NewsPostViewProps> = ({
   lang,
   onNavigate,
 }) => {
+  // All hooks MUST stay above every early return (React Rules of Hooks / Error #300 prevention)
   const [copiedShare, setCopiedShare] = useState(false);
+
+  const loc = useMemo(
+    () => (post ? getLocalizedPostView(post, lang) : null),
+    [post, lang]
+  );
+
+  const tocHeadings = useMemo(
+    () => (loc ? extractMarkdownHeadings(loc.body) : []),
+    [loc]
+  );
+
+  const related = useMemo(() => {
+    if (!post) return [];
+    const others = recentPosts.filter((p) => p.id !== post.id);
+    if (post.relatedSlugs && post.relatedSlugs.length > 0) {
+      const slugSet = new Set(post.relatedSlugs.map((s) => s.toLowerCase()));
+      const explicitMatches = others.filter((p) => slugSet.has(p.slug.toLowerCase()));
+      const remaining = others.filter((p) => !slugSet.has(p.slug.toLowerCase()));
+      return [...explicitMatches, ...remaining].slice(0, 3);
+    }
+    return others.slice(0, 3);
+  }, [post, recentPosts]);
 
   const newsListPath = getLocalizedPath('news', lang);
   const inquiriesPath = getLocalizedPath('inquiries', lang);
@@ -37,7 +60,8 @@ export const NewsPostView: React.FC<NewsPostViewProps> = ({
     onNavigate(path);
   };
 
-  const formatDate = (iso: string) => {
+  const formatDate = (iso?: string) => {
+    if (!iso) return '';
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return '';
     return d.toLocaleDateString(lang === 'vi' ? 'vi-VN' : 'en-US', {
@@ -59,7 +83,7 @@ export const NewsPostView: React.FC<NewsPostViewProps> = ({
     );
   }
 
-  if (!post) {
+  if (!post || !loc) {
     return (
       <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-16 text-center space-y-4">
         <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-champagne">
@@ -84,8 +108,20 @@ export const NewsPostView: React.FC<NewsPostViewProps> = ({
     );
   }
 
-  const loc = getLocalizedPostView(post, lang);
   const shareUrl = getCanonicalUrl('newsPost', lang, post.slug);
+  const publishedLabel = formatDate(post.publishedAt);
+  const updatedLabel =
+    post.updatedAt && formatDate(post.updatedAt) !== publishedLabel
+      ? formatDate(post.updatedAt)
+      : '';
+  const wordCount = loc.body
+    .replace(/[#*_`>\-[\]()]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
+  const readMins = Math.max(1, Math.round(wordCount / 220));
+  const safeAuthorUrl =
+    post.authorUrl && /^https?:\/\//i.test(post.authorUrl.trim()) ? post.authorUrl.trim() : '';
 
   const handleShare = async () => {
     try {
@@ -111,12 +147,10 @@ export const NewsPostView: React.FC<NewsPostViewProps> = ({
     }
   };
 
-  const related = recentPosts.filter((p) => p.id !== post.id).slice(0, 3);
-
   return (
     <div className="max-w-4xl mx-auto px-5 sm:px-8 pt-10 sm:pt-14">
       {/* Back breadcrumb */}
-      <div className="pb-6">
+      <nav aria-label="Breadcrumb" className="pb-6">
         <a
           href={newsListPath}
           onClick={(e) => handleLink(e, newsListPath)}
@@ -125,88 +159,190 @@ export const NewsPostView: React.FC<NewsPostViewProps> = ({
           <ArrowLeft className="w-4 h-4" />
           <span>{lang === 'vi' ? 'Tất cả Tin tức & Cập nhật' : 'All News & SaaS Updates'}</span>
         </a>
-      </div>
+      </nav>
 
-      {/* Article Header */}
-      <header className="space-y-4 pb-8 border-b border-espresso/12">
-        <div className="flex flex-wrap items-center gap-2.5 text-xs">
-          <span className="font-semibold uppercase tracking-[0.14em] text-champagne">
-            {getCategoryLabel(post.category, lang)}
-          </span>
-          <span className="text-espresso/30">·</span>
-          <time dateTime={post.publishedAt} className="font-mono text-slate">
-            {formatDate(post.publishedAt)}
-          </time>
-        </div>
-
-        <h1
-          className="font-bold tracking-tight text-espresso-dark leading-[1.14]"
-          style={{ fontSize: 'clamp(1.9rem, 3.8vw, 3rem)', textWrap: 'balance' }}
-        >
-          {loc.title}
-        </h1>
-
-        {loc.summary && (
-          <p className="text-base sm:text-lg text-espresso/80 leading-relaxed">{loc.summary}</p>
-        )}
-
-        <div className="pt-2 flex flex-wrap items-center justify-between gap-4">
-          <p className="text-sm font-semibold text-espresso-dark">
-            {post.authorName || DEFAULT_POST_AUTHOR}
-          </p>
-          <button
-            type="button"
-            onClick={() => void handleShare()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-espresso/15 hover:border-espresso/40 text-xs font-semibold text-espresso-dark transition-colors cursor-pointer"
-          >
-            {copiedShare ? (
+      {/* Semantic Article Container */}
+      <article>
+        {/* Article Header */}
+        <header className="space-y-4 pb-8 border-b border-espresso/12">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs">
+            <span className="font-semibold uppercase tracking-[0.14em] text-champagne">
+              {getCategoryLabel(post.category, lang)}
+            </span>
+            <span className="text-espresso/30">·</span>
+            <time dateTime={post.publishedAt} className="font-mono text-slate">
+              {lang === 'vi' ? 'Đăng ngày' : 'Published'} {publishedLabel}
+            </time>
+            {updatedLabel && (
               <>
-                <Check className="w-3.5 h-3.5 text-emerald-700" />
-                <span>{lang === 'vi' ? 'Đã sao chép liên kết' : 'Link copied'}</span>
-              </>
-            ) : (
-              <>
-                <Share2 className="w-3.5 h-3.5 text-champagne" />
-                <span>{lang === 'vi' ? 'Chia sẻ bài viết' : 'Share article'}</span>
+                <span className="text-espresso/30">·</span>
+                <time dateTime={post.updatedAt} className="font-mono text-slate">
+                  {lang === 'vi' ? 'Cập nhật' : 'Updated'} {updatedLabel}
+                </time>
               </>
             )}
-          </button>
-        </div>
-      </header>
-
-      {/* Cover Image */}
-      {post.coverImageUrl && (
-        <figure className="my-8 overflow-hidden rounded-2xl border border-espresso/12 bg-white">
-          <div className="aspect-[16/9] w-full overflow-hidden bg-gold-soft/40">
-            <img
-              src={post.coverImageUrl}
-              alt={loc.title}
-              className="w-full h-full object-cover"
-            />
+            <span className="text-espresso/30">·</span>
+            <span className="font-mono text-slate inline-flex items-center gap-1">
+              <BookOpen className="w-3.5 h-3.5 text-champagne" />
+              {readMins} {lang === 'vi' ? 'phút đọc' : 'min read'}
+            </span>
           </div>
-        </figure>
-      )}
 
-      {/* Markdown Body */}
-      <article className="py-6 sm:py-8">
-        <MarkdownContent content={loc.body} />
+          <h1
+            className="font-bold tracking-tight text-espresso-dark leading-[1.14]"
+            style={{ fontSize: 'clamp(1.9rem, 3.8vw, 3rem)', textWrap: 'balance' }}
+          >
+            {loc.title}
+          </h1>
+
+          {loc.summary && (
+            <p className="text-base sm:text-lg text-espresso/80 leading-relaxed">{loc.summary}</p>
+          )}
+
+          <div className="pt-2 flex flex-wrap items-center justify-between gap-4">
+            <div className="text-sm">
+              <span className="font-semibold text-espresso-dark">
+                {post.authorName || DEFAULT_POST_AUTHOR}
+              </span>
+              {post.authorRole && (
+                <span className="text-xs text-slate ml-2">· {post.authorRole}</span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleShare()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-espresso/15 hover:border-espresso/40 text-xs font-semibold text-espresso-dark transition-colors cursor-pointer"
+            >
+              {copiedShare ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>{lang === 'vi' ? 'Đã sao chép liên kết' : 'Link copied'}</span>
+                </>
+              ) : (
+                <>
+                  <Share2 className="w-3.5 h-3.5 text-champagne" />
+                  <span>{lang === 'vi' ? 'Chia sẻ bài viết' : 'Share article'}</span>
+                </>
+              )}
+            </button>
+          </div>
+        </header>
+
+        {/* Cover Image (LCP above-the-fold priority) */}
+        {post.coverImageUrl && (
+          <figure className="my-8 overflow-hidden rounded-2xl border border-espresso/12 bg-white">
+            <div className="aspect-[16/9] w-full overflow-hidden bg-gold-soft/40">
+              <img
+                src={post.coverImageUrl}
+                alt={post.coverImageAlt || loc.title}
+                fetchPriority="high"
+                className="w-full h-full object-cover"
+              />
+            </div>
+            {post.coverImageAlt && (
+              <figcaption className="px-4 py-2.5 text-xs text-slate border-t border-espresso/10">
+                {post.coverImageAlt}
+              </figcaption>
+            )}
+          </figure>
+        )}
+
+        {/* Key Takeaways AI Overview Callout */}
+        {post.keyTakeaways && post.keyTakeaways.length > 0 && (
+          <aside
+            aria-label={lang === 'vi' ? 'Điểm chính cần nhớ' : 'Key takeaways'}
+            className="my-7 rounded-2xl border border-champagne/35 bg-gold-soft/45 p-5 sm:p-6 space-y-3"
+          >
+            <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-champagne">
+              <Sparkles className="w-4 h-4" />
+              <span>{lang === 'vi' ? 'Điểm chính (Tóm tắt nhanh)' : 'Key Takeaways'}</span>
+            </div>
+            <ul className="space-y-2 text-sm sm:text-base text-espresso-dark leading-relaxed">
+              {post.keyTakeaways.map((point, idx) => (
+                <li key={idx} className="flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-champagne shrink-0 mt-1" />
+                  <span>{point}</span>
+                </li>
+              ))}
+            </ul>
+          </aside>
+        )}
+
+        {/* Auto-Generated Table of Contents when >= 2 headings */}
+        {tocHeadings.length >= 2 && (
+          <nav
+            aria-label={lang === 'vi' ? 'Mục lục bài viết' : 'Table of contents'}
+            className="my-6 rounded-xl border border-espresso/12 bg-white p-5 space-y-2.5"
+          >
+            <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.12em] text-espresso-dark">
+              <ListTree className="w-4 h-4 text-champagne" />
+              <span>{lang === 'vi' ? 'Mục lục' : 'In this article'}</span>
+            </div>
+            <ol className="space-y-1.5 text-sm">
+              {tocHeadings.map((h) => (
+                <li key={h.id} className={h.level === 3 ? 'pl-4' : ''}>
+                  <a
+                    href={`#${h.id}`}
+                    className="text-espresso/80 hover:text-champagne underline-offset-4 hover:underline transition-colors"
+                  >
+                    {h.text}
+                  </a>
+                </li>
+              ))}
+            </ol>
+          </nav>
+        )}
+
+        {/* Markdown Body */}
+        <div className="py-6 sm:py-8">
+          <MarkdownContent content={loc.body} />
+        </div>
+
+        {/* Author Credit Box */}
+        <footer className="mt-6 rounded-2xl border border-espresso/12 bg-white p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-champagne">
+              {lang === 'vi' ? 'Tác giả' : 'Written by'}
+            </p>
+            <p className="text-base font-bold text-espresso-dark">
+              {post.authorName || DEFAULT_POST_AUTHOR}
+            </p>
+            <p className="text-xs sm:text-sm text-espresso/75">
+              {post.authorRole ||
+                (lang === 'vi'
+                  ? 'Đội ngũ sản phẩm HVSlot · Nền tảng đặt lịch & đặt trước không hoa hồng'
+                  : 'HVSlot Product Team · Zero-Commission Direct Booking & Pre-Order Storefronts')}
+            </p>
+          </div>
+          {safeAuthorUrl && (
+            <a
+              href={safeAuthorUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-espresso/15 hover:border-champagne text-xs font-semibold text-espresso-dark shrink-0 transition-colors"
+            >
+              <span>{lang === 'vi' ? 'Hồ sơ tác giả' : 'Author profile'}</span>
+              <ArrowUpRight className="w-3.5 h-3.5 text-champagne" />
+            </a>
+          )}
+        </footer>
       </article>
 
       {/* CTA Back to Booking / Inquiries */}
       <section className="mt-10 bg-espresso-dark text-cream rounded-2xl p-7 sm:p-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div className="space-y-2 max-w-xl">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-champagne">
-            {lang === 'vi' ? 'TRANG ĐẶT LỊCH KHÔNG CỌC CỦA RIÊNG BẠN' : 'YOUR OWN SIMPLE BOOKING PAGE'}
+            {lang === 'vi' ? 'TRANG ĐẶT LỊCH & ĐẶT TRƯỚC KHÔNG CỌC' : 'YOUR OWN DIRECT STOREFRONT'}
           </p>
           <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
             {lang === 'vi'
-              ? 'Muốn triển khai trang đặt lịch trực tiếp cho cửa hàng của bạn?'
-              : 'Ready to launch your own zero-deposit direct booking page?'}
+              ? 'Muốn triển khai trang đặt lịch hoặc đặt trước cho thương hiệu của bạn?'
+              : 'Ready to launch your zero-deposit booking or pre-order storefront?'}
           </h2>
           <p className="text-sm text-cream/80 leading-relaxed">
             {lang === 'vi'
-              ? '0% hoa hồng, bàn giao nhanh 5–7 ngày làm việc cho Tên miền phụ yourbrand.hvslot.com.'
-              : '0% booking commission, guests pay on arrival, live in 5–7 working days at yourbrand.hvslot.com.'}
+              ? '0% hoa hồng, bàn giao nhanh 5–7 ngày làm việc cho tên miền phụ yourbrand.hvslot.com.'
+              : '0% commission, zero upfront deposit, live in 5–7 working days at yourbrand.hvslot.com.'}
           </p>
         </div>
         <div className="flex flex-col sm:flex-row md:flex-col gap-2.5 shrink-0">
@@ -232,7 +368,7 @@ export const NewsPostView: React.FC<NewsPostViewProps> = ({
       {related.length > 0 && (
         <section className="mt-14 pt-10 border-t border-espresso/12">
           <h2 className="text-lg font-bold text-espresso-dark mb-5">
-            {lang === 'vi' ? 'Bài viết gần đây' : 'More from HVSlot News'}
+            {lang === 'vi' ? 'Bài viết liên quan' : 'Related from HVSlot News'}
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             {related.map((item) => {

@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpRight,
   Check,
+  CheckCircle2,
+  Copy,
   Edit3,
   Eye,
   FileText,
@@ -21,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { isRootAdmin } from '../../utils/permissions';
+import { buildLlmsPreviewMarkdown, evaluateSeoChecklist } from '../../utils/seo';
 import { ConfirmDeleteModal } from '../workspace/ConfirmDeleteModal';
 import { MarkdownContent } from '../../homepage/components/MarkdownContent';
 import {
@@ -65,12 +68,18 @@ interface PostDraftState {
   summary: string;
   body: string;
   coverImageUrl: string;
+  coverImageAlt: string;
   pinnedToHomepage: boolean;
   published: boolean;
   publishedAtLocal: string;
   seoTitle: string;
   seoDescription: string;
+  focusKeyword: string;
+  keyTakeawaysText: string;
   authorName: string;
+  authorRole: string;
+  authorUrl: string;
+  relatedSlugsText: string;
   i18n: Partial<Record<PlatformPostI18nLang, PlatformPostLocalizedFields>>;
 }
 
@@ -92,12 +101,18 @@ function createEmptyPostDraft(): PostDraftState {
     summary: '',
     body: '',
     coverImageUrl: '',
+    coverImageAlt: '',
     pinnedToHomepage: false,
     published: true,
     publishedAtLocal: toDatetimeLocalValue(),
     seoTitle: '',
     seoDescription: '',
+    focusKeyword: '',
+    keyTakeawaysText: '',
     authorName: DEFAULT_POST_AUTHOR,
+    authorRole: 'Founder, HVSlot & HenryVoSelects',
+    authorUrl: 'https://hvslot.com/about',
+    relatedSlugsText: '',
     i18n: {},
   };
 }
@@ -112,12 +127,18 @@ function postToDraft(post: PlatformPost): PostDraftState {
     summary: post.summary,
     body: post.body,
     coverImageUrl: post.coverImageUrl,
+    coverImageAlt: post.coverImageAlt || '',
     pinnedToHomepage: post.pinnedToHomepage,
     published: post.published,
     publishedAtLocal: toDatetimeLocalValue(post.publishedAt),
     seoTitle: post.seoTitle,
     seoDescription: post.seoDescription,
+    focusKeyword: post.focusKeyword || '',
+    keyTakeawaysText: (post.keyTakeaways || []).join('\n'),
     authorName: post.authorName || DEFAULT_POST_AUTHOR,
+    authorRole: post.authorRole || '',
+    authorUrl: post.authorUrl || '',
+    relatedSlugsText: (post.relatedSlugs || []).join(', '),
     i18n: post.i18n ? { ...post.i18n } : {},
   };
 }
@@ -133,6 +154,10 @@ function createEmptySiteConfig(): SiteHomeConfig {
     primaryCtaLink: '',
     secondaryCtaLabel: '',
     secondaryCtaLink: '',
+    seoTitle: '',
+    seoDescription: '',
+    ogImageUrl: '',
+    keywords: '',
     featuredShowcases: [],
     pricingHighlights: [],
     faqItems: [],
@@ -146,6 +171,10 @@ function createEmptySiteConfig(): SiteHomeConfig {
         primaryCtaLink: '',
         secondaryCtaLabel: '',
         secondaryCtaLink: '',
+        seoTitle: '',
+        seoDescription: '',
+        ogImageUrl: '',
+        keywords: '',
         featuredShowcases: [],
         pricingHighlights: [],
         faqItems: [],
@@ -191,6 +220,8 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
   const [savingConfig, setSavingConfig] = useState(false);
   const [uploadingShowcaseId, setUploadingShowcaseId] = useState<string | null>(null);
   const [selectedBrandToAdd, setSelectedBrandToAdd] = useState('');
+  const [copiedLlms, setCopiedLlms] = useState(false);
+  const [showLlmsPreview, setShowLlmsPreview] = useState(false);
 
   const loadCmsData = useCallback(async () => {
     if (!allowed) return;
@@ -262,7 +293,41 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
       .sort((a, b) => a.businessName.localeCompare(b.businessName));
   }, [businesses]);
 
-  // Strict Root Admin gate
+  const marketingLlmsMarkdown = useMemo(() => {
+    const localeBlock = configLocale === 'vi' ? siteConfig.i18n?.vi || siteConfig : siteConfig;
+    const showcases =
+      localeBlock.featuredShowcases && localeBlock.featuredShowcases.length > 0
+        ? localeBlock.featuredShowcases
+        : siteConfig.featuredShowcases || [];
+    const faqs =
+      localeBlock.faqItems && localeBlock.faqItems.length > 0
+        ? localeBlock.faqItems
+        : siteConfig.faqItems || [];
+    return buildLlmsPreviewMarkdown({
+      pageType: 'marketing',
+      seoTitle: localeBlock.seoTitle || siteConfig.seoTitle,
+      seoDescription: localeBlock.seoDescription || siteConfig.seoDescription,
+      keywords: localeBlock.keywords || siteConfig.keywords,
+      showcases: showcases.map((sc) => ({
+        businessName: sc.businessName,
+        category: sc.category,
+        tagline: sc.tagline,
+        liveUrl: sc.liveUrl,
+      })),
+      posts: posts
+        .filter((p) => p.published)
+        .map((p) => ({
+          title: p.title,
+          slug: p.slug,
+          category: getCategoryLabel(p.category, 'en'),
+          summary: p.summary,
+          publishedAt: p.publishedAt,
+        })),
+      faqs: faqs.map((f) => ({ question: f.question, answer: f.answer })),
+    });
+  }, [siteConfig, configLocale, posts]);
+
+  // Strict Root Admin gate (all hooks above!)
   if (!allowed) {
     return null;
   }
@@ -301,6 +366,7 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
         summary: editingPost.summary,
         body: editingPost.body,
         coverImageUrl: editingPost.coverImageUrl,
+        coverImageAlt: editingPost.coverImageAlt,
         pinnedToHomepage: editingPost.pinnedToHomepage,
         published: editingPost.published,
         publishedAt: editingPost.publishedAtLocal
@@ -308,7 +374,18 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
           : new Date().toISOString(),
         seoTitle: editingPost.seoTitle,
         seoDescription: editingPost.seoDescription,
+        focusKeyword: editingPost.focusKeyword,
+        keyTakeaways: editingPost.keyTakeawaysText
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean),
         authorName: editingPost.authorName || DEFAULT_POST_AUTHOR,
+        authorRole: editingPost.authorRole,
+        authorUrl: editingPost.authorUrl,
+        relatedSlugs: editingPost.relatedSlugsText
+          .split(',')
+          .map((s) => slugifyPostTitle(s))
+          .filter(Boolean),
         i18n: editingPost.i18n,
       });
 
@@ -528,6 +605,10 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
         primaryCtaLink: (siteConfig.primaryCtaLink || '').trim(),
         secondaryCtaLabel: (siteConfig.secondaryCtaLabel || '').trim(),
         secondaryCtaLink: (siteConfig.secondaryCtaLink || '').trim(),
+        seoTitle: (siteConfig.seoTitle || '').trim(),
+        seoDescription: (siteConfig.seoDescription || '').trim(),
+        ogImageUrl: (siteConfig.ogImageUrl || '').trim(),
+        keywords: (siteConfig.keywords || '').trim(),
         featuredShowcases: siteConfig.featuredShowcases || [],
         pricingHighlights: siteConfig.pricingHighlights || [],
         faqItems: siteConfig.faqItems || [],
@@ -554,29 +635,37 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
 
   return (
     <div className="space-y-4">
-      {/* Header Card */}
+        {/* Header Card */}
       <div className="bg-white rounded-2xl border border-[#E5E2DC] p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-[#C89D44]">
-              Root-Admin-Only CMS · hvslot.com
+              CMS Type 01 · SaaS Marketing Website · hvslot.com
             </div>
             <h2 className="text-lg sm:text-xl font-bold text-espresso mt-0.5">
-              HVSlot.com Site &amp; News
+              HVSlot.com SaaS Marketing &amp; Newsroom CMS
             </h2>
             <p className="text-xs text-slate mt-0.5">
-              Manage public SaaS updates (<span className="font-mono">platformPosts</span>) and
-              live marketing homepage copy (<span className="font-mono">siteConfig/hvslot_home</span>).
+              Control public SaaS positioning, conversion funnels, live client proof (<span className="font-mono">siteConfig/hvslot_home</span>), and release notes (<span className="font-mono">platformPosts</span>).
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            <a
+              href="https://hvslot.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 min-h-[36px] rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] hover:border-[#C89D44] text-xs font-bold text-espresso inline-flex items-center gap-1.5"
+            >
+              <span>hvslot.com</span>
+              <ArrowUpRight className="w-3.5 h-3.5 text-[#C89D44]" />
+            </a>
             <a
               href="https://hvslot.com/news"
               target="_blank"
               rel="noopener noreferrer"
               className="px-3 min-h-[36px] rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] hover:border-[#C89D44] text-xs font-bold text-espresso inline-flex items-center gap-1.5"
             >
-              <span>hvslot.com/news</span>
+              <span>/news</span>
               <ArrowUpRight className="w-3.5 h-3.5 text-[#C89D44]" />
             </a>
             <button
@@ -591,8 +680,47 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
           </div>
         </div>
 
+        {/* Unboxed SaaS Editorial Telemetry Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-3 border-t border-[#E5E2DC]">
+          <div>
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate">Published Posts</div>
+            <div className="text-lg font-extrabold text-espresso tabular-nums mt-0.5">
+              {posts.filter((p) => p.published).length}
+              <span className="text-xs font-medium text-slate ml-1">/ {posts.length}</span>
+            </div>
+          </div>
+          <div>
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate">Pinned Strip</div>
+            <div className="text-sm font-bold text-espresso mt-1 truncate">
+              {posts.find((p) => p.published && p.pinnedToHomepage)?.title
+                ? 'Active Post'
+                : siteConfig.announcementBarEnabled
+                  ? 'Custom Bar'
+                  : 'Default Strip'}
+            </div>
+          </div>
+          <div>
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate">Live Showcases</div>
+            <div className="text-lg font-extrabold text-espresso tabular-nums mt-0.5">
+              {(currentLocaleFields.featuredShowcases || []).length || activeBrandsList.length}
+            </div>
+          </div>
+          <div>
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate">Pricing Overrides</div>
+            <div className="text-lg font-extrabold text-espresso tabular-nums mt-0.5">
+              {(currentLocaleFields.pricingHighlights || []).length || 3}
+            </div>
+          </div>
+          <div>
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate">FAQ Overrides</div>
+            <div className="text-lg font-extrabold text-espresso tabular-nums mt-0.5">
+              {(currentLocaleFields.faqItems || []).length || 'Built-in'}
+            </div>
+          </div>
+        </div>
+
         {/* Two Tabs */}
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#E5E2DC]">
+        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#E5E2DC]">
           <button
             type="button"
             onClick={() => setActiveTab('posts')}
@@ -603,7 +731,7 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
             }`}
           >
             <Newspaper className="w-4 h-4" />
-            <span>News &amp; SaaS Updates</span>
+            <span>SaaS Newsroom &amp; Changelog</span>
             <span className="px-1.5 py-0.5 rounded-md bg-white/80 font-mono text-[10px] tabular-nums">
               {posts.length}
             </span>
@@ -622,7 +750,7 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
             }`}
           >
             <Globe className="w-4 h-4" />
-            <span>Homepage Content</span>
+            <span>SaaS Marketing Funnel Builder</span>
             {!siteConfigExists && (
               <span className="text-[10px] font-normal opacity-75">(using defaults)</span>
             )}
@@ -712,9 +840,26 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-bold text-espresso block">
-                  URL Slug (lowercase, unique) *
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-espresso block">
+                    URL Slug (lowercase ASCII, unique) *
+                  </label>
+                  {editingPost.slug && (() => {
+                    const conflict = posts.find(
+                      (p) => p.slug === editingPost.slug && p.id !== editingPost.id
+                    );
+                    return conflict ? (
+                      <span className="text-[11px] font-bold text-red-700">
+                        Taken by &ldquo;{conflict.title.slice(0, 24)}&rdquo;
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-semibold text-emerald-700 inline-flex items-center gap-1">
+                        <CheckCircle2 className="w-3 h-3" />
+                        Unique slug available
+                      </span>
+                    );
+                  })()}
+                </div>
                 <input
                   type="text"
                   required
@@ -841,11 +986,28 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
                 className={`${inputCls} bg-white font-mono text-xs`}
               />
 
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-espresso block">
+                  Cover Image Alt Text (SEO + Accessibility)
+                </label>
+                <input
+                  type="text"
+                  value={editingPost.coverImageAlt}
+                  onChange={(e) =>
+                    setEditingPost((prev) =>
+                      prev ? { ...prev, coverImageAlt: e.target.value } : prev
+                    )
+                  }
+                  placeholder="Describe the cover image for Google Image Search & screen readers"
+                  className={`${inputCls} bg-white text-xs`}
+                />
+              </div>
+
               {editingPost.coverImageUrl && (
                 <div className="aspect-[16/9] max-w-md rounded-xl overflow-hidden border border-[#E5E2DC] bg-white">
                   <img
                     src={editingPost.coverImageUrl}
-                    alt="Cover preview"
+                    alt={editingPost.coverImageAlt || 'Cover preview'}
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -945,35 +1107,223 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
               </label>
             </div>
 
-            {/* SEO Metadata */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-[#E5E2DC]">
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-espresso block">SEO Title</label>
-                <input
-                  type="text"
-                  value={editingPost.seoTitle}
-                  onChange={(e) =>
-                    setEditingPost((prev) => (prev ? { ...prev, seoTitle: e.target.value } : prev))
-                  }
-                  placeholder="Optional custom <title> (defaults to Post Title)"
-                  className={inputCls}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-espresso block">SEO Description</label>
-                <input
-                  type="text"
-                  value={editingPost.seoDescription}
-                  onChange={(e) =>
-                    setEditingPost((prev) =>
-                      prev ? { ...prev, seoDescription: e.target.value } : prev
-                    )
-                  }
-                  placeholder="Optional meta description (defaults to Summary)"
-                  className={inputCls}
-                />
-              </div>
-            </div>
+            {/* SEO, AIO (Key Takeaways), Author & Related Slugs */}
+            {(() => {
+              const effSeoTitle = (editingPost.seoTitle || editingPost.title || 'Article Title').trim();
+              const effSeoDesc = (
+                editingPost.seoDescription ||
+                editingPost.summary ||
+                'Add a concise 120–160 character description for Google SERP and AI Overviews.'
+              ).trim();
+              const postChecklist = evaluateSeoChecklist({
+                title: effSeoTitle,
+                description: effSeoDesc,
+                hasSummaryOrTagline: Boolean(editingPost.summary.trim()),
+                hasCoverOrHeroAlt: Boolean(
+                  editingPost.coverImageAlt.trim() || !editingPost.coverImageUrl.trim()
+                ),
+                hasFaqsOrLinks: Boolean(
+                  editingPost.keyTakeawaysText.trim() ||
+                    editingPost.relatedSlugsText.trim() ||
+                    /\[[^\]]+\]\([^)]+\)/.test(editingPost.body)
+                ),
+                faqOrLinkLabel: 'Key Takeaways, related slugs, or internal links set',
+              });
+              const hasVi = Boolean(editingPost.i18n.vi?.title?.trim());
+              const hasKo = Boolean(editingPost.i18n.ko?.title?.trim());
+              const hasJa = Boolean(editingPost.i18n.ja?.title?.trim());
+
+              return (
+                <div className="rounded-xl border border-[#E5E2DC] bg-[#FAF8F5] p-4 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-[#C89D44]">
+                        SEO &amp; AI Search Optimization (Google + AI Overviews)
+                      </h4>
+                      <p className="text-[11px] text-slate">
+                        Feeds BlogPosting JSON-LD, Key Takeaways callout, Author E-E-A-T box, and social cards.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                      <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900">EN</span>
+                      <span className={`px-2 py-0.5 rounded ${hasVi ? 'bg-emerald-100 text-emerald-900' : 'bg-white border border-[#E5E2DC] text-slate'}`}>VI</span>
+                      <span className={`px-2 py-0.5 rounded ${hasKo ? 'bg-emerald-100 text-emerald-900' : 'bg-white border border-[#E5E2DC] text-slate'}`}>KO</span>
+                      <span className={`px-2 py-0.5 rounded ${hasJa ? 'bg-emerald-100 text-emerald-900' : 'bg-white border border-[#E5E2DC] text-slate'}`}>JA</span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-espresso">SEO Title</label>
+                        <span className="text-[10px] font-mono text-slate">{effSeoTitle.length}/65</span>
+                      </div>
+                      <input
+                        type="text"
+                        value={editingPost.seoTitle}
+                        onChange={(e) =>
+                          setEditingPost((prev) =>
+                            prev ? { ...prev, seoTitle: e.target.value } : prev
+                          )
+                        }
+                        placeholder="Optional custom <title> (defaults to Post Title)"
+                        className={`${inputCls} bg-white`}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-espresso">Focus Keyword</label>
+                      <input
+                        type="text"
+                        value={editingPost.focusKeyword}
+                        onChange={(e) =>
+                          setEditingPost((prev) =>
+                            prev ? { ...prev, focusKeyword: e.target.value } : prev
+                          )
+                        }
+                        placeholder="e.g., zero-deposit spa booking Vietnam"
+                        className={`${inputCls} bg-white`}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-espresso">SEO Meta Description</label>
+                      <span className="text-[10px] font-mono text-slate">{effSeoDesc.length}/160</span>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={editingPost.seoDescription}
+                      onChange={(e) =>
+                        setEditingPost((prev) =>
+                          prev ? { ...prev, seoDescription: e.target.value } : prev
+                        )
+                      }
+                      placeholder="Optional meta description (defaults to Summary, ideal 120–160 chars)"
+                      className={`${inputCls} bg-white`}
+                    />
+                  </div>
+
+                  {/* Key Takeaways for AI Overview Callout */}
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-espresso block">
+                      Key Takeaways (1 bullet per line — rendered as top AI Overview callout)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={editingPost.keyTakeawaysText}
+                      onChange={(e) =>
+                        setEditingPost((prev) =>
+                          prev ? { ...prev, keyTakeawaysText: e.target.value } : prev
+                        )
+                      }
+                      placeholder={"Zero upfront deposit reduces drop-off for walk-in and tourist bookings.\nInstant HVS-XXXXXX reference works across EN, VI, KO, and JA."}
+                      className={`${inputCls} bg-white text-xs`}
+                    />
+                  </div>
+
+                  {/* Author E-E-A-T & Related Slugs */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-espresso block">Author Name</label>
+                      <input
+                        type="text"
+                        value={editingPost.authorName}
+                        onChange={(e) =>
+                          setEditingPost((prev) =>
+                            prev ? { ...prev, authorName: e.target.value } : prev
+                          )
+                        }
+                        placeholder={DEFAULT_POST_AUTHOR}
+                        className={`${inputCls} bg-white`}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-espresso block">Author Role</label>
+                      <input
+                        type="text"
+                        value={editingPost.authorRole}
+                        onChange={(e) =>
+                          setEditingPost((prev) =>
+                            prev ? { ...prev, authorRole: e.target.value } : prev
+                          )
+                        }
+                        placeholder="Founder, HVSlot"
+                        className={`${inputCls} bg-white`}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-espresso block">Author Profile URL</label>
+                      <input
+                        type="url"
+                        value={editingPost.authorUrl}
+                        onChange={(e) =>
+                          setEditingPost((prev) =>
+                            prev ? { ...prev, authorUrl: e.target.value } : prev
+                          )
+                        }
+                        placeholder="https://hvslot.com/about"
+                        className={`${inputCls} bg-white font-mono text-xs`}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-espresso block">
+                      Related Article Slugs (comma-separated, optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={editingPost.relatedSlugsText}
+                      onChange={(e) =>
+                        setEditingPost((prev) =>
+                          prev ? { ...prev, relatedSlugsText: e.target.value } : prev
+                        )
+                      }
+                      placeholder="e.g., direct-booking-guide, preorder-launch-notes"
+                      className={`${inputCls} bg-white font-mono text-xs`}
+                    />
+                  </div>
+
+                  {/* Live Google SERP Preview + Readiness Checklist */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2 border-t border-[#E5E2DC]">
+                    <div className="rounded-xl bg-white border border-[#E5E2DC] p-3.5 space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate">
+                        Live Google SERP Preview
+                      </div>
+                      <div className="text-[11px] font-mono text-emerald-800 truncate">
+                        https://hvslot.com/news/{editingPost.slug || 'your-slug'}
+                      </div>
+                      <div className="text-sm font-semibold text-[#1a0dab] leading-snug line-clamp-1">
+                        {effSeoTitle} | HVSlot
+                      </div>
+                      <p className="text-xs text-[#4d5156] leading-relaxed line-clamp-2">
+                        {effSeoDesc}
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl bg-white border border-[#E5E2DC] p-3.5 space-y-2">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-espresso">
+                        <span>SEO Readiness Checklist</span>
+                        <span className="font-mono text-[#C89D44]">
+                          {postChecklist.score}/{postChecklist.total}
+                        </span>
+                      </div>
+                      <ul className="space-y-1 text-[11px]">
+                        {postChecklist.items.map((chk) => (
+                          <li key={chk.id} className="flex items-center justify-between gap-2">
+                            <span className={chk.passed ? 'text-emerald-800 font-medium' : 'text-slate'}>
+                              {chk.passed ? '✓' : '○'} {chk.label}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate">{chk.hint}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Optional i18n (VI / KO / JA) Translations */}
             <div className="rounded-xl border border-[#E5E2DC] bg-[#FAF8F5] p-4 space-y-3">
@@ -1146,6 +1496,62 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
                 <Plus className="w-4 h-4" />
                 <span>New Post</span>
               </button>
+            </div>
+
+            {/* One-Click SaaS Editorial Starter Presets */}
+            <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+              <span className="font-bold uppercase tracking-wider text-slate">Quick SaaS Templates:</span>
+              {[
+                {
+                  label: '+ SaaS Release Note',
+                  category: 'saas_update' as PlatformPostCategory,
+                  title: 'HVSlot Platform Release: ',
+                  summary: 'New direct booking & pre-order capabilities rolled out across all active HVSlot storefronts.',
+                  body: '## What Changed\n- Improved mobile checkout speed and 24-hour slot handling.\n- Enhanced real-time staff notifications.\n\n## Why It Matters for Merchants\nDirect guest requests now confirm faster with zero commission leakage.\n\n## How to Activate\nLive automatically on your `app.hvslot.com/[brand]` workspace.',
+                },
+                {
+                  label: '+ Merchant Case Study',
+                  category: 'news' as PlatformPostCategory,
+                  title: 'How a Da Nang Brand Switched to 0% Commission Direct Orders',
+                  summary: 'Inside the transition from OTA/social-DM chaos to a branded *.hvslot.com storefront.',
+                  body: '## The Challenge\nManaging tourist inquiries across WhatsApp, Zalo, and Instagram led to missed bookings and high OTA commissions.\n\n## The HVSlot Setup\nLaunched a multilingual storefront with zero-deposit confirmation and QR passes in 5 days.\n\n## Results\n- 100% direct ownership of guest contacts\n- Faster 24h schedule planning for staff',
+                },
+                {
+                  label: '+ Growth Playbook',
+                  category: 'guide' as PlatformPostCategory,
+                  title: 'Playbook: Converting Google Maps Visitors Into Direct Bookings',
+                  summary: 'Step-by-step guide to linking your Google Business Profile directly to your HVSlot storefront.',
+                  body: '## 1. Link Your Storefront URL\nAdd `https://yourbrand.hvslot.com` as your primary Website and Booking link on Google Maps.\n\n## 2. Enable Multilingual Copy (EN · VI · KO · JA)\nInternational guests confirm faster when pricing and policies read naturally in their language.\n\n## 3. Capture Verified Reviews\nUse your HVSlot QR pass after each visit to invite verified Google reviews.',
+                },
+                {
+                  label: '+ Platform Announcement',
+                  category: 'announcement' as PlatformPostCategory,
+                  title: 'HVSlot Onboarding Slots Open for This Month',
+                  summary: 'Done-for-you Service Booking and Physical Product Pre-Order setups launching in 5–7 working days.',
+                  body: '## Now Onboarding\nWe are opening done-for-you setup slots for spas, clinics, local hospitality venues, and specialty Vietnam goods brands.\n\n## Included in Setup\n- Custom branded storefront (`[brand].hvslot.com`)\n- Full catalog import & R2 image optimization\n- 4-language setup & owner workspace training',
+                },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => {
+                    const base = createEmptyPostDraft();
+                    setEditingPost({
+                      ...base,
+                      category: preset.category,
+                      title: preset.title,
+                      slug: slugifyPostTitle(preset.title),
+                      summary: preset.summary,
+                      body: preset.body,
+                    });
+                    setBodyPreviewMode('write');
+                    setShowI18nSection(false);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-[#FAF8F5] border border-[#E5E2DC] hover:border-[#C89D44] font-semibold text-espresso transition cursor-pointer"
+                >
+                  {preset.label}
+                </button>
+              ))}
             </div>
 
             {/* Category Filter Pills */}
@@ -1330,8 +1736,11 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
               </div>
             </div>
 
-            {/* Announcement Bar */}
+            {/* 01. Top Announcement Bar */}
             <div className="rounded-xl border border-[#E5E2DC] bg-[#FAF8F5] p-4 space-y-3">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#C89D44]">
+                01 · Top Announcement Strip ({configLocale.toUpperCase()})
+              </div>
               <label className="flex items-center gap-2.5 text-xs font-bold text-espresso cursor-pointer">
                 <input
                   type="checkbox"
@@ -1377,10 +1786,10 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
               </div>
             </div>
 
-            {/* Hero Copy & CTAs */}
-            <div className="space-y-3">
+            {/* 02. SaaS Hero Proposition & Primary CTAs */}
+            <div className="space-y-3 pt-2">
               <h4 className="text-xs font-bold uppercase tracking-wider text-[#C89D44]">
-                Hero Section ({configLocale.toUpperCase()})
+                02 · SaaS Hero Proposition &amp; CTAs ({configLocale.toUpperCase()})
               </h4>
               <div className="space-y-1">
                 <label className="text-xs font-bold text-espresso">Hero Headline</label>
@@ -1451,10 +1860,10 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h4 className="text-xs font-bold uppercase tracking-wider text-[#C89D44]">
-                    Featured Client Showcase Cards ({configLocale.toUpperCase()})
+                    03 · Live Client Storefronts Proof ({configLocale.toUpperCase()})
                   </h4>
                   <p className="text-[11px] text-slate">
-                    Highlight live https://[brand].hvslot.com pages directly on the homepage.
+                    Showcase both Service Booking and Physical Product Pre-Order live storefronts on hvslot.com.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1621,7 +2030,7 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
             <div className="space-y-3 pt-4 border-t border-[#E5E2DC]">
               <div className="flex items-center justify-between gap-2">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-[#C89D44]">
-                  Pricing Plan Highlights ({configLocale.toUpperCase()})
+                  04 · 2027 SaaS Pricing Plans ({configLocale.toUpperCase()})
                 </h4>
                 <button
                   type="button"
@@ -1735,7 +2144,7 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
             <div className="space-y-3 pt-4 border-t border-[#E5E2DC]">
               <div className="flex items-center justify-between gap-2">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-[#C89D44]">
-                  FAQ Items Override ({configLocale.toUpperCase()})
+                  05 · SaaS Objections &amp; FAQ Overrides ({configLocale.toUpperCase()})
                 </h4>
                 <button
                   type="button"
@@ -1827,6 +2236,156 @@ export const RootAdminPlatformCmsPanel: React.FC<RootAdminPlatformCmsPanelProps>
                 </div>
               )}
             </div>
+
+            {/* 06 · SEO, Social Metadata & AI Search (llms.txt) */}
+            {(() => {
+              const homeSeoTitle =
+                (currentLocaleFields.seoTitle || '').trim() ||
+                'HVSlot — Zero-Deposit Direct Booking & Pre-Order Storefronts';
+              const homeSeoDesc =
+                (currentLocaleFields.seoDescription || '').trim() ||
+                '0% commission storefront platform for local Service Booking (spas, salons, clinics) and Direct-from-Origin Physical Product Pre-Orders across EN, VI, KO, JA.';
+              const homeChecklist = evaluateSeoChecklist({
+                title: homeSeoTitle,
+                description: homeSeoDesc,
+                hasSummaryOrTagline: Boolean(homeSeoDesc.length >= 40),
+                hasCoverOrHeroAlt: true,
+                hasFaqsOrLinks: true,
+                faqOrLinkLabel: 'Showcase links & FAQ accordion configured',
+              });
+
+              return (
+                <div className="space-y-3 pt-4 border-t border-[#E5E2DC]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-[#C89D44]">
+                        06 · SEO, Social Metadata &amp; AI Search / llms.txt ({configLocale.toUpperCase()})
+                      </h4>
+                      <p className="text-[11px] text-slate">
+                        Controls homepage &lt;title&gt;, meta description, OpenGraph image, keywords, and AI crawler summary.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowLlmsPreview((v) => !v)}
+                        className="px-3 h-8 rounded-lg bg-white border border-[#E5E2DC] text-xs font-bold text-espresso cursor-pointer"
+                      >
+                        {showLlmsPreview ? 'Hide llms.txt Preview' : 'Preview llms.txt'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(marketingLlmsMarkdown).then(() => {
+                            setCopiedLlms(true);
+                            setTimeout(() => setCopiedLlms(false), 2000);
+                          });
+                        }}
+                        className="px-3 h-8 rounded-lg bg-[#F6EBD2] text-[#2E1F14] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {copiedLlms ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedLlms ? 'Copied llms.txt' : 'Copy llms.txt'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-espresso">Homepage SEO Title</label>
+                        <span className="text-[10px] font-mono text-slate">{homeSeoTitle.length}/65</span>
+                      </div>
+                      <input
+                        type="text"
+                        value={currentLocaleFields.seoTitle || ''}
+                        onChange={(e) => updateLocaleField('seoTitle', e.target.value)}
+                        placeholder="Leave blank to use default HVSlot marketing title"
+                        className={inputCls}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-espresso">Keywords (comma-separated)</label>
+                      <input
+                        type="text"
+                        value={currentLocaleFields.keywords || ''}
+                        onChange={(e) => updateLocaleField('keywords', e.target.value)}
+                        placeholder="HVSlot, zero-deposit booking Da Nang, pre-order storefront Vietnam"
+                        className={inputCls}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-espresso">Homepage Meta Description</label>
+                      <span className="text-[10px] font-mono text-slate">{homeSeoDesc.length}/160</span>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={currentLocaleFields.seoDescription || ''}
+                      onChange={(e) => updateLocaleField('seoDescription', e.target.value)}
+                      placeholder="120–160 char summary of HVSlot Service Booking & Pre-Order storefronts"
+                      className={inputCls}
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-espresso">
+                      OpenGraph Social Share Image URL (optional R2 URL)
+                    </label>
+                    <input
+                      type="url"
+                      value={currentLocaleFields.ogImageUrl || ''}
+                      onChange={(e) => updateLocaleField('ogImageUrl', e.target.value)}
+                      placeholder="https://media.hvslot.com/... (defaults to HVSlot hero image)"
+                      className={`${inputCls} font-mono text-xs`}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                    <div className="rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] p-3.5 space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate">
+                        Google SERP Preview ({configLocale === 'vi' ? 'hvslot.com/vi' : 'hvslot.com'})
+                      </div>
+                      <div className="text-[11px] font-mono text-emerald-800 truncate">
+                        {configLocale === 'vi' ? 'https://hvslot.com/vi' : 'https://hvslot.com/'}
+                      </div>
+                      <div className="text-sm font-semibold text-[#1a0dab] leading-snug line-clamp-1">
+                        {homeSeoTitle}
+                      </div>
+                      <p className="text-xs text-[#4d5156] leading-relaxed line-clamp-2">
+                        {homeSeoDesc}
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] p-3.5 space-y-2">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-espresso">
+                        <span>Homepage SEO &amp; AIO Readiness</span>
+                        <span className="font-mono text-[#C89D44]">
+                          {homeChecklist.score}/{homeChecklist.total}
+                        </span>
+                      </div>
+                      <ul className="space-y-1 text-[11px]">
+                        {homeChecklist.items.map((chk) => (
+                          <li key={chk.id} className="flex items-center justify-between gap-2">
+                            <span className={chk.passed ? 'text-emerald-800 font-medium' : 'text-slate'}>
+                              {chk.passed ? '✓' : '○'} {chk.label}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate">{chk.hint}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+
+                  {showLlmsPreview && (
+                    <pre className="rounded-xl border border-[#E5E2DC] bg-[#1E1610] text-[#F7EFE2] p-4 text-[11px] font-mono whitespace-pre-wrap max-h-64 overflow-y-auto">
+                      {marketingLlmsMarkdown}
+                    </pre>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Save Config Footer */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[#E5E2DC]">

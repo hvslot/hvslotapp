@@ -866,8 +866,8 @@ export function RootAdminCreateBookingView({
           )}
 
           {/* Date, Time Slot & Party Size */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            <div className="min-w-0">
               <label className="block text-xs font-semibold text-espresso mb-1">
                 Appointment Date *
               </label>
@@ -876,18 +876,18 @@ export function RootAdminCreateBookingView({
                 required
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full h-10 px-3 rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] focus:border-[#C89D44] focus:outline-none text-xs font-mono text-espresso tabular-nums"
+                className="w-full min-w-0 max-w-full h-11 sm:h-10 px-3 rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] focus:border-[#C89D44] focus:outline-none text-[16px] sm:text-xs font-mono text-espresso tabular-nums"
               />
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="block text-xs font-semibold text-espresso mb-1">
                 Time Slot (24h) *
               </label>
               <select
                 value={timeSlot}
                 onChange={(e) => setTimeSlot(e.target.value)}
-                className="w-full h-10 px-3 rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] focus:border-[#C89D44] focus:outline-none text-xs font-mono font-bold text-espresso tabular-nums"
+                className="w-full min-w-0 max-w-full h-11 sm:h-10 px-3 rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] focus:border-[#C89D44] focus:outline-none text-[16px] sm:text-xs font-mono font-bold text-espresso tabular-nums"
               >
                 {TIME_SLOTS_24H.map((slot) => (
                   <option key={slot} value={slot}>
@@ -897,7 +897,7 @@ export function RootAdminCreateBookingView({
               </select>
             </div>
 
-            <div>
+            <div className="min-w-0 sm:col-span-2 lg:col-span-1">
               <label className="block text-xs font-semibold text-espresso mb-1">
                 Party Size / Guests
               </label>
@@ -1610,7 +1610,7 @@ export function RootAdminCreatePreOrderView({
               </select>
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="block text-xs font-semibold text-espresso mb-1">
                 Shipping / Delivery Date *
               </label>
@@ -1619,18 +1619,18 @@ export function RootAdminCreatePreOrderView({
                 required
                 value={deliveryDate}
                 onChange={(e) => setDeliveryDate(e.target.value)}
-                className="w-full h-10 px-3 rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] focus:border-[#C89D44] focus:outline-none text-xs font-mono text-espresso tabular-nums"
+                className="w-full min-w-0 max-w-full h-11 sm:h-10 px-3 rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] focus:border-[#C89D44] focus:outline-none text-[16px] sm:text-xs font-mono text-espresso tabular-nums"
               />
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="block text-xs font-semibold text-espresso mb-1">
                 Time Window (24h)
               </label>
               <select
                 value={timeWindow}
                 onChange={(e) => setTimeWindow(e.target.value)}
-                className="w-full h-10 px-3 rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] focus:border-[#C89D44] focus:outline-none text-xs font-mono font-bold text-espresso tabular-nums"
+                className="w-full min-w-0 max-w-full h-11 sm:h-10 px-3 rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] focus:border-[#C89D44] focus:outline-none text-[16px] sm:text-xs font-mono font-bold text-espresso tabular-nums"
               >
                 {SHIPPING_WINDOWS_24H.map((win) => (
                   <option key={win} value={win}>

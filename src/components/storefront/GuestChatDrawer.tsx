@@ -24,13 +24,12 @@ import {
   trackOrderByCodeAndPhone,
   type VerifiedTrackedOrder,
 } from '../../services/bookingService';
-import { doc, onSnapshot } from 'firebase/firestore';
-import { db } from '../../services/firebaseClient';
 import {
   ensureGuestChatThread,
   escalateChatThreadToStaff,
   normalizeBrandSlug,
   sendGeminiChatTurn,
+  subscribeToChatThreadMeta,
   subscribeToThreadMessages,
 } from '../../services/chatService';
 import type {
@@ -150,22 +149,12 @@ export function GuestChatDrawer({
           setGuestPhone((prev) => prev || thread.guestContact);
         }
 
-        // Live-sync parent thread metadata (agentPaused & needsHumanReply) so staff takeover updates immediately
-        unsubThread = onSnapshot(
-          doc(db, 'brands', normalizedSlug, 'chatThreads', resolvedThreadId),
-          (snap) => {
-            if (cancelled || !snap.exists()) return;
-            const d = snap.data() as {
-              agentPaused?: boolean;
-              needsHumanReply?: boolean;
-            };
-            setAgentPaused(Boolean(d.agentPaused));
-            setEscalatedNotice(Boolean(d.needsHumanReply));
-          },
-          () => {
-            // Non-blocking fallback — message listener handles surfaced errors
-          }
-        );
+        // Live-sync parent thread metadata (agentPaused & needsHumanReply) via chatService
+        unsubThread = subscribeToChatThreadMeta(normalizedSlug, resolvedThreadId, (meta) => {
+          if (cancelled) return;
+          setAgentPaused(meta.agentPaused);
+          setEscalatedNotice(meta.needsHumanReply);
+        });
 
         unsub = subscribeToThreadMessages(
           normalizedSlug,

@@ -1,10 +1,11 @@
 import { isKnownHomepagePath } from '../homepage/routeMap';
+import { resolveCustomDomainBrand } from '../utils/resolveBrand';
 
 /**
  * Exact hostname matching ONLY — never wildcard-match the marketing homepage.
  * - hvslot.com / www.hvslot.com -> 'homepage'
  * - app.hvslot.com -> 'app'
- * - anything else on *.hvslot.com -> 'storefront' (handled untouched by existing resolveBrand)
+ * - anything else on *.hvslot.com or mapped custom brand domains -> 'storefront'
  */
 export const HOME_HOSTS = new Set<string>(['hvslot.com', 'www.hvslot.com']);
 export const APP_HOSTS = new Set<string>(['app.hvslot.com']);
@@ -19,7 +20,12 @@ export interface ResolvedView {
 
 export function isProductionHvslotHost(hostname: string): boolean {
   const host = hostname.trim().toLowerCase();
-  return HOME_HOSTS.has(host) || APP_HOSTS.has(host) || host.endsWith('.hvslot.com');
+  return (
+    HOME_HOSTS.has(host) ||
+    APP_HOSTS.has(host) ||
+    host.endsWith('.hvslot.com') ||
+    Boolean(resolveCustomDomainBrand(host))
+  );
 }
 
 export function resolveView(
@@ -48,7 +54,7 @@ export function resolveView(
     return { view: 'app', hostname, isPreviewHost: false };
   }
 
-  if (hostname.endsWith('.hvslot.com')) {
+  if (hostname.endsWith('.hvslot.com') || resolveCustomDomainBrand(hostname)) {
     return { view: 'storefront', hostname, isPreviewHost: false };
   }
 
@@ -66,7 +72,7 @@ export function resolveView(
     if (APP_HOSTS.has(previewHost)) {
       return { view: 'app', hostname, isPreviewHost: true };
     }
-    if (previewHost.endsWith('.hvslot.com')) {
+    if (previewHost.endsWith('.hvslot.com') || resolveCustomDomainBrand(previewHost)) {
       return { view: 'storefront', hostname, isPreviewHost: true };
     }
   }
@@ -79,9 +85,14 @@ export function resolveView(
     return { view: 'app', hostname, isPreviewHost: true };
   }
 
-  // Preserve ?brand=... storefront previews untouched
+  // Preserve ?brand=... storefront previews untouched (alongside ?code=, ?track=, ?review=, ?item=, ?mode=, ?lang=)
   if (queryBrand) {
     return { view: 'storefront', hostname, isPreviewHost: true };
+  }
+
+  // Direct lookup/review links on preview hosts without ?view=home
+  if (params.has('code') || params.has('track') || params.has('review') || params.has('item')) {
+    return { view: 'app', hostname, isPreviewHost: true };
   }
 
   // If preview path explicitly targets a workspace route like /admin or /rosiewellnessspa

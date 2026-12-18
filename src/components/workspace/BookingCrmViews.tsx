@@ -1,285 +1,329 @@
+import { useMemo, useState } from 'react';
 import {
-  CalendarClock,
+  Calendar,
+  Check,
   ChevronRight,
   Clock,
-  Edit3,
   MapPin,
   Package,
+  Phone,
+  Plus,
   Search,
   Sparkles,
-  Tag,
-  Trash2,
-  Truck,
-  UserCheck,
   Users,
 } from 'lucide-react';
-import {
-  deriveFulfillmentBadge,
-  evaluateAttendanceReportingWindow,
-  formatReconfirmChannelLabel,
-  sortBookingsNewestFirst,
-  splitBookingDateTime,
-} from '../../services/bookingService';
 import type { BookingRecord, BookingStatus } from '../../types/hvslot';
 
-const FINALIZED_OUTCOME_STATUSES = new Set<BookingStatus>([
-  'Completed',
-  'Completed / Delivered',
-  'Cancelled',
-  'No-Show',
-  'Partial Show',
-]);
+type ServiceFilterId =
+  | 'needs_confirm'
+  | 'today'
+  | 'upcoming'
+  | 'completed'
+  | 'cancelled_noshow'
+  | 'all';
 
-export type ServiceFilterTab =
-  | 'ALL'
-  | 'Pending'
-  | 'Confirmed'
-  | 'Partial Show'
-  | 'Completed'
-  | 'Cancelled';
-export type PreOrderFilterTab =
-  | 'ALL'
-  | 'Pending'
-  | 'Confirmed'
-  | 'PACKED_OR_SHIPPED'
-  | 'Completed'
-  | 'Cancelled';
+type PreorderFilterId =
+  | 'needs_stock_check'
+  | 'today_dispatch'
+  | 'batch_pending'
+  | 'shipped_ready'
+  | 'completed'
+  | 'inquiries'
+  | 'cancelled'
+  | 'all';
 
-interface ServiceBookingsListViewProps {
+export interface BookingCrmViewProps {
   bookings: BookingRecord[];
-  searchQuery: string;
-  onSearchChange: (value: string) => void;
-  statusFilter: ServiceFilterTab;
-  onStatusFilterChange: (value: ServiceFilterTab) => void;
-  statusStyles: Record<BookingStatus, string>;
+  selectedCode: string | null;
+  statusStyles: Record<string, string>;
   onSelectBooking: (booking: BookingRecord) => void;
-  onEditBooking?: (booking: BookingRecord) => void;
-  onDeleteBooking?: (booking: BookingRecord) => void;
-  canDelete?: boolean;
-  onResetFilters: () => void;
+  onQuickStatus?: (code: string, status: BookingStatus) => void;
+  onOpenManualCreate?: () => void;
 }
 
-const SERVICE_FILTER_TABS: { id: ServiceFilterTab; label: string }[] = [
-  { id: 'ALL', label: 'All' },
-  { id: 'Pending', label: 'Pending' },
-  { id: 'Confirmed', label: 'Confirmed' },
-  { id: 'Partial Show', label: 'Partial Show' },
-  { id: 'Completed', label: 'Completed' },
-  { id: 'Cancelled', label: 'Cancelled / No-Show' },
-];
+function getIsoDateOnly(b: BookingRecord): string {
+  const raw = b.arrivalDate || b.date || '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+  const dt = b.datetime || '';
+  const match = dt.match(/\d{4}-\d{2}-\d{2}/);
+  return match ? match[0] : '';
+}
 
-export function ServiceBookingsListView({
+function getTime24h(b: BookingRecord): string {
+  const raw = b.arrivalTime || b.time || '';
+  if (/^\d{2}:\d{2}/.test(raw)) return raw.slice(0, 5);
+  const match = (b.datetime || '').match(/\b(\d{1,2}:\d{2})\b/);
+  return match ? match[1].padStart(5, '0') : '';
+}
+
+function isNeedsConfirmStatus(status: BookingStatus): boolean {
+  return status === 'new' || status === 'Pending' || status === 'lead';
+}
+
+function isCompletedStatus(status: BookingStatus): boolean {
+  return status === 'Completed' || status === 'Completed / Delivered';
+}
+
+function isCancelledStatus(status: BookingStatus): boolean {
+  return status === 'Cancelled' || status === 'No-Show' || status === 'Unclaimed';
+}
+
+function isShippedOrReadyStatus(status: BookingStatus): boolean {
+  return (
+    status === 'Packed / Ready' ||
+    status === 'In Progress / Packed' ||
+    status === 'Dispatched / Shipped' ||
+    status === 'Shipped'
+  );
+}
+
+function isPreorderInquiry(b: BookingRecord): boolean {
+  return (
+    b.mode === 'inquiry' ||
+    b.status === 'lead' ||
+    (b.fulfillmentMethod || b.fulfillmentOrVenue || '').toLowerCase().includes('global') ||
+    (b.fulfillmentMethod || b.fulfillmentOrVenue || '').toLowerCase().includes('bulk')
+  );
+}
+
+export function ServiceBookingCrmView({
   bookings,
-  searchQuery,
-  onSearchChange,
-  statusFilter,
-  onStatusFilterChange,
+  selectedCode,
   statusStyles,
   onSelectBooking,
-  onEditBooking,
-  onDeleteBooking,
-  canDelete = false,
-  onResetFilters,
-}: ServiceBookingsListViewProps) {
-  const sorted = sortBookingsNewestFirst(bookings);
+  onQuickStatus,
+  onOpenManualCreate,
+}: BookingCrmViewProps) {
+  const [filter, setFilter] = useState<ServiceFilterId>('all');
+  const [search, setSearch] = useState('');
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const activeBookings = useMemo(() => bookings.filter((b) => !b.archived), [bookings]);
+
+  const counts = useMemo(() => {
+    return {
+      needs_confirm: activeBookings.filter((b) => isNeedsConfirmStatus(b.status)).length,
+      today: activeBookings.filter(
+        (b) => !isCancelledStatus(b.status) && getIsoDateOnly(b) === todayIso
+      ).length,
+      upcoming: activeBookings.filter((b) => {
+        if (isCancelledStatus(b.status) || isCompletedStatus(b.status)) return false;
+        const d = getIsoDateOnly(b);
+        return !d || d >= todayIso;
+      }).length,
+      completed: activeBookings.filter((b) => isCompletedStatus(b.status)).length,
+      cancelled_noshow: activeBookings.filter((b) => isCancelledStatus(b.status)).length,
+      all: activeBookings.length,
+    };
+  }, [activeBookings, todayIso]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return activeBookings
+      .filter((b) => {
+        if (filter === 'needs_confirm' && !isNeedsConfirmStatus(b.status)) return false;
+        if (filter === 'today' && (isCancelledStatus(b.status) || getIsoDateOnly(b) !== todayIso)) {
+          return false;
+        }
+        if (filter === 'upcoming') {
+          if (isCancelledStatus(b.status) || isCompletedStatus(b.status)) return false;
+          const d = getIsoDateOnly(b);
+          if (d && d < todayIso) return false;
+        }
+        if (filter === 'completed' && !isCompletedStatus(b.status)) return false;
+        if (filter === 'cancelled_noshow' && !isCancelledStatus(b.status)) return false;
+        if (!q) return true;
+        return (
+          b.code.toLowerCase().includes(q) ||
+          b.guestName.toLowerCase().includes(q) ||
+          (b.phone || b.contact || '').toLowerCase().includes(q) ||
+          (b.item || '').toLowerCase().includes(q) ||
+          (b.servicesSummary || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const aDate = `${getIsoDateOnly(a) || '9999-12-31'} ${getTime24h(a) || '23:59'}`;
+        const bDate = `${getIsoDateOnly(b) || '9999-12-31'} ${getTime24h(b) || '23:59'}`;
+        if (filter === 'today' || filter === 'upcoming') {
+          return aDate.localeCompare(bDate);
+        }
+        return (b.createdAt || bDate).localeCompare(a.createdAt || aDate);
+      });
+  }, [activeBookings, filter, search, todayIso]);
+
+  const filterTabs: { id: ServiceFilterId; label: string; count: number }[] = [
+    { id: 'needs_confirm', label: 'Needs Confirm', count: counts.needs_confirm },
+    { id: 'today', label: 'Today', count: counts.today },
+    { id: 'upcoming', label: 'Upcoming', count: counts.upcoming },
+    { id: 'completed', label: 'Completed', count: counts.completed },
+    { id: 'cancelled_noshow', label: 'Cancelled / No-Show', count: counts.cancelled_noshow },
+    { id: 'all', label: 'All', count: counts.all },
+  ];
 
   return (
-    <div className="space-y-3">
-      {/* Search & Status Pills */}
-      <div className="no-print bg-white border border-champagne/45 rounded-2xl p-3 flex flex-col sm:flex-row gap-2.5">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search guest name, phone, service, source code, staff, or HVS-XXXXXX..."
-            className="w-full h-10 pl-9 pr-3 rounded-xl bg-cream border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
-          />
+    <div className="space-y-4">
+      {/* Search + Quick Filters */}
+      <div className="bg-white rounded-2xl border border-champagne/35 p-3.5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-champagne absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search HVS-XXXXXX, guest name, phone, or treatment…"
+              className="w-full h-10 pl-9 pr-3 rounded-xl bg-cream/70 border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-espresso"
+            />
+          </div>
+          {onOpenManualCreate && (
+            <button
+              type="button"
+              onClick={onOpenManualCreate}
+              className="h-10 px-4 rounded-xl bg-sunburst text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:brightness-95 shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Manual Booking</span>
+            </button>
+          )}
         </div>
 
-        <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
-          {SERVICE_FILTER_TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => onStatusFilterChange(tab.id)}
-              className={`px-3 min-h-[40px] rounded-xl text-xs whitespace-nowrap shrink-0 transition ${
-                statusFilter === tab.id
-                  ? 'bg-sunburst font-bold text-espresso shadow-xs'
-                  : 'bg-cream border border-champagne/40 text-espresso font-semibold hover:border-champagne'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
+          {filterTabs.map((t) => {
+            const active = filter === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setFilter(t.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 border transition ${
+                  active
+                    ? 'bg-espresso text-sunburst border-espresso'
+                    : 'bg-cream/70 text-espresso border-champagne/35 hover:bg-cream'
+                }`}
+              >
+                <span>{t.label}</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] tabular-nums ${
+                    active ? 'bg-sunburst text-espresso' : 'bg-white text-slate'
+                  }`}
+                >
+                  {t.count}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Compact Front-Desk Booking Cards */}
-      {sorted.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-champagne/55 p-8 text-center space-y-2">
-          <div className="text-sm font-bold text-espresso">No service appointments match</div>
-          <p className="text-xs text-slate">
-            Try clearing your search or switching the status filter pill above.
+      {/* Compact 1-Row Appointment List */}
+      {filtered.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-champagne/35 p-8 text-center space-y-2.5">
+          <Calendar className="w-8 h-8 text-champagne mx-auto" />
+          <div className="text-sm font-bold text-espresso">No service appointments found</div>
+          <p className="text-xs text-slate max-w-md mx-auto">
+            {search || filter !== 'all'
+              ? 'Try clearing your search or switching to All appointments.'
+              : 'When guests book on your storefront or when you add a walk-in/WhatsApp booking, it will appear here.'}
           </p>
-          <button
-            type="button"
-            onClick={onResetFilters}
-            className="px-4 h-9 rounded-xl bg-cream border border-champagne/55 text-xs font-bold text-espresso"
-          >
-            Reset Filters
-          </button>
+          {onOpenManualCreate && (
+            <button
+              type="button"
+              onClick={onOpenManualCreate}
+              className="mt-1 min-h-[40px] px-4 rounded-xl bg-sunburst text-espresso font-bold text-xs inline-flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Create First Service Booking</span>
+            </button>
+          )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-2.5">
-          {sorted.map((b) => {
-            const { dateLabel, timeLabel } = splitBookingDateTime(b.datetime);
-            const isHighlighted = b.status === 'Pending' || b.unreadForStaff;
-            const channelLabel = formatReconfirmChannelLabel(b.reconfirmChannel);
-            const assignedDisplay = [b.assignedStaff, b.therapistOrRoom || b.assignedStationOrTable]
-              .filter(Boolean)
-              .join(' • ');
-            const reportWin = !FINALIZED_OUTCOME_STATUSES.has(b.status)
-              ? evaluateAttendanceReportingWindow(b)
-              : null;
+        <div className="bg-white rounded-2xl border border-champagne/35 divide-y divide-champagne/20 overflow-hidden">
+          {filtered.map((b) => {
+            const isSelected = selectedCode === b.code;
+            const datePart = getIsoDateOnly(b);
+            const timePart = getTime24h(b);
+            const partySize = b.guestCount || 1;
+            const statusClass =
+              statusStyles[b.status] || 'bg-amber-100 text-amber-900 border-amber-300';
 
             return (
               <div
                 key={b.code}
+                onClick={() => onSelectBooking(b)}
                 role="button"
                 tabIndex={0}
-                onClick={() => onSelectBooking(b)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     onSelectBooking(b);
                   }
                 }}
-                className={`w-full text-left cursor-pointer rounded-2xl border p-3.5 sm:p-4 transition active:scale-[0.995] flex flex-col gap-2.5 ${
-                  isHighlighted
-                    ? 'bg-[#FAF8F5] border-[#C89D44] shadow-xs hover:bg-[#F6EBD2]/35'
-                    : 'bg-white border-champagne/45 hover:border-[#C89D44] hover:bg-cream/40'
+                className={`w-full text-left px-3.5 sm:px-4 py-3 transition cursor-pointer flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 ${
+                  isSelected
+                    ? 'bg-sunburst/15 border-l-4 border-l-espresso'
+                    : 'hover:bg-cream/60'
                 }`}
               >
-                {/* Row 1: Arrival Pill + Code + Status + Source + Total */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F6EBD2] border border-[#E2C98F] text-[11px] font-bold text-[#2E1F14]">
-                      <CalendarClock className="w-3 h-3 text-[#C89D44] shrink-0" />
-                      <span>
-                        {b.arrivalDate || dateLabel} • {b.arrivalTime || timeLabel}
-                      </span>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-mono text-xs font-bold text-espresso">{b.code}</span>
+                    <span className="text-sm font-bold text-espresso truncate">
+                      {b.guestName}
                     </span>
-                    <span className="font-mono font-bold text-xs text-espresso">{b.code}</span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-mono text-slate">
+                      <Phone className="w-3 h-3 text-champagne" />
+                      {b.phone || b.contact}
+                    </span>
                     <span
-                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${statusStyles[b.status] || 'bg-cream text-espresso border-champagne'}`}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${statusClass}`}
                     >
-                      {b.status === 'lead' ? 'Quote' : b.status}
+                      {b.status === 'new' ? 'New' : b.status}
                     </span>
-                    {b.source && (
-                      <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-cream border border-champagne/35 text-espresso">
-                        <Tag className="w-2.5 h-2.5 text-champagne" />
-                        {b.source}
-                      </span>
-                    )}
-                    {b.sourceCode && (
-                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-espresso text-sunburst">
-                        {b.sourceCode}
-                      </span>
-                    )}
-                    {b.unreadForStaff && (
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-espresso text-sunburst">
-                        Unread
-                      </span>
-                    )}
-                    {reportWin?.state === 'open' && (
-                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#FFD166] text-[#2E1F14]">
-                        <Clock className="w-2.5 h-2.5" />
-                        <span>48h Report ({reportWin.hoursRemaining}h)</span>
-                      </span>
-                    )}
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-xs sm:text-sm font-bold text-espresso tabular-nums">
-                      {b.total}
+                  <div className="flex items-center gap-3 flex-wrap text-xs text-slate">
+                    <span className="inline-flex items-center gap-1 font-semibold text-espresso">
+                      <Clock className="w-3.5 h-3.5 text-champagne" />
+                      {datePart && timePart ? `${datePart} · ${timePart}` : b.datetime}
                     </span>
-                    {onEditBooking && (
-                      <button
-                        type="button"
-                        aria-label={`Edit booking ${b.code}`}
-                        title="Edit booking"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onEditBooking(b);
-                        }}
-                        className="no-print w-7 h-7 rounded-lg bg-white border border-champagne/45 hover:border-champagne text-espresso inline-flex items-center justify-center transition"
-                      >
-                        <Edit3 className="w-3.5 h-3.5 text-champagne" />
-                      </button>
-                    )}
-                    {canDelete && onDeleteBooking && (
-                      <button
-                        type="button"
-                        aria-label={`Delete booking ${b.code}`}
-                        title="Permanently delete booking"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteBooking(b);
-                        }}
-                        className="no-print w-7 h-7 rounded-lg bg-white border border-red-200 hover:bg-red-50 text-red-600 inline-flex items-center justify-center transition"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    <ChevronRight className="w-4 h-4 text-champagne" />
+                    <span className="inline-flex items-center gap-1">
+                      <Users className="w-3.5 h-3.5 text-champagne" />
+                      {partySize} {partySize === 1 ? 'guest' : 'guests'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 truncate max-w-[320px]">
+                      <Sparkles className="w-3.5 h-3.5 text-champagne shrink-0" />
+                      <span className="truncate">{b.servicesSummary || b.item}</span>
+                    </span>
                   </div>
                 </div>
 
-                {/* Row 2: Service Name + Duration / Party Size */}
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                  <span className="font-bold text-espresso inline-flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-champagne shrink-0" />
-                    <span>{b.item}</span>
-                  </span>
-                  {b.durationMins && b.durationMins > 0 && (
-                    <span className="text-[11px] text-slate">• {b.durationMins} min</span>
-                  )}
-                  {b.options && (
-                    <span className="text-[11px] text-slate">• {b.options}</span>
-                  )}
-                  {b.guestCount && b.guestCount > 0 && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cream border border-champagne/35 text-[11px] font-semibold text-espresso">
-                      <Users className="w-3 h-3 text-champagne" />
-                      <span>
-                        {b.guestCount} Guest{b.guestCount > 1 ? 's' : ''}
-                      </span>
-                    </span>
-                  )}
-                </div>
-
-                {/* Row 3: Guest + Channel + Visits + Assigned Staff/Room */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-champagne/20 text-[11px]">
-                  <div className="text-slate truncate">
-                    <strong className="text-espresso">{b.guestName}</strong> · {b.contact} ·{' '}
-                    <span className="font-semibold text-champagne">{channelLabel}</span>
-                    {b.countryGroup ? ` · ${b.countryGroup}` : ''} ·{' '}
-                    <span className="tabular-nums">
-                      {b.visits} {b.visits === 1 ? 'visit' : 'visits'}
-                    </span>
+                <div className="flex items-center justify-between lg:justify-end gap-2.5 shrink-0">
+                  <div className="text-left lg:text-right">
+                    <div className="text-xs font-bold text-espresso tabular-nums">
+                      {b.total || b.totalAmount || 'Quoted on arrival'}
+                    </div>
+                    {b.therapistOrRoom && (
+                      <div className="text-[10px] text-slate truncate max-w-[140px]">
+                        {b.therapistOrRoom}
+                      </div>
+                    )}
                   </div>
 
-                  <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold shrink-0 ${
-                      assignedDisplay
-                        ? 'bg-white border-[#E2C98F] text-espresso'
-                        : 'bg-cream/80 border-champagne/30 text-slate'
-                    }`}
-                  >
-                    <UserCheck className="w-3 h-3 text-champagne shrink-0" />
-                    <span>{assignedDisplay || 'Unassigned'}</span>
-                  </span>
+                  {onQuickStatus && isNeedsConfirmStatus(b.status) && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onQuickStatus(b.code, 'Confirmed');
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1 hover:bg-emerald-700"
+                    >
+                      <Check className="w-3 h-3" />
+                      Confirm
+                    </button>
+                  )}
+
+                  <ChevronRight className="w-4 h-4 text-champagne shrink-0" />
                 </div>
               </div>
             );
@@ -290,240 +334,264 @@ export function ServiceBookingsListView({
   );
 }
 
-interface PreOrdersListViewProps {
-  bookings: BookingRecord[];
-  searchQuery: string;
-  onSearchChange: (value: string) => void;
-  statusFilter: PreOrderFilterTab;
-  onStatusFilterChange: (value: PreOrderFilterTab) => void;
-  statusStyles: Record<BookingStatus, string>;
-  onSelectBooking: (booking: BookingRecord) => void;
-  onEditBooking?: (booking: BookingRecord) => void;
-  onDeleteBooking?: (booking: BookingRecord) => void;
-  canDelete?: boolean;
-  onResetFilters: () => void;
-}
-
-const PREORDER_FILTER_TABS: { id: PreOrderFilterTab; label: string }[] = [
-  { id: 'ALL', label: 'All' },
-  { id: 'Pending', label: 'Pending' },
-  { id: 'Confirmed', label: 'Confirmed' },
-  { id: 'PACKED_OR_SHIPPED', label: 'Packed / Shipped' },
-  { id: 'Completed', label: 'Completed' },
-  { id: 'Cancelled', label: 'Cancelled / No-Show' },
-];
-
-export function PreOrdersListView({
+export function PreorderCrmView({
   bookings,
-  searchQuery,
-  onSearchChange,
-  statusFilter,
-  onStatusFilterChange,
+  selectedCode,
   statusStyles,
   onSelectBooking,
-  onEditBooking,
-  onDeleteBooking,
-  canDelete = false,
-  onResetFilters,
-}: PreOrdersListViewProps) {
-  const sorted = sortBookingsNewestFirst(bookings);
+  onQuickStatus,
+  onOpenManualCreate,
+}: BookingCrmViewProps) {
+  const [filter, setFilter] = useState<PreorderFilterId>('all');
+  const [search, setSearch] = useState('');
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const activeOrders = useMemo(() => bookings.filter((b) => !b.archived), [bookings]);
+
+  const counts = useMemo(() => {
+    return {
+      needs_stock_check: activeOrders.filter((b) => isNeedsConfirmStatus(b.status)).length,
+      today_dispatch: activeOrders.filter(
+        (b) => !isCancelledStatus(b.status) && getIsoDateOnly(b) === todayIso
+      ).length,
+      batch_pending: activeOrders.filter(
+        (b) =>
+          b.status === 'Stock Verified / Quoted' ||
+          b.status === 'Confirmed' ||
+          b.status === 'Reconfirmed'
+      ).length,
+      shipped_ready: activeOrders.filter((b) => isShippedOrReadyStatus(b.status)).length,
+      completed: activeOrders.filter((b) => isCompletedStatus(b.status)).length,
+      inquiries: activeOrders.filter((b) => isPreorderInquiry(b)).length,
+      cancelled: activeOrders.filter((b) => isCancelledStatus(b.status)).length,
+      all: activeOrders.length,
+    };
+  }, [activeOrders, todayIso]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return activeOrders
+      .filter((b) => {
+        if (filter === 'needs_stock_check' && !isNeedsConfirmStatus(b.status)) return false;
+        if (
+          filter === 'today_dispatch' &&
+          (isCancelledStatus(b.status) || getIsoDateOnly(b) !== todayIso)
+        ) {
+          return false;
+        }
+        if (
+          filter === 'batch_pending' &&
+          b.status !== 'Stock Verified / Quoted' &&
+          b.status !== 'Confirmed' &&
+          b.status !== 'Reconfirmed'
+        ) {
+          return false;
+        }
+        if (filter === 'shipped_ready' && !isShippedOrReadyStatus(b.status)) return false;
+        if (filter === 'completed' && !isCompletedStatus(b.status)) return false;
+        if (filter === 'inquiries' && !isPreorderInquiry(b)) return false;
+        if (filter === 'cancelled' && !isCancelledStatus(b.status)) return false;
+
+        if (!q) return true;
+        return (
+          b.code.toLowerCase().includes(q) ||
+          (b.productRefCode || b.itemRefCode || '').toLowerCase().includes(q) ||
+          b.guestName.toLowerCase().includes(q) ||
+          (b.phone || b.contact || '').toLowerCase().includes(q) ||
+          (b.item || '').toLowerCase().includes(q) ||
+          (b.trackingNumber || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        if (filter === 'today_dispatch') {
+          return (getIsoDateOnly(a) || '9999-12-31').localeCompare(
+            getIsoDateOnly(b) || '9999-12-31'
+          );
+        }
+        return (b.createdAt || b.datetime || '').localeCompare(a.createdAt || a.datetime || '');
+      });
+  }, [activeOrders, filter, search, todayIso]);
+
+  const filterTabs: { id: PreorderFilterId; label: string; count: number }[] = [
+    { id: 'needs_stock_check', label: 'Needs Stock Check', count: counts.needs_stock_check },
+    { id: 'today_dispatch', label: "Today's Dispatch / Pickup", count: counts.today_dispatch },
+    { id: 'batch_pending', label: 'Batch / Pending', count: counts.batch_pending },
+    { id: 'shipped_ready', label: 'Shipped / Ready', count: counts.shipped_ready },
+    { id: 'completed', label: 'Completed', count: counts.completed },
+    { id: 'inquiries', label: 'Inquiries', count: counts.inquiries },
+    { id: 'cancelled', label: 'Cancelled', count: counts.cancelled },
+    { id: 'all', label: 'All', count: counts.all },
+  ];
 
   return (
-    <div className="space-y-3">
-      {/* Search & Fulfillment / Status Pills */}
-      <div className="no-print bg-white border border-champagne/45 rounded-2xl p-3 flex flex-col sm:flex-row gap-2.5">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search buyer name, phone, HVS-P01, source code, district, or HVS-XXXXXX..."
-            className="w-full h-10 pl-9 pr-3 rounded-xl bg-cream border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
-          />
+    <div className="space-y-4">
+      {/* Search + Quick Filters */}
+      <div className="bg-white rounded-2xl border border-champagne/35 p-3.5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-champagne absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search HVS-XXXXXX, SKU Ref Code, buyer name, phone, or tracking #…"
+              className="w-full h-10 pl-9 pr-3 rounded-xl bg-cream/70 border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-espresso"
+            />
+          </div>
+          {onOpenManualCreate && (
+            <button
+              type="button"
+              onClick={onOpenManualCreate}
+              className="h-10 px-4 rounded-xl bg-sunburst text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:brightness-95 shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Manual Pre-Order</span>
+            </button>
+          )}
         </div>
 
-        <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
-          {PREORDER_FILTER_TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => onStatusFilterChange(tab.id)}
-              className={`px-3 min-h-[40px] rounded-xl text-xs whitespace-nowrap shrink-0 transition ${
-                statusFilter === tab.id
-                  ? 'bg-sunburst font-bold text-espresso shadow-xs'
-                  : 'bg-cream border border-champagne/40 text-espresso font-semibold hover:border-champagne'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
+          {filterTabs.map((t) => {
+            const active = filter === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setFilter(t.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 border transition ${
+                  active
+                    ? 'bg-espresso text-sunburst border-espresso'
+                    : 'bg-cream/70 text-espresso border-champagne/35 hover:bg-cream'
+                }`}
+              >
+                <span>{t.label}</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] tabular-nums ${
+                    active ? 'bg-sunburst text-espresso' : 'bg-white text-slate'
+                  }`}
+                >
+                  {t.count}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Compact Vendor Fulfillment Cards */}
-      {sorted.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-champagne/55 p-8 text-center space-y-2">
-          <div className="text-sm font-bold text-espresso">No pre-orders match</div>
-          <p className="text-xs text-slate">
-            Try clearing your search or switching the order status filter above.
+      {/* Compact 1-Row Pre-Order Fulfillment List */}
+      {filtered.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-champagne/35 p-8 text-center space-y-2.5">
+          <Package className="w-8 h-8 text-champagne mx-auto" />
+          <div className="text-sm font-bold text-espresso">No pre-orders or inquiries found</div>
+          <p className="text-xs text-slate max-w-md mx-auto">
+            {search || filter !== 'all'
+              ? 'Try clearing your search or switching to All pre-orders.'
+              : 'When buyers submit a pre-order or cross-border inquiry on your storefront, it will appear here.'}
           </p>
-          <button
-            type="button"
-            onClick={onResetFilters}
-            className="px-4 h-9 rounded-xl bg-cream border border-champagne/55 text-xs font-bold text-espresso"
-          >
-            Reset Filters
-          </button>
+          {onOpenManualCreate && (
+            <button
+              type="button"
+              onClick={onOpenManualCreate}
+              className="mt-1 min-h-[40px] px-4 rounded-xl bg-sunburst text-espresso font-bold text-xs inline-flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add First Manual Pre-Order</span>
+            </button>
+          )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-2.5">
-          {sorted.map((b) => {
-            const { dateLabel, timeLabel } = splitBookingDateTime(b.datetime);
-            const fulfillment = deriveFulfillmentBadge(b);
-            const isHighlighted =
-              b.status === 'Pending' || b.status === 'lead' || b.unreadForStaff;
-            const shortBalance = (b.balanceNote || 'COD').split('/')[0].trim();
-            const paymentTag = /custom quote/i.test(b.total)
-              ? b.total
-              : `${b.total} • ${shortBalance || 'COD'}`;
-            const reportWin = !FINALIZED_OUTCOME_STATUSES.has(b.status)
-              ? evaluateAttendanceReportingWindow(b)
-              : null;
+        <div className="bg-white rounded-2xl border border-champagne/35 divide-y divide-champagne/20 overflow-hidden">
+          {filtered.map((b) => {
+            const isSelected = selectedCode === b.code;
+            const datePart = getIsoDateOnly(b);
+            const fulfillment = b.fulfillmentMethod || b.fulfillmentOrVenue || 'Vietnam Pre-Order';
+            const skuRef = b.productRefCode || b.itemRefCode;
+            const statusClass =
+              statusStyles[b.status] || 'bg-amber-100 text-amber-900 border-amber-300';
 
             return (
               <div
                 key={b.code}
+                onClick={() => onSelectBooking(b)}
                 role="button"
                 tabIndex={0}
-                onClick={() => onSelectBooking(b)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     onSelectBooking(b);
                   }
                 }}
-                className={`w-full text-left cursor-pointer rounded-2xl border p-3.5 sm:p-4 transition active:scale-[0.995] flex flex-col gap-2.5 ${
-                  isHighlighted
-                    ? 'bg-[#FAF8F5] border-[#C89D44] shadow-xs hover:bg-[#F6EBD2]/35'
-                    : 'bg-white border-champagne/45 hover:border-[#C89D44] hover:bg-cream/40'
+                className={`w-full text-left px-3.5 sm:px-4 py-3 transition cursor-pointer flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 ${
+                  isSelected
+                    ? 'bg-sunburst/15 border-l-4 border-l-espresso'
+                    : 'hover:bg-cream/60'
                 }`}
               >
-                {/* Row 1: Shipping Window Pill + Ref Code + Fulfillment + Status + Price/COD */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F6EBD2] border border-[#E2C98F] text-[11px] font-bold text-[#2E1F14]">
-                      <Truck className="w-3 h-3 text-[#C89D44] shrink-0" />
-                      <span>
-                        {b.arrivalDate || dateLabel} • {b.arrivalTime || timeLabel}
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-mono text-xs font-bold text-espresso">{b.code}</span>
+                    {skuRef && (
+                      <span className="px-1.5 py-0.5 rounded bg-cream border border-champagne/40 font-mono text-[10px] font-bold text-espresso">
+                        {skuRef}
                       </span>
+                    )}
+                    <span className="text-sm font-bold text-espresso truncate">
+                      {b.guestName}
                     </span>
-                    <span className="font-mono font-bold text-xs text-espresso">{b.code}</span>
-                    <span className="px-2 py-0.5 rounded bg-white border border-champagne/50 text-[10px] font-bold text-espresso">
-                      {fulfillment}
+                    <span className="inline-flex items-center gap-1 text-[11px] font-mono text-slate">
+                      <Phone className="w-3 h-3 text-champagne" />
+                      {b.phone || b.contact}
                     </span>
                     <span
-                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${statusStyles[b.status] || 'bg-cream text-espresso border-champagne'}`}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${statusClass}`}
                     >
-                      {b.status === 'lead' ? 'Quote' : b.status}
+                      {b.status === 'new' ? 'New' : b.status}
                     </span>
-                    {b.source && (
-                      <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-cream border border-champagne/35 text-espresso">
-                        <Tag className="w-2.5 h-2.5 text-champagne" />
-                        {b.source}
-                      </span>
-                    )}
-                    {b.sourceCode && (
-                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-espresso text-sunburst">
-                        {b.sourceCode}
-                      </span>
-                    )}
-                    {b.unreadForStaff && (
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-espresso text-sunburst">
-                        Unread
-                      </span>
-                    )}
-                    {reportWin?.state === 'open' && (
-                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#FFD166] text-[#2E1F14]">
-                        <Clock className="w-2.5 h-2.5" />
-                        <span>48h Report ({reportWin.hoursRemaining}h)</span>
-                      </span>
-                    )}
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-xs sm:text-sm font-bold text-espresso tabular-nums">
-                      {paymentTag}
+                  <div className="flex items-center gap-3 flex-wrap text-xs text-slate">
+                    <span className="inline-flex items-center gap-1 font-semibold text-espresso truncate max-w-[300px]">
+                      <Package className="w-3.5 h-3.5 text-champagne shrink-0" />
+                      <span className="truncate">{b.servicesSummary || b.item}</span>
                     </span>
-                    {onEditBooking && (
-                      <button
-                        type="button"
-                        aria-label={`Edit pre-order ${b.code}`}
-                        title="Edit pre-order"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onEditBooking(b);
-                        }}
-                        className="no-print w-7 h-7 rounded-lg bg-white border border-champagne/45 hover:border-champagne text-espresso inline-flex items-center justify-center transition"
-                      >
-                        <Edit3 className="w-3.5 h-3.5 text-champagne" />
-                      </button>
-                    )}
-                    {canDelete && onDeleteBooking && (
-                      <button
-                        type="button"
-                        aria-label={`Delete pre-order ${b.code}`}
-                        title="Permanently delete pre-order"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteBooking(b);
-                        }}
-                        className="no-print w-7 h-7 rounded-lg bg-white border border-red-200 hover:bg-red-50 text-red-600 inline-flex items-center justify-center transition"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    <ChevronRight className="w-4 h-4 text-champagne" />
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-champagne shrink-0" />
+                      <span className="truncate max-w-[180px]">{fulfillment}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5 text-champagne shrink-0" />
+                      {datePart || b.datetime}
+                    </span>
                   </div>
                 </div>
 
-                {/* Row 2: Product Ref + Item Name & Qty */}
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  {b.productRefCode && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-espresso text-sunburst font-mono text-[11px] font-bold shrink-0">
-                      <Package className="w-3 h-3" />
-                      <span>{b.productRefCode}</span>
-                    </span>
-                  )}
-                  <span className="font-bold text-espresso">{b.item}</span>
-                  {b.unitWeight && (
-                    <span className="text-[11px] text-slate">· {b.unitWeight}</span>
-                  )}
-                </div>
-
-                {/* Row 3: Buyer Name + Phone & City/District + Assigned Agent */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-champagne/20 text-[11px]">
-                  <div className="flex flex-wrap items-center gap-1.5 text-slate min-w-0">
-                    <strong className="text-espresso">{b.guestName}</strong>
-                    <span>· {b.contact}</span>
-                    {b.address && (
-                      <span className="inline-flex items-center gap-1 text-espresso/85">
-                        <MapPin className="w-3 h-3 text-champagne shrink-0" />
-                        <span className="truncate max-w-[260px]">{b.address}</span>
-                      </span>
-                    )}
+                <div className="flex items-center justify-between lg:justify-end gap-2.5 shrink-0">
+                  <div className="text-left lg:text-right">
+                    <div className="text-xs font-bold text-espresso tabular-nums">
+                      {b.total || b.totalAmount || 'Quote Pending'}
+                    </div>
+                    <div className="text-[10px] text-slate">
+                      {b.trackingNumber
+                        ? `Track: ${b.trackingNumber}`
+                        : 'Excl. VAT & shipping'}
+                    </div>
                   </div>
 
-                  <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold shrink-0 ${
-                      b.assignedStaff
-                        ? 'bg-white border-[#E2C98F] text-espresso'
-                        : 'bg-cream/80 border-champagne/30 text-slate'
-                    }`}
-                  >
-                    <UserCheck className="w-3 h-3 text-champagne shrink-0" />
-                    <span>{b.assignedStaff || 'Unassigned'}</span>
-                  </span>
+                  {onQuickStatus && isNeedsConfirmStatus(b.status) && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onQuickStatus(b.code, 'Stock Verified / Quoted');
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1 hover:bg-emerald-700"
+                    >
+                      <Check className="w-3 h-3" />
+                      Verify Stock
+                    </button>
+                  )}
+
+                  <ChevronRight className="w-4 h-4 text-champagne shrink-0" />
                 </div>
               </div>
             );
@@ -533,4 +601,3 @@ export function PreOrdersListView({
     </div>
   );
 }
-

@@ -8,16 +8,15 @@ import {
   PackageCheck,
   X,
 } from 'lucide-react';
-import { collection, collectionGroup, limit, onSnapshot, query } from 'firebase/firestore';
 import {
   dispatchIncomingNotificationToDevice,
   syncHomeScreenBadge,
 } from '../../services/alertService';
-import { mapNotificationDoc } from '../../services/chatService';
-import { auth, db, isOfflineFirestoreError } from '../../services/firebaseClient';
+import { auth } from '../../services/firebaseClient';
 import {
   isNotificationUnreadForUser,
   markNotificationReadByUser,
+  subscribeToNotifications,
 } from '../../services/notificationDispatcher';
 import type { BrandNotificationRecord } from '../../types/hvslot';
 
@@ -106,24 +105,10 @@ export function useRealtimeNotifications({
 
     const attach = () => {
       unsubSnap?.();
-      const q =
-        scope === 'admin'
-          ? query(collectionGroup(db, 'notifications'), limit(60))
-          : query(collection(db, 'brands', cleanBrand, 'notifications'), limit(40));
-
-      unsubSnap = onSnapshot(
-        q,
-        (snap) => {
-          const mapped = snap.docs
-            .map((docSnap) =>
-              mapNotificationDoc(
-                docSnap.id,
-                docSnap.data() as Record<string, unknown>,
-                scope === 'brand' ? cleanBrand : undefined
-              )
-            )
-            .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-
+      unsubSnap = subscribeToNotifications({
+        scope,
+        brandSlug: cleanBrand,
+        onData: (mapped, added) => {
           setNotifications(mapped);
 
           if (!initializedRef.current) {
@@ -132,21 +117,9 @@ export function useRealtimeNotifications({
           }
 
           const uid = currentUidRef.current || auth.currentUser?.uid || '';
-          const addedUnread: BrandNotificationRecord[] = [];
-
-          snap.docChanges().forEach((change) => {
-            if (change.type !== 'added') return;
-            const notif = mapNotificationDoc(
-              change.doc.id,
-              change.doc.data() as Record<string, unknown>,
-              scope === 'brand' ? cleanBrand : undefined
-            );
-            if (!isNotificationUnreadForUser(notif, uid)) return;
-            addedUnread.push(notif);
-          });
+          const addedUnread = added.filter((notif) => isNotificationUnreadForUser(notif, uid));
 
           if (addedUnread.length > 0) {
-            // Show toast for newest incoming alert & dispatch browser / PWA / chime for each
             addedUnread.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
             setLatestToast(addedUnread[0]);
             addedUnread.forEach((notif) => {
@@ -174,12 +147,10 @@ export function useRealtimeNotifications({
             });
           }
         },
-        (err) => {
-          if (!isOfflineFirestoreError(err)) {
-            console.error(`Realtime ${scope} notifications listener error:`, err);
-          }
-        }
-      );
+        onError: (err) => {
+          console.error(`Realtime ${scope} notifications listener error:`, err);
+        },
+      });
     };
 
     if (auth.currentUser) {

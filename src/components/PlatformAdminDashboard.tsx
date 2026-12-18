@@ -39,7 +39,7 @@ import {
 } from 'lucide-react';
 import { isRootAdmin } from '../utils/permissions';
 import { ConfirmDeleteModal } from './workspace/ConfirmDeleteModal';
-import { isServiceBookingRecord } from '../services/bookingService';
+import { isServiceBookingRecord, sortBookingsNewestFirst } from '../services/bookingService';
 import { buildDefaultBrandDocument } from '../services/catalogService';
 import {
   registerHvslotServiceWorker,
@@ -218,10 +218,14 @@ const STATUS_OPTIONS: BookingStatus[] = [
   'In Progress / Packed',
   'Packed / Ready',
   'Shipped',
+  'Dispatched / Shipped',
+  'In-Service',
+  'Stock Verified / Quoted',
   'Completed',
   'Completed / Delivered',
   'Rescheduled',
   'No-Show',
+  'Unclaimed',
   'Cancelled',
   'lead',
 ];
@@ -229,16 +233,20 @@ const STATUS_OPTIONS: BookingStatus[] = [
 const ADMIN_STATUS_STYLES: Record<BookingStatus, string> = {
   new: 'bg-sunburst/75 text-espresso border-[#C89D44]',
   Pending: 'bg-sunburst/60 text-espresso border-[#C89D44]',
+  'Stock Verified / Quoted': 'bg-sunburst/40 text-espresso border-[#C89D44]',
   Reconfirmed: 'bg-sunburst/25 text-espresso border-champagne',
   Confirmed: 'bg-sunburst/45 text-espresso border-champagne/70',
+  'In-Service': 'bg-emerald-50 text-emerald-900 border-emerald-400',
   'Partial Show': 'bg-amber-100 text-amber-950 border-amber-400',
   'In Progress / Packed': 'bg-[#F6EBD2] text-[#2E1F14] border-[#C89D44]',
   'Packed / Ready': 'bg-[#F6EBD2] text-[#2E1F14] border-[#C89D44]',
   Shipped: 'bg-espresso text-sunburst border-espresso',
+  'Dispatched / Shipped': 'bg-espresso text-sunburst border-espresso',
   Completed: 'bg-white text-espresso border-champagne',
   'Completed / Delivered': 'bg-white text-espresso border-champagne',
   Rescheduled: 'bg-cream text-espresso border-[#C89D44]',
   'No-Show': 'bg-cream text-slate border-slate/40',
+  Unclaimed: 'bg-cream text-slate border-slate/40',
   Cancelled: 'bg-cream text-slate border-slate/30',
   lead: 'bg-white text-champagne border-champagne/60',
 };
@@ -639,7 +647,7 @@ export function PlatformAdminDashboard({
 
   const filteredBookings = useMemo(() => {
     const q = bookingSearch.trim().toLowerCase();
-    return bookings.filter((b) => {
+    const matched = bookings.filter((b) => {
       if (!showArchivedBookings && b.archived) return false;
       if (bookingBrandFilter !== 'ALL' && b.brandSlug !== bookingBrandFilter) return false;
       if (bookingStatusFilter !== 'ALL' && b.status !== bookingStatusFilter) return false;
@@ -657,6 +665,7 @@ export function PlatformAdminDashboard({
         b.item.toLowerCase().includes(q)
       );
     });
+    return sortBookingsNewestFirst(matched);
   }, [
     bookings,
     showArchivedBookings,
@@ -1252,6 +1261,18 @@ export function PlatformAdminDashboard({
                 }}
               />
 
+              {/* VIEW 2: Root Admin Cross-Brand Time-Arranged Schedule & Orders Card (Always Above Live Chat) */}
+              <AdminTimeScheduleCard
+                bookings={bookings}
+                businesses={businesses}
+                brandDocuments={brandDocuments}
+                statusStyles={ADMIN_STATUS_STYLES}
+                onSelectBooking={(booking) => {
+                  setDetailModalJustCreated(false);
+                  setDetailModalCode(booking.code);
+                }}
+              />
+
               {/* Persistent All-Brands Live Chat Bar */}
               <div className="bg-white rounded-2xl border border-[#E5E2DC] px-4 py-2.5 shadow-xs flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-2.5 min-w-0">
@@ -1315,18 +1336,6 @@ export function PlatformAdminDashboard({
                   )}
                 </div>
               </div>
-
-              {/* VIEW 2: Root Admin Cross-Brand Time-Arranged Schedule & Orders Card */}
-              <AdminTimeScheduleCard
-                bookings={bookings}
-                businesses={businesses}
-                brandDocuments={brandDocuments}
-                statusStyles={ADMIN_STATUS_STYLES}
-                onSelectBooking={(booking) => {
-                  setDetailModalJustCreated(false);
-                  setDetailModalCode(booking.code);
-                }}
-              />
 
               {/* Platform Control Sub-Tabs */}
               <div className="inline-flex bg-white border border-champagne/45 rounded-2xl p-1 gap-1 overflow-x-auto max-w-full">
@@ -2786,6 +2795,23 @@ export function PlatformAdminDashboard({
                 <div className="bg-cream rounded-xl border border-champagne/45 p-3 text-xs space-y-0.5">
                   <div className="font-bold text-espresso">{assignModalUser.name}</div>
                   <div className="font-mono text-slate">{assignModalUser.email}</div>
+                  {(() => {
+                    const userEmailLower = (assignModalUser.email || '').trim().toLowerCase();
+                    if (userEmailLower === 'vothanhnien@gmail.com') return null;
+                    const ownedDoc = Object.values(brandDocuments || {}).find(
+                      (doc) =>
+                        doc.ownerUid === assignModalUser.uid ||
+                        (doc.ownerEmail || '').trim().toLowerCase() === userEmailLower
+                    );
+                    if (!ownedDoc) return null;
+                    return (
+                      <div className="mt-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-300 text-[11px] text-amber-900 font-semibold">
+                        Unique Owner Notice: Already owns{' '}
+                        <span className="font-mono">{ownedDoc.brandSlug}.hvslot.com</span>. Transfer
+                        that brand first before assigning to a different brand.
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <form
@@ -2796,6 +2822,25 @@ export function PlatformAdminDashboard({
                     )
                       .trim()
                       .toLowerCase();
+                    const userEmailLower = (assignModalUser.email || '').trim().toLowerCase();
+                    if (
+                      assignBrandRole !== 'guest' &&
+                      userEmailLower !== 'vothanhnien@gmail.com'
+                    ) {
+                      const conflictingOwnedDoc = Object.values(brandDocuments || {}).find(
+                        (doc) =>
+                          doc.brandSlug !== chosenSlug &&
+                          (doc.ownerUid === assignModalUser.uid ||
+                            (doc.ownerEmail || '').trim().toLowerCase() === userEmailLower)
+                      );
+                      if (conflictingOwnedDoc) {
+                        setUserManagerNotice({
+                          ok: false,
+                          text: `${assignModalUser.email} already owns "${conflictingOwnedDoc.businessName}" (${conflictingOwnedDoc.brandSlug}.hvslot.com). Non-Root-Admin owners are strictly limited to one unique brand.`,
+                        });
+                        return;
+                      }
+                    }
                     if (assignBrandRole === 'guest') {
                       if (!onAdminRevokeUserToGuest) return;
                       setUserManagerNotice(null);

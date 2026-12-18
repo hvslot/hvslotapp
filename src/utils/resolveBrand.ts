@@ -49,6 +49,54 @@ export function extractReviewRefCodeFromPath(pathRaw: string): string | undefine
   return undefined;
 }
 
+export const DEFAULT_CUSTOM_DOMAIN_MAP: Record<string, string> = {
+  'henryvoselects.com': 'henryvoselects',
+  'www.henryvoselects.com': 'henryvoselects',
+  'rosiewellnessspa.com': 'rosiewellnessspa',
+  'www.rosiewellnessspa.com': 'rosiewellnessspa',
+};
+
+const runtimeCustomDomainMap: Record<string, string> = {};
+
+function getEnvCustomDomainMap(): Record<string, string> {
+  try {
+    const raw = (import.meta.env.VITE_CUSTOM_DOMAINS as string | undefined) || '';
+    if (!raw.trim()) return {};
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    const normalized: Record<string, string> = {};
+    for (const [host, slug] of Object.entries(parsed)) {
+      const cleanHost = host.trim().toLowerCase();
+      const cleanSlug = sanitizeBrandSlug(slug, true);
+      if (cleanHost && cleanSlug && !RESERVED_SUBDOMAINS.has(cleanSlug)) {
+        normalized[cleanHost] = cleanSlug;
+      }
+    }
+    return normalized;
+  } catch {
+    return {};
+  }
+}
+
+export function registerCustomDomainBrand(hostname: string, brandSlug: string): void {
+  const cleanHost = hostname.trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+  const cleanSlug = sanitizeBrandSlug(brandSlug, true);
+  if (cleanHost && cleanSlug && !RESERVED_SUBDOMAINS.has(cleanSlug)) {
+    runtimeCustomDomainMap[cleanHost] = cleanSlug;
+  }
+}
+
+export function resolveCustomDomainBrand(hostname: string): string | null {
+  const cleanHost = hostname.trim().toLowerCase().split(':')[0];
+  if (!cleanHost) return null;
+  const envMap = getEnvCustomDomainMap();
+  const matched =
+    runtimeCustomDomainMap[cleanHost] ||
+    envMap[cleanHost] ||
+    DEFAULT_CUSTOM_DOMAIN_MAP[cleanHost] ||
+    null;
+  return matched && !RESERVED_SUBDOMAINS.has(matched) ? matched : null;
+}
+
 export interface ResolvedBrandRoute {
   brandSlug: string | null;
   context: HostContext;
@@ -61,7 +109,8 @@ export interface ResolvedBrandRoute {
  * resolveBrand()
  * ---------------------------------------------------------------------------
  * Single source of truth for resolving host + path across:
- * 1) Public Brand Storefronts: https://[brand].hvslot.com (or ?previewHost=[brand].hvslot.com / ?brand=[brand])
+ * 1) Public Brand Storefronts: https://[brand].hvslot.com or mapped custom domains
+ *    (or ?previewHost=[brand].hvslot.com / ?brand=[brand])
  *    including QR review/details links: https://[brand].hvslot.com/reviews/hvs-xxxxxx
  * 2) Primary Admin Console: https://app.hvslot.com/admin (or ?previewHost=app.hvslot.com&previewPath=/admin)
  * 3) Owner Workspace: https://app.hvslot.com/[brand] (or ?previewHost=app.hvslot.com&previewPath=/[brand])
@@ -116,6 +165,18 @@ export function resolveBrand(searchOverride?: string): ResolvedBrandRoute {
         previewParams,
       };
     }
+  }
+
+  // 2b. Mapped custom brand domains (e.g., henryvoselects.com, rosiewellnessspa.com)
+  const customBrand = resolveCustomDomainBrand(effectiveHost);
+  if (customBrand) {
+    return {
+      brandSlug: customBrand,
+      context: { mode: 'brand', brandSlug: customBrand, previewParams, reviewRefCode },
+      effectiveHost,
+      effectivePath,
+      previewParams,
+    };
   }
 
   // 3. Central app portal routes: app.hvslot.com/admin or app.hvslot.com/[brand]

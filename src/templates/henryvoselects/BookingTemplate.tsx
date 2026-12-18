@@ -332,66 +332,86 @@ export function HenryVoSelectsTemplate({
 
   const leftContent = (
     <div className="space-y-10">
-      {/* Partner-Direct Curated Goods Hero */}
+      {/* Direct-from-Origin Curated Retail Hero */}
       <section
         id="home"
-        className="scroll-mt-32 bg-white border border-champagne/40 rounded-2xl overflow-hidden shadow-xs"
+        className="scroll-mt-32 bg-white border border-espresso/15 rounded-2xl overflow-hidden shadow-xs"
       >
-        <div className="grid grid-cols-1 md:grid-cols-12">
+        <div className="grid grid-cols-1 md:grid-cols-12 items-stretch">
           <div className="md:col-span-7 p-6 sm:p-8 flex flex-col justify-between space-y-5">
             <div className="space-y-3">
-              <div className="text-xs font-bold uppercase tracking-wider text-champagne">
-                {localizedInfo.highlightBadge || t.storefront.verifiedCuratorBadge}
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono font-bold uppercase tracking-[0.14em] text-champagne">
+                <span>{localizedInfo.highlightBadge || t.storefront.verifiedCuratorBadge}</span>
               </div>
-              <h1 className="text-2xl sm:text-4xl font-bold text-espresso tracking-tight leading-[1.15]">
+              <h1 className="text-2xl sm:text-4xl font-extrabold text-espresso-dark tracking-tight leading-[1.1]">
                 {brandDoc.businessName}
               </h1>
-              <p className="text-sm sm:text-base text-slate leading-relaxed">
+              <p className="text-sm sm:text-base text-espresso/75 leading-relaxed">
                 {localizedInfo.tagline}
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 text-xs pt-2 border-t border-champagne/20">
-              <a
-                href={whatsappUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 font-bold text-espresso hover:text-champagne"
-              >
-                <MessageCircle className="w-4 h-4 text-champagne" />
-                <span>{brandDoc.businessInfo.whatsapp || '+84 899 945 679'}</span>
-              </a>
-              <span className="text-champagne">·</span>
-              <a
-                href={`mailto:${brandDoc.businessInfo.email || 'sales@henryvoselects.com'}`}
-                className="inline-flex items-center gap-1 font-semibold text-espresso hover:text-champagne"
-              >
-                <Mail className="w-3.5 h-3.5 text-champagne" />
-                <span>{brandDoc.businessInfo.email || 'sales@henryvoselects.com'}</span>
-              </a>
-              <span className="text-champagne">·</span>
-              <a
-                href={brandDoc.businessInfo.contactPageUrl || 'https://www.henryvoselects.com/contact'}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-semibold text-champagne hover:underline"
-              >
-                <span>henryvoselects.com/contact</span>
-                <ExternalLink className="w-3 h-3" />
-              </a>
+            <div className="grid grid-cols-2 gap-3 pt-4 border-t border-espresso/10 text-xs">
+              <div>
+                <div className="font-mono text-[10px] uppercase tracking-wider text-slate">
+                  Settlement
+                </div>
+                <div className="font-bold text-espresso-dark mt-0.5">{t.common.payCod}</div>
+              </div>
+              <div>
+                <div className="font-mono text-[10px] uppercase tracking-wider text-slate">
+                  Catalog
+                </div>
+                <div className="font-bold text-espresso-dark tabular-nums mt-0.5">
+                  {activeProducts.length} Curated SKUs · {t.common.zeroDeposit}
+                </div>
+              </div>
             </div>
           </div>
 
-          <div className="md:col-span-5 bg-cream min-h-[220px]">
+          <div className="md:col-span-5 bg-cream min-h-[240px] relative">
             <img
               src={brandDoc.media.heroUrl || HENRY_COFFEE_IMAGE}
-              alt="HenryVoSelects partner-verified specialty goods"
-              className="w-full h-full object-cover min-h-[220px]"
+              alt={`${brandDoc.businessName} — ${brandDoc.businessInfo.originRegion || 'Direct-from-Origin Vietnam Specialty Goods'}`}
+              fetchPriority="high"
+              className="w-full h-full object-cover min-h-[240px]"
             />
           </div>
         </div>
 
-        {/* 4-Pillar Trust Strip */}
+        {/* Espresso Direct Dispatch & Contact Strip */}
+        <div className="bg-espresso-dark text-cream px-6 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <a
+              href={whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 font-bold text-sunburst hover:underline"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>{brandDoc.businessInfo.whatsapp || '+84 899 945 679'}</span>
+            </a>
+            <span className="text-cream/35">·</span>
+            <a
+              href={`mailto:${brandDoc.businessInfo.email || 'sales@henryvoselects.com'}`}
+              className="inline-flex items-center gap-1 font-medium text-cream/90 hover:text-sunburst"
+            >
+              <Mail className="w-3.5 h-3.5 text-sunburst" />
+              <span>{brandDoc.businessInfo.email || 'sales@henryvoselects.com'}</span>
+            </a>
+          </div>
+          <a
+            href={brandDoc.businessInfo.contactPageUrl || 'https://www.henryvoselects.com/contact'}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-sunburst hover:underline"
+          >
+            <span>henryvoselects.com/contact</span>
+            <ExternalLink className="w-3 h-3" />
+          </a>
+        </div>
+
+        {/* 4-Pillar Fulfillment Assurance Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 px-6 py-4 bg-cream border-t border-champagne/25">
           {localizedInfo.trustPillars.map((pillar) => (
             <div
@@ -405,7 +425,7 @@ export function HenryVoSelectsTemplate({
         </div>
       </section>
 
-      {/* Catalog Anchor + Search & Curated Physical Goods Catalog */}
+      {/* Catalog Anchor + Search & 2-Column Curated Physical Goods Catalog */}
       <div id="catalog" className="scroll-mt-32 space-y-6">
         <CatalogSearchFilterBar
           searchQuery={searchQuery}
@@ -421,16 +441,18 @@ export function HenryVoSelectsTemplate({
         />
 
         <section id="products" aria-label={t.nav.products} className="scroll-mt-32 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-champagne/25 pb-3">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-espresso/15 pb-3">
             <div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-champagne">
-                {t.common.payCod}
+              <div className="font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-champagne">
+                {t.common.payCod} · {t.common.zeroDeposit}
               </div>
-              <h2 className="text-xl font-bold text-espresso tracking-tight mt-0.5">
+              <h2 className="text-2xl font-extrabold text-espresso-dark tracking-tight mt-0.5">
                 {t.nav.products}
               </h2>
             </div>
-            <span className="text-xs text-slate">{t.common.zeroDeposit}</span>
+            <span className="font-mono text-xs text-slate tabular-nums">
+              {filteredProducts.length} SKUs
+            </span>
           </div>
 
           {filteredProducts.length === 0 ? (
@@ -448,7 +470,7 @@ export function HenryVoSelectsTemplate({
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
               {filteredProducts.map(({ prod, refCode }) => {
                 const loc = getLocalizedItemText(prod, activeLang);
                 const variantChoices = getProductVariantChoices(prod, loc);
@@ -466,227 +488,246 @@ export function HenryVoSelectsTemplate({
                 const soldOut = prod.stockStatus === 'sold_out';
                 const longPrep = isLongPrepProduct(prod);
                 const isExpanded = Boolean(expandedIds[`prod-${prod.id}`]);
-                const hasMoreDetails = loc.description.length > 120 || loc.highlights.length > 0;
+                const hasMoreDetails = loc.description.length > 110 || loc.highlights.length > 0;
 
                 return (
                   <article
                     key={prod.id}
                     id={`item-${refCode}`}
-                    className={`bg-white rounded-2xl border overflow-hidden transition ${
+                    className={`bg-white rounded-2xl border overflow-hidden flex flex-col justify-between transition ${
                       isDeepLinked
                         ? 'border-champagne ring-2 ring-sunburst bg-sunburst/5'
                         : qtyInCart > 0
                           ? 'border-espresso ring-1 ring-espresso'
-                          : 'border-champagne/35 hover:border-champagne'
+                          : 'border-espresso/15 hover:border-champagne'
                     }`}
                   >
-                    <div className="grid grid-cols-1 sm:grid-cols-12">
+                    <div>
                       {prod.imageUrl && (
-                        <div className="sm:col-span-4 bg-cream border-b sm:border-b-0 sm:border-r border-champagne/20">
+                        <div className="aspect-[4/3] w-full bg-cream border-b border-espresso/10 overflow-hidden relative">
                           <img
                             src={prod.imageUrl}
-                            alt={loc.name}
-                            className="w-full h-44 sm:h-full object-cover"
+                            alt={prod.imageAlt || `${loc.name} — ${brandDoc.businessName}`}
+                            className="w-full h-full object-cover"
                             loading="lazy"
                           />
+                          <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2 pointer-events-none">
+                            <span className="px-2 py-0.5 rounded bg-espresso-dark/85 text-sunburst font-mono text-[10px] font-bold tracking-wider">
+                              {refCode}
+                            </span>
+                            {soldOut ? (
+                              <span className="px-2 py-0.5 rounded bg-white/95 text-slate text-[10px] font-bold uppercase">
+                                {t.common.soldOut}
+                              </span>
+                            ) : prod.stockStatus === 'limited' ? (
+                              <span className="px-2 py-0.5 rounded bg-sunburst text-espresso-dark text-[10px] font-bold uppercase">
+                                {t.common.limitedStock}
+                              </span>
+                            ) : prod.featured ? (
+                              <span className="px-2 py-0.5 rounded bg-white/95 text-espresso-dark text-[10px] font-bold uppercase">
+                                {t.common.featured}
+                              </span>
+                            ) : null}
+                          </div>
                         </div>
                       )}
 
-                      <div
-                        className={`${
-                          prod.imageUrl ? 'sm:col-span-8' : 'sm:col-span-12'
-                        } p-4 sm:p-5 flex flex-col justify-between space-y-4`}
-                      >
-                        <div className="space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-champagne">
-                              <span>{loc.category || prod.category}</span>
-                              {prod.featured && (
-                                <span className="px-1.5 py-0.5 rounded bg-sunburst/45 text-espresso text-[10px]">
-                                  {t.common.featured}
-                                </span>
-                              )}
-                              {prod.stockStatus === 'limited' && (
-                                <span className="px-1.5 py-0.5 rounded bg-cream border border-champagne/50 text-espresso text-[10px]">
-                                  {t.common.limitedStock}
-                                </span>
-                              )}
-                              {soldOut && (
-                                <span className="px-1.5 py-0.5 rounded bg-cream text-slate text-[10px]">
-                                  {t.common.soldOut}
-                                </span>
-                              )}
-                              {longPrep && (
-                                <span className="px-1.5 py-0.5 rounded bg-sunburst/35 border border-champagne/50 text-espresso text-[10px] normal-case tracking-normal">
-                                  10+ days prep / global sourcing
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => void handleCopyItemLink(refCode)}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white border border-champagne/45 hover:border-champagne text-[11px] font-bold text-espresso transition"
-                              >
-                                {isLinkCopied ? (
-                                  <>
-                                    <Check className="w-3 h-3 text-champagne" />
-                                    <span>{t.common.linkCopied}</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Link2 className="w-3 h-3 text-champagne" />
-                                    <span>{t.common.copyLink}</span>
-                                  </>
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleCopyRefCode(refCode)}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-cream border border-champagne/50 hover:border-champagne text-xs font-mono font-bold text-espresso transition"
-                              >
-                                <span>
-                                  {t.storefront.refShort} {refCode}
-                                </span>
-                                {isCopied ? (
-                                  <Check className="w-3 h-3 text-champagne" />
-                                ) : (
-                                  <Copy className="w-3 h-3 text-champagne" />
-                                )}
-                              </button>
-                            </div>
+                      <div className="p-4 sm:p-5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-champagne truncate">
+                            {loc.category || prod.category}
+                            {!prod.imageUrl ? ` · ${refCode}` : ''}
                           </div>
-
-                          <h3 className="text-lg font-bold text-espresso">{loc.name}</h3>
-                          {loc.subtitle && (
-                            <div className="text-xs font-semibold text-champagne">
-                              {loc.subtitle}
-                            </div>
-                          )}
-                          {prod.partnerOrigin && (
-                            <div className="text-xs font-semibold text-slate">
-                              {t.storefront.partnerOriginLabel} {prod.partnerOrigin}
-                            </div>
-                          )}
-                          <p
-                            className={`text-xs sm:text-sm text-slate leading-relaxed ${
-                              isExpanded ? '' : 'line-clamp-3'
-                            }`}
-                          >
-                            {loc.description}
-                          </p>
-
-                          {isExpanded && loc.highlights.length > 0 && (
-                            <ul className="list-disc pl-4 space-y-0.5 text-xs text-espresso/90 pt-1">
-                              {loc.highlights.map((hl) => (
-                                <li key={hl}>{hl}</li>
-                              ))}
-                            </ul>
-                          )}
-
-                          {hasMoreDetails && (
+                          <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
-                              onClick={() =>
-                                setExpandedIds((prev) => ({
-                                  ...prev,
-                                  [`prod-${prod.id}`]: !prev[`prod-${prod.id}`],
-                                }))
-                              }
-                              className="inline-flex items-center gap-1 text-[11px] font-bold text-champagne hover:underline"
+                              onClick={() => void handleCopyItemLink(refCode)}
+                              title={t.common.copyLink}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-cream border border-champagne/40 hover:border-champagne text-[10px] font-bold text-espresso transition"
                             >
-                              <span>
-                                {isExpanded ? t.common.hideDetails : t.common.viewDetails}
-                              </span>
-                              {isExpanded ? (
-                                <ChevronUp className="w-3 h-3" />
+                              {isLinkCopied ? (
+                                <Check className="w-3 h-3 text-champagne" />
                               ) : (
-                                <ChevronDown className="w-3 h-3" />
+                                <Link2 className="w-3 h-3 text-champagne" />
                               )}
+                              <span>{isLinkCopied ? t.common.copied : t.storefront.linkShort}</span>
                             </button>
-                          )}
-
-                          {/* Interactive Pack / Weight Variant Selector */}
-                          {variantChoices.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5 pt-1 text-xs tabular-nums">
-                              {variantChoices.map((choice, optIdx) => {
-                                const isSelected = optIdx === activeVariantIdx;
-                                return (
-                                  <button
-                                    key={choice.label}
-                                    type="button"
-                                    onClick={() =>
-                                      setSelectedVariantIdxByProduct((prev) => ({
-                                        ...prev,
-                                        [prod.id]: optIdx,
-                                      }))
-                                    }
-                                    className={`px-2.5 py-1 rounded-lg border font-semibold transition ${
-                                      isSelected
-                                        ? 'bg-sunburst/55 border-champagne text-espresso shadow-2xs'
-                                        : 'bg-cream border-champagne/30 text-espresso/85 hover:border-champagne'
-                                    }`}
-                                  >
-                                    {choice.displayLabel}:{' '}
-                                    {formatCatalogPrice(
-                                      choice.price,
-                                      prod.currency || 'VND',
-                                      t.common.freeInquiry
-                                    )}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyRefCode(refCode)}
+                              title={`Copy ${refCode}`}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-cream border border-champagne/40 hover:border-champagne text-[10px] font-mono font-bold text-espresso transition"
+                            >
+                              {isCopied ? (
+                                <Check className="w-3 h-3 text-champagne" />
+                              ) : (
+                                <Copy className="w-3 h-3 text-champagne" />
+                              )}
+                              <span>{isCopied ? t.common.copied : refCode}</span>
+                            </button>
+                          </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-champagne/15">
-                          <div className="text-base font-bold text-espresso tabular-nums">
-                            {formatCatalogPrice(
-                              activeVariant?.price ?? prod.basePriceVnd,
-                              prod.currency || 'VND',
-                              t.common.freeInquiry
+                        <h3 className="text-base sm:text-lg font-extrabold text-espresso-dark leading-snug">
+                          {loc.name}
+                        </h3>
+
+                        {(loc.subtitle ||
+                          prod.partnerOrigin ||
+                          prod.countryOfOrigin ||
+                          prod.batchLabel ||
+                          prod.batchDropDate ||
+                          longPrep ||
+                          (prod.minLeadDays && prod.minLeadDays > 0)) && (
+                          <div className="space-y-0.5 text-xs">
+                            {loc.subtitle && (
+                              <div className="font-semibold text-champagne">{loc.subtitle}</div>
                             )}
+                            {(prod.partnerOrigin || prod.countryOfOrigin) && (
+                              <div className="text-slate font-medium">
+                                {t.storefront.partnerOriginLabel}{' '}
+                                {[prod.partnerOrigin, prod.countryOfOrigin]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </div>
+                            )}
+                            {(prod.batchLabel || prod.batchDropDate) && (
+                              <div className="font-mono text-[11px] font-semibold text-champagne">
+                                {[prod.batchLabel, prod.batchDropDate].filter(Boolean).join(' · ')}
+                              </div>
+                            )}
+                            {longPrep ? (
+                              <div className="font-mono text-[11px] font-semibold text-espresso">
+                                {prod.minLeadDays && prod.minLeadDays > 0
+                                  ? `${prod.minLeadDays}+ days prep / global sourcing`
+                                  : '10+ days prep / global sourcing'}
+                              </div>
+                            ) : prod.minLeadDays && prod.minLeadDays > 0 ? (
+                              <div className="font-mono text-[11px] font-semibold text-espresso">
+                                {prod.minLeadDays}+ days prep lead time
+                              </div>
+                            ) : null}
                           </div>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedProductId(prod.id);
-                                setActiveMode('inquiry');
-                                setHighlightedRefCode(refCode);
-                                scrollToForm();
-                              }}
-                              className="min-h-[36px] px-3 rounded-lg bg-white border border-champagne/50 hover:border-champagne text-xs font-bold text-espresso transition"
-                            >
-                              {t.common.sendInquiry}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={soldOut}
-                              onClick={() => addProductToCart(prod, refCode, activeVariantIdx)}
-                              className={`min-h-[36px] px-4 rounded-lg text-xs font-bold inline-flex items-center gap-1 transition disabled:opacity-45 disabled:cursor-not-allowed ${
-                                qtyInCart > 0
-                                  ? 'bg-espresso text-white'
-                                  : 'bg-sunburst hover:brightness-95 text-espresso'
-                              }`}
-                            >
-                              {soldOut ? (
-                                <span>{t.common.soldOut}</span>
-                              ) : qtyInCart > 0 ? (
-                                <span>
-                                  {t.common.added} ({qtyInCart})
-                                </span>
-                              ) : (
-                                <>
-                                  <Plus className="w-3.5 h-3.5" />
-                                  <span>{t.storefront.addToPreorder || 'Add to Pre-Order'}</span>
-                                </>
-                              )}
-                            </button>
+                        )}
+
+                        <p
+                          className={`text-xs text-slate leading-relaxed ${
+                            isExpanded ? '' : 'line-clamp-3'
+                          }`}
+                        >
+                          {loc.description}
+                        </p>
+
+                        {isExpanded && loc.highlights.length > 0 && (
+                          <ul className="list-disc pl-4 space-y-0.5 text-xs text-espresso/90 pt-1">
+                            {loc.highlights.map((hl) => (
+                              <li key={hl}>{hl}</li>
+                            ))}
+                          </ul>
+                        )}
+
+                        {hasMoreDetails && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedIds((prev) => ({
+                                ...prev,
+                                [`prod-${prod.id}`]: !prev[`prod-${prod.id}`],
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-champagne hover:underline"
+                          >
+                            <span>
+                              {isExpanded ? t.common.hideDetails : t.common.viewDetails}
+                            </span>
+                            {isExpanded ? (
+                              <ChevronUp className="w-3 h-3" />
+                            ) : (
+                              <ChevronDown className="w-3 h-3" />
+                            )}
+                          </button>
+                        )}
+
+                        {/* Interactive Pack / Weight Variant Selector */}
+                        {variantChoices.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1 text-[11px] tabular-nums">
+                            {variantChoices.map((choice, optIdx) => {
+                              const isSelected = optIdx === activeVariantIdx;
+                              return (
+                                <button
+                                  key={choice.label}
+                                  type="button"
+                                  onClick={() =>
+                                    setSelectedVariantIdxByProduct((prev) => ({
+                                      ...prev,
+                                      [prod.id]: optIdx,
+                                    }))
+                                  }
+                                  className={`px-2.5 py-1 rounded-lg border font-semibold transition ${
+                                    isSelected
+                                      ? 'bg-espresso-dark border-espresso-dark text-sunburst'
+                                      : 'bg-cream border-champagne/35 text-espresso hover:border-champagne'
+                                  }`}
+                                >
+                                  {choice.displayLabel}
+                                </button>
+                              );
+                            })}
                           </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Pinned Bottom Price + Action Bar */}
+                    <div className="px-4 sm:px-5 py-3.5 bg-cream/65 border-t border-espresso/10 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-base font-extrabold text-espresso-dark tabular-nums">
+                          {formatCatalogPrice(
+                            activeVariant?.price ?? prod.basePriceVnd,
+                            prod.currency || 'VND',
+                            t.common.freeInquiry
+                          )}
                         </div>
+                        <div className="text-[10px] font-mono text-slate">
+                          {activeVariant?.displayLabel || 'Standard'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedProductId(prod.id);
+                            setActiveMode('inquiry');
+                            setHighlightedRefCode(refCode);
+                            scrollToForm();
+                          }}
+                          className="min-h-[36px] px-2.5 rounded-lg bg-white border border-espresso/20 hover:border-champagne text-[11px] font-bold text-espresso transition"
+                        >
+                          {t.common.sendInquiry}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={soldOut}
+                          onClick={() => addProductToCart(prod, refCode, activeVariantIdx)}
+                          className={`min-h-[36px] px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 transition disabled:opacity-45 disabled:cursor-not-allowed ${
+                            qtyInCart > 0
+                              ? 'bg-espresso text-sunburst'
+                              : 'bg-sunburst hover:brightness-95 text-espresso-dark'
+                          }`}
+                        >
+                          {soldOut ? (
+                            <span>{t.common.soldOut}</span>
+                          ) : qtyInCart > 0 ? (
+                            <span>
+                              {t.common.added} ({qtyInCart})
+                            </span>
+                          ) : (
+                            <>
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>{t.storefront.addToPreorder || 'Pre-Order'}</span>
+                            </>
+                          )}
+                        </button>
                       </div>
                     </div>
                   </article>

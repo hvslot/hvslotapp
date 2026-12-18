@@ -34,7 +34,10 @@ import {
 import { getBrandModeCapabilities } from '../../services/catalogService';
 import { generateHvsCode } from '../../services/hvslotStore';
 import { formatBookingRulesCopy, getEffectiveBookingRules } from '../../utils/i18nData';
-import { getAvailableScheduleOptions } from '../../utils/schedulingRules';
+import {
+  getAvailableScheduleOptions,
+  parseDurationFromVariantLabel,
+} from '../../utils/schedulingRules';
 import type {
   BookingCartItem,
   BookingIntentMode,
@@ -314,13 +317,20 @@ export function FourBlockBookingForm({
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [addDropdownValue, setAddDropdownValue] = useState('');
 
-  // Sync inquiry ref code when product selection changes
+  // Sync inquiry ref code when product or service selection changes
   useEffect(() => {
+    if (isServiceOnly) {
+      const srvMatch = activeServices.find((s) => s.srv.id === selectedServiceId);
+      if (srvMatch) {
+        setInquiryRefCode(srvMatch.refCode);
+      }
+      return;
+    }
     const match = activeProducts.find((p) => p.prod.id === selectedProductId);
     if (match) {
       setInquiryRefCode(match.refCode);
     }
-  }, [selectedProductId, activeProducts]);
+  }, [isServiceOnly, selectedProductId, activeProducts, selectedServiceId, activeServices]);
 
   // Seed default item if controlled cart is unused and nothing selected yet
   useEffect(() => {
@@ -334,6 +344,7 @@ export function FourBlockBookingForm({
         const opts = buildServiceVariantOptions(target.srv, t.common.minShort);
         const firstOpt = opts[0];
         const loc = getLocalizedItemText(target.srv, lang);
+        const durationMins = parseDurationFromVariantLabel(firstOpt.label, target.srv.durationMins);
         setInternalCart([
           {
             id: target.srv.id,
@@ -341,6 +352,7 @@ export function FourBlockBookingForm({
             refCode: target.refCode,
             name: loc.name,
             variantLabel: firstOpt.label,
+            durationMins,
             unitPrice: firstOpt.price,
             quantity: 1,
             lineTotal: firstOpt.price,
@@ -457,6 +469,7 @@ export function FourBlockBookingForm({
       const opts = buildServiceVariantOptions(entry.srv, t.common.minShort);
       const opt = opts[0];
       const loc = getLocalizedItemText(entry.srv, lang);
+      const durationMins = parseDurationFromVariantLabel(opt.label, entry.srv.durationMins);
       const existingIdx = cartItems.findIndex(
         (c) => c.kind === 'service' && c.id === entry.srv.id && c.variantLabel === opt.label
       );
@@ -465,6 +478,7 @@ export function FourBlockBookingForm({
         const qty = Math.min(50, next[existingIdx].quantity + 1);
         next[existingIdx] = {
           ...next[existingIdx],
+          durationMins,
           quantity: qty,
           lineTotal: qty * next[existingIdx].unitPrice,
         };
@@ -478,6 +492,7 @@ export function FourBlockBookingForm({
             refCode: entry.refCode,
             name: loc.name,
             variantLabel: opt.label,
+            durationMins,
             unitPrice: opt.price,
             quantity: 1,
             lineTotal: opt.price,
@@ -546,10 +561,20 @@ export function FourBlockBookingForm({
     const variants = getVariantsForCartItem(row);
     const matched = variants.find((v) => v.label === newLabel);
     if (!matched) return;
+    const matchedService =
+      row.kind === 'service' ? brandDoc.services.find((s) => s.id === row.id) : undefined;
+    const nextDuration =
+      row.kind === 'service'
+        ? parseDurationFromVariantLabel(
+            matched.label,
+            matchedService?.durationMins ?? row.durationMins ?? 60
+          )
+        : row.durationMins;
     const next = [...cartItems];
     next[idx] = {
       ...row,
       variantLabel: matched.label,
+      durationMins: nextDuration,
       unitPrice: matched.price,
       lineTotal: row.quantity * matched.price,
     };
@@ -569,6 +594,17 @@ export function FourBlockBookingForm({
     const usdSum = cartItems
       .filter((i) => getCurrencyForCartItem(i) === 'USD')
       .reduce((acc, i) => acc + i.lineTotal, 0);
+
+    const totalDurationMins = cartItems
+      .filter((i) => i.kind === 'service')
+      .reduce((acc, i) => {
+        const srv = brandDoc.services.find((s) => s.id === i.id);
+        const unitMins =
+          i.durationMins && i.durationMins > 0
+            ? i.durationMins
+            : parseDurationFromVariantLabel(i.variantLabel, srv?.durationMins ?? 60);
+        return acc + unitMins * Math.max(1, i.quantity);
+      }, 0);
 
     const parts: string[] = [];
     if (vndSum > 0) parts.push(formatCatalogPrice(vndSum, 'VND', t.common.freeInquiry));
@@ -591,7 +627,7 @@ export function FourBlockBookingForm({
           : '0 VND';
 
     const numericEstimate = vndSum + usdSum;
-    return { displayLabel, formattedTotalAmount, numericEstimate };
+    return { displayLabel, formattedTotalAmount, numericEstimate, totalDurationMins };
   }, [cartItems, brandDoc.services, brandDoc.products, t.common.freeInquiry]);
 
   const isPreorderFlow =
@@ -650,6 +686,14 @@ export function FourBlockBookingForm({
     }
 
     if (
+      activeMode !== 'inquiry' &&
+      (scheduleResult.isClosedDay || !selectedTime24h || scheduleResult.availableTimeSlots.length === 0)
+    ) {
+      setFormError(t.formOptions.noSlotsOnDate);
+      return;
+    }
+
+    if (
       (activeMode === 'preorder' || (isPreorderOnly && activeMode !== 'inquiry')) &&
       fulfillmentType !== 'pickup' &&
       !deliveryAddress.trim()
@@ -685,18 +729,27 @@ export function FourBlockBookingForm({
       if (activeMode === 'inquiry') {
         const currentProduct = activeProducts.find((p) => p.prod.id === selectedProductId);
         const currentService = activeServices.find((s) => s.srv.id === selectedServiceId);
+        const isServiceInquiry =
+          isServiceOnly || (!isPreorderOnly && activeServices.length > 0 && activeProducts.length === 0);
         const resolvedInquiryRef =
-          inquiryRefCode.trim() || joinedRefCodes || currentProduct?.refCode || '';
+          inquiryRefCode.trim() ||
+          joinedRefCodes ||
+          (isServiceInquiry ? currentService?.refCode : currentProduct?.refCode) ||
+          '';
         const inquiryItemName =
           cartItems.length > 0
             ? `Inquiry: ${isPreorderOnly ? formattedPreorderSummary : totalItemsSummary}`
-            : currentProduct
+            : !isServiceInquiry && currentProduct
               ? `Inquiry: ${getLocalizedItemText(currentProduct.prod, lang).name}${resolvedInquiryRef ? ` (${resolvedInquiryRef})` : ''}`
               : currentService
-                ? `Inquiry: ${getLocalizedItemText(currentService.srv, lang).name}`
-                : resolvedInquiryRef
-                  ? `Cross-Border / Bulk Inquiry (${resolvedInquiryRef})`
-                  : `Cross-Border / Bulk Inquiry — ${brandDoc.businessName}`;
+                ? `Inquiry: ${getLocalizedItemText(currentService.srv, lang).name}${resolvedInquiryRef ? ` (${resolvedInquiryRef})` : ''}`
+                : isServiceInquiry
+                  ? resolvedInquiryRef
+                    ? `Group / Callback Inquiry (${resolvedInquiryRef})`
+                    : `Group / Callback Inquiry — ${brandDoc.businessName}`
+                  : resolvedInquiryRef
+                    ? `Cross-Border / Bulk Inquiry (${resolvedInquiryRef})`
+                    : `Cross-Border / Bulk Inquiry — ${brandDoc.businessName}`;
 
         const inquiryNoteText =
           inquiryMessage.trim() || guestNote.trim() || 'Direct storefront inquiry.';
@@ -724,34 +777,47 @@ export function FourBlockBookingForm({
           reconfirmChannel,
           contactMethod: reconfirmChannel,
           mode: 'inquiry',
-          type: activeServices.length > 0 && activeProducts.length === 0 ? 'Service' : 'Pre-Order',
+          type: isServiceInquiry ? 'Service' : 'Pre-Order',
           item: inquiryItemName,
           itemName: inquiryItemName,
           servicesSummary: inquiryItemName,
           items: cartItems.length > 0 ? cartItems : undefined,
           estimatedTotal: cartTotals.numericEstimate || 0,
+          durationMins: isServiceInquiry && cartTotals.totalDurationMins > 0 ? cartTotals.totalDurationMins : undefined,
+          guestCount: isServiceInquiry ? guestCount : undefined,
           itemRefCode: resolvedInquiryRef || undefined,
-          productRefCode: resolvedInquiryRef || undefined,
-          quantityOrGuests:
-            cartItems.length > 0
+          productRefCode: !isServiceInquiry ? resolvedInquiryRef || undefined : undefined,
+          quantityOrGuests: isServiceInquiry
+            ? `${guestCount === 6 ? '6+' : guestCount} ${guestCount === 1 ? 'guest' : 'guests'}`
+            : cartItems.length > 0
               ? `${cartItems.reduce((sum, item) => sum + item.quantity, 0)} items`
               : 'Inquiry',
-          options: inquiryDestText
-            ? `Destination / Scope: ${inquiryDestText}`
-            : 'Cross-Border / Bulk Inquiry',
+          options: isServiceInquiry
+            ? guestCount > 1
+              ? `Group / Callback Inquiry · ${guestCount === 6 ? '6+' : guestCount} Guests`
+              : 'Direct Callback / Custom Booking Inquiry'
+            : inquiryDestText
+              ? `Destination / Scope: ${inquiryDestText}`
+              : 'Cross-Border / Bulk Inquiry',
           fulfillmentMethod: isPreorderOnly ? 'shipping' : undefined,
-          fulfillmentOrVenue: inquiryDestText
-            ? `Cross-Border / Bulk Inquiry (${inquiryDestText})`
-            : 'Cross-Border / Bulk Inquiry',
+          fulfillmentOrVenue: isServiceInquiry
+            ? guestCount > 1
+              ? `${isSpaBrand ? 'In-Spa' : 'On-Site'} Group / Callback Inquiry (${guestCount === 6 ? '6+' : guestCount} Guests)`
+              : `${isSpaBrand ? 'In-Spa' : 'Direct'} Callback / Consultation Inquiry`
+            : inquiryDestText
+              ? `Cross-Border / Bulk Inquiry (${inquiryDestText})`
+              : 'Cross-Border / Bulk Inquiry',
           datetime: 'Flexible · Direct Follow-Up',
           date: '',
           time: '',
           timeWindow: '',
-          address: inquiryDestText || '',
-          deliveryAddress: inquiryDestText || '',
+          address: !isServiceInquiry ? inquiryDestText || '' : '',
+          deliveryAddress: !isServiceInquiry ? inquiryDestText || '' : '',
           total: t.common.freeInquiry,
           totalAmount: t.common.freeInquiry,
-          balanceNote: isPreorderOnly ? 'Quote upon confirmation' : undefined,
+          balanceNote: isPreorderOnly
+            ? 'Quote upon confirmation'
+            : 'Free consultation · Front desk will reply shortly',
           status: isPreorderOnly ? 'new' : 'lead',
           visits: 1,
           thankYouNote: isPreorderOnly
@@ -805,6 +871,10 @@ export function FourBlockBookingForm({
           isPreorderMode && fulfillmentType !== 'pickup' ? deliveryAddress.trim() : '';
         const cleanNote = guestNote.trim();
         const summaryLine = isPreorderMode ? formattedPreorderSummary : totalItemsSummary;
+        const serviceVenueLabel = `${isSpaBrand ? 'In-Spa Visit' : 'On-Site Appointment'} · ${guestCount === 6 ? '6+' : guestCount} ${guestCount === 1 ? 'Guest' : 'Guests'}`;
+        const serviceBalanceNote = showGroupDepositNotice
+          ? rulesCopy.groupDepositNotice
+          : rulesCopy.depositShortBadge;
 
         record = {
           code,
@@ -834,20 +904,26 @@ export function FourBlockBookingForm({
           servicesSummary: summaryLine,
           items: cartItems,
           estimatedTotal: cartTotals.numericEstimate,
+          durationMins: !isPreorderMode && cartTotals.totalDurationMins > 0 ? cartTotals.totalDurationMins : undefined,
           itemRefCode: joinedRefCodes || undefined,
-          productRefCode: joinedRefCodes || undefined,
+          productRefCode: isPreorderMode ? joinedRefCodes || undefined : undefined,
           quantityOrGuests: isPreorderMode
             ? `${totalUnits} ${totalUnits === 1 ? 'item' : 'items'}`
-            : `${guestCount} ${guestCount === 1 ? 'guest' : 'guests'}`,
+            : `${guestCount === 6 ? '6+' : guestCount} ${guestCount === 1 ? 'guest' : 'guests'}`,
           options: isPreorderMode
             ? fulfillmentLabel
             : [
-                `${guestCount > 1 ? `${guestCount} ${t.formOptions.guestsWord}` : `${totalUnits} ${t.booking.itemsCountLabel}`}`,
+                `${guestCount === 6 ? '6+' : guestCount} ${t.formOptions.guestsWord}`,
+                cartTotals.totalDurationMins > 0 ? `${cartTotals.totalDurationMins} ${t.common.minShort}` : '',
                 therapistPref !== 'Any Available' ? therapistPref : '',
               ]
                 .filter(Boolean)
                 .join(' · '),
           guestCount: isPreorderMode ? undefined : guestCount,
+          therapistOrRoom:
+            !isPreorderMode && therapistPref !== 'Any Available' ? therapistPref : undefined,
+          treatmentPreference:
+            !isPreorderMode && isSpaBrand ? `${pressurePref} Pressure · ${receiptLang}` : undefined,
           preferences: prefsParts.join(' · ') || undefined,
           datetime: `${selectedDateIso} · ${selectedTime24h} (GMT+7)`,
           date: selectedDateIso,
@@ -856,12 +932,12 @@ export function FourBlockBookingForm({
           arrivalDate: selectedDateIso,
           arrivalTime: selectedTime24h,
           fulfillmentMethod: isPreorderMode ? fulfillmentType : undefined,
-          fulfillmentOrVenue: isPreorderMode ? fulfillmentLabel : undefined,
+          fulfillmentOrVenue: isPreorderMode ? fulfillmentLabel : serviceVenueLabel,
           address: isPreorderMode ? cleanAddress : undefined,
           deliveryAddress: isPreorderMode ? cleanAddress : undefined,
           total: totalEstimateStr,
           totalAmount: totalEstimateStr,
-          balanceNote: isPreorderMode ? 'COD / Pay upon confirmation' : undefined,
+          balanceNote: isPreorderMode ? 'COD / Pay upon confirmation' : serviceBalanceNote,
           status: isPreorderMode ? 'new' : 'Pending',
           visits: 1,
           thankYouNote: buildDefaultThankYouNote(
@@ -872,12 +948,12 @@ export function FourBlockBookingForm({
               type: isPreorderMode ? 'Pre-Order' : 'Service',
             })
           ),
-          note: cleanNote,
-          notes: cleanNote,
+          note: cleanNote || undefined,
+          notes: cleanNote || undefined,
           staffNote:
             cleanNote ||
             prefsParts.join(' · ') ||
-            (isPreorderMode ? `${fulfillmentLabel} pre-order.` : 'Zero-deposit direct booking.'),
+            (isPreorderMode ? `${fulfillmentLabel} pre-order.` : serviceBalanceNote),
           unreadForStaff: true,
           messages: cleanNote ? [{ sender: 'guest', text: cleanNote, time: 'Just now' }] : [],
           createdAt: new Date().toISOString(),
@@ -895,7 +971,7 @@ export function FourBlockBookingForm({
       setFormError(
         isPreorderOnly
           ? `We couldn't save your pre-order yet (${errMsg}). Your details are still filled in below — please retry or message us on WhatsApp.`
-          : `Could not complete your submission (${errMsg}). Please retry or message us on WhatsApp.`
+          : `We couldn't save your booking yet (${errMsg}). Your details are still filled in below — please retry or message us on WhatsApp.`
       );
     } finally {
       setSubmitting(false);
@@ -910,6 +986,7 @@ export function FourBlockBookingForm({
     setGuestNote('');
     setInquiryMessage('');
     setInquiryDestination('');
+    setInquiryRefCode('');
     setDetailsExpanded(false);
   };
 
@@ -973,8 +1050,20 @@ export function FourBlockBookingForm({
               <span>
                 {isPreorderReceipt
                   ? isInquiryReceipt
-                    ? 'Inquiry Saved • Status: New'
-                    : 'Pre-Order Saved • Status: New'
+                    ? lang === 'vi'
+                      ? 'Đã Lưu Yêu Cầu Báo Giá • Trạng thái: Mới'
+                      : lang === 'ko'
+                        ? '문의 접수 완료 • 상태: 신규'
+                        : lang === 'ja'
+                          ? 'お問い合わせ受付完了 • ステータス: 新規'
+                          : 'Inquiry Saved • Status: New'
+                    : lang === 'vi'
+                      ? 'Đã Lưu Đơn Đặt Trước • Trạng thái: Mới'
+                      : lang === 'ko'
+                        ? '사전 주문 저장 완료 • 상태: 신규'
+                        : lang === 'ja'
+                          ? '先行予約を保存しました • ステータス: 新規'
+                          : 'Pre-Order Saved • Status: New'
                   : t.booking.receiptTitle}
               </span>
             </div>
@@ -983,7 +1072,15 @@ export function FourBlockBookingForm({
             </h3>
           </div>
           <span className="px-2.5 py-1 rounded bg-sunburst/45 text-espresso text-xs font-bold shrink-0 capitalize">
-            {confirmedReceipt.status === 'new' ? 'New' : confirmedReceipt.status}
+            {confirmedReceipt.status === 'new'
+              ? lang === 'vi'
+                ? 'Mới'
+                : lang === 'ko'
+                  ? '신규'
+                  : lang === 'ja'
+                    ? '新規'
+                    : 'New'
+              : confirmedReceipt.status}
           </span>
         </div>
 
@@ -998,7 +1095,21 @@ export function FourBlockBookingForm({
             <>
               <div>
                 <div className="text-[10px] font-bold uppercase tracking-wider text-champagne">
-                  {isInquiryReceipt ? 'Inquiry Scope & Item(s)' : 'Product(s) & Qty'}
+                  {isInquiryReceipt
+                    ? lang === 'vi'
+                      ? 'Nội dung yêu cầu & Sản phẩm'
+                      : lang === 'ko'
+                        ? '문의 범위 및 상품'
+                        : lang === 'ja'
+                          ? 'お問い合わせ内容・対象商品'
+                          : 'Inquiry Scope & Item(s)'
+                    : lang === 'vi'
+                      ? 'Sản phẩm & Số lượng'
+                      : lang === 'ko'
+                        ? '상품 및 수량'
+                        : lang === 'ja'
+                          ? '商品・数量'
+                          : 'Product(s) & Qty'}
                 </div>
                 {confirmedReceipt.items && confirmedReceipt.items.length > 0 ? (
                   <ul className="mt-1 space-y-1">
@@ -1032,14 +1143,30 @@ export function FourBlockBookingForm({
 
               {receiptFulfillmentDisplay && (
                 <div className="flex flex-wrap justify-between gap-1 border-t border-champagne/20 pt-2">
-                  <span className="text-slate">Fulfillment Method:</span>
+                  <span className="text-slate">
+                    {lang === 'vi'
+                      ? 'Hình thức nhận hàng:'
+                      : lang === 'ko'
+                        ? '수령 / 배송 방식:'
+                        : lang === 'ja'
+                          ? '受取・配送方法:'
+                          : 'Fulfillment Method:'}
+                  </span>
                   <strong className="text-espresso">{receiptFulfillmentDisplay}</strong>
                 </div>
               )}
 
               {receiptAddressDisplay && confirmedReceipt.fulfillmentMethod !== 'pickup' && (
                 <div className="flex flex-wrap justify-between gap-1">
-                  <span className="text-slate">Delivery / Shipping Address:</span>
+                  <span className="text-slate">
+                    {lang === 'vi'
+                      ? 'Địa chỉ giao / vận chuyển:'
+                      : lang === 'ko'
+                        ? '배송지 주소:'
+                        : lang === 'ja'
+                          ? '配送先住所:'
+                          : 'Delivery / Shipping Address:'}
+                  </span>
                   <strong className="text-espresso text-right break-words max-w-[240px]">
                     {receiptAddressDisplay}
                   </strong>
@@ -1048,7 +1175,15 @@ export function FourBlockBookingForm({
 
               {!isInquiryReceipt && (
                 <div className="flex flex-wrap justify-between gap-1">
-                  <span className="text-slate">Preferred Date & 24h Time:</span>
+                  <span className="text-slate">
+                    {lang === 'vi'
+                      ? 'Ngày & Giờ 24h mong muốn:'
+                      : lang === 'ko'
+                        ? '희망 날짜 및 시간 (24h):'
+                        : lang === 'ja'
+                          ? 'ご希望日・時間 (24h):'
+                          : 'Preferred Date & 24h Time:'}
+                  </span>
                   <strong className="text-espresso tabular-nums">
                     {confirmedReceipt.date && confirmedReceipt.time
                       ? `${confirmedReceipt.date} · ${confirmedReceipt.time} (GMT+7)`
@@ -1060,33 +1195,78 @@ export function FourBlockBookingForm({
               <div className="border-t border-champagne/20 pt-2 space-y-1">
                 <div className="flex flex-wrap items-baseline justify-between gap-1">
                   <span className="text-slate">
-                    Estimated Subtotal (excl. VAT, shipping &amp; arising fees):
+                    {lang === 'vi'
+                      ? 'Tạm tính (chưa gồm VAT, phí giao hàng & phát sinh):'
+                      : lang === 'ko'
+                        ? '예상 소계 (부가세·배송비·추가 비용 제외):'
+                        : lang === 'ja'
+                          ? 'お見積り小計（VAT・送料・諸費用別）:'
+                          : 'Estimated Subtotal (excl. VAT, shipping & arising fees):'}
                   </span>
                   <strong className="text-sm text-espresso tabular-nums">
                     {confirmedReceipt.totalAmount || confirmedReceipt.total}
                   </strong>
                 </div>
                 <div className="flex flex-wrap justify-between gap-1">
-                  <span className="text-slate">Balance Note:</span>
+                  <span className="text-slate">
+                    {lang === 'vi'
+                      ? 'Ghi chú thanh toán:'
+                      : lang === 'ko'
+                        ? '결제 안내:'
+                        : lang === 'ja'
+                          ? 'お支払い条件:'
+                          : 'Balance Note:'}
+                  </span>
                   <strong className="text-espresso">
-                    {confirmedReceipt.balanceNote || 'COD / Pay upon confirmation'}
+                    {confirmedReceipt.balanceNote ||
+                      (lang === 'vi'
+                        ? 'COD / Thanh toán khi xác nhận'
+                        : lang === 'ko'
+                          ? '수령 시 결제(COD) / 확정 후 결제'
+                          : lang === 'ja'
+                            ? '代金引換 (COD) / 確定時お支払い'
+                            : 'COD / Pay upon confirmation')}
                   </strong>
                 </div>
               </div>
 
               <div className="border-t border-champagne/20 pt-2 space-y-1">
                 <div className="flex flex-wrap justify-between gap-1">
-                  <span className="text-slate">Buyer:</span>
+                  <span className="text-slate">
+                    {lang === 'vi'
+                      ? 'Người đặt:'
+                      : lang === 'ko'
+                        ? '주문자:'
+                        : lang === 'ja'
+                          ? 'ご注文者:'
+                          : 'Buyer:'}
+                  </span>
                   <strong className="text-espresso">{confirmedReceipt.guestName}</strong>
                 </div>
                 <div className="flex flex-wrap justify-between gap-1">
-                  <span className="text-slate">Phone / WhatsApp:</span>
+                  <span className="text-slate">
+                    {lang === 'vi'
+                      ? 'Điện thoại / WhatsApp:'
+                      : lang === 'ko'
+                        ? '전화 / WhatsApp:'
+                        : lang === 'ja'
+                          ? '電話 / WhatsApp:'
+                          : 'Phone / WhatsApp:'}
+                  </span>
                   <strong className="text-espresso tabular-nums">
                     {confirmedReceipt.phone || confirmedReceipt.contact}
                   </strong>
                 </div>
                 <div className="flex flex-wrap justify-between gap-1">
-                  <span className="text-slate">Preferred Reconfirmation:</span>
+                  <span className="text-slate">
+                    {lang === 'vi'
+                      ? 'Kênh xác nhận ưu tiên:'
+                      : lang === 'ko'
+                        ? '선호 확인 채널:'
+                        : lang === 'ja'
+                          ? '希望確認チャネル:'
+                          : 'Preferred Reconfirmation:'}
+                  </span>
                   <strong className="text-espresso">
                     {getLocalizedReconfirmLabel(
                       confirmedReceipt.contactMethod || confirmedReceipt.reconfirmChannel,
@@ -1104,41 +1284,189 @@ export function FourBlockBookingForm({
                 )}
                 {receiptNoteDisplay && (
                   <div className="pt-1 text-slate break-words">
-                    <span className="font-semibold text-espresso">Note:</span> {receiptNoteDisplay}
+                    <span className="font-semibold text-espresso">
+                      {lang === 'vi'
+                        ? 'Ghi chú:'
+                        : lang === 'ko'
+                          ? '메모:'
+                          : lang === 'ja'
+                            ? 'メモ:'
+                            : 'Note:'}
+                    </span>{' '}
+                    {receiptNoteDisplay}
                   </div>
                 )}
               </div>
             </>
           ) : (
             <>
-              <p className="text-slate">
-                {t.booking.receiptSubtitle}{' '}
-                <strong className="text-espresso">
-                  {getLocalizedReconfirmLabel(confirmedReceipt.reconfirmChannel, t)}
-                </strong>
-                .
-              </p>
-              <div className="font-bold text-sm text-espresso break-words">
-                {confirmedReceipt.item}
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-champagne">
+                  {isInquiryReceipt
+                    ? lang === 'vi'
+                      ? 'Nội dung yêu cầu / Tư vấn'
+                      : lang === 'ko'
+                        ? '문의 및 요청 내역'
+                        : lang === 'ja'
+                          ? 'お問い合わせ内容'
+                          : 'Inquiry Scope & Service(s)'
+                    : lang === 'vi'
+                      ? 'Liệu trình / Dịch vụ đã chọn'
+                      : lang === 'ko'
+                        ? '선택한 트리트먼트 / 서비스'
+                        : lang === 'ja'
+                          ? '選択したトリートメント・サービス'
+                          : 'Selected Service(s)'}
+                </div>
+                {confirmedReceipt.items && confirmedReceipt.items.length > 0 ? (
+                  <ul className="mt-1 space-y-1">
+                    {confirmedReceipt.items.map((it, idx) => (
+                      <li
+                        key={`${it.id}-${it.variantLabel}-${idx}`}
+                        className="flex items-start justify-between gap-2 text-espresso font-semibold"
+                      >
+                        <span className="min-w-0 break-words">
+                          <span className="font-mono text-[11px] text-champagne mr-1">
+                            [{it.refCode}]
+                          </span>
+                          {it.name}
+                          {it.variantLabel && it.variantLabel !== 'Standard'
+                            ? ` · ${it.variantLabel}`
+                            : ''}{' '}
+                          × {it.quantity}
+                        </span>
+                        <span className="tabular-nums shrink-0">
+                          {formatCatalogPrice(it.lineTotal, getCurrencyForCartItem(it), t.common.freeInquiry)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="font-bold text-sm text-espresso break-words mt-0.5">
+                    {confirmedReceipt.servicesSummary || confirmedReceipt.item}
+                  </div>
+                )}
               </div>
-              {confirmedReceipt.options && (
-                <div className="text-slate break-words">{confirmedReceipt.options}</div>
-              )}
-              <div className="text-espresso font-medium">
-                {t.booking.receiptScheduleLabel}: <strong>{confirmedReceipt.datetime}</strong>
-              </div>
-              {confirmedReceipt.guestEmail && (
-                <div className="text-slate break-all">
-                  {t.booking.emailLabel}:{' '}
-                  <strong className="text-espresso">{confirmedReceipt.guestEmail}</strong>
+
+              {!isInquiryReceipt && (
+                <div className="flex flex-wrap justify-between gap-1 border-t border-champagne/20 pt-2">
+                  <span className="text-slate">{t.booking.receiptScheduleLabel}:</span>
+                  <strong className="text-espresso tabular-nums">
+                    {confirmedReceipt.date && confirmedReceipt.time
+                      ? `${confirmedReceipt.date} · ${confirmedReceipt.time} (GMT+7)`
+                      : confirmedReceipt.datetime}
+                  </strong>
                 </div>
               )}
-              {confirmedReceipt.address && (
-                <div className="text-slate break-words">{confirmedReceipt.address}</div>
+
+              {confirmedReceipt.guestCount && confirmedReceipt.guestCount > 0 && (
+                <div className="flex flex-wrap justify-between gap-1">
+                  <span className="text-slate">{t.booking.guestCountLabel}:</span>
+                  <strong className="text-espresso tabular-nums">
+                    {confirmedReceipt.guestCount === 6 ? '6+' : confirmedReceipt.guestCount}{' '}
+                    {t.formOptions.guestsWord}
+                  </strong>
+                </div>
               )}
-              <div className="pt-1 text-sm font-bold text-espresso tabular-nums">
-                {t.booking.estimatedTotal}: {confirmedReceipt.total} ·{' '}
-                <span className="text-slate font-normal text-xs">{rulesCopy.depositShortBadge}</span>
+
+              {confirmedReceipt.durationMins && confirmedReceipt.durationMins > 0 && (
+                <div className="flex flex-wrap justify-between gap-1">
+                  <span className="text-slate">
+                    {lang === 'vi'
+                      ? 'Thời lượng ước tính:'
+                      : lang === 'ko'
+                        ? '예상 소요 시간:'
+                        : lang === 'ja'
+                          ? '所要時間の目安:'
+                          : 'Estimated Duration:'}
+                  </span>
+                  <strong className="text-espresso tabular-nums">
+                    {confirmedReceipt.durationMins} {t.common.minShort}
+                  </strong>
+                </div>
+              )}
+
+              {confirmedReceipt.preferences && (
+                <div className="flex flex-wrap justify-between gap-1">
+                  <span className="text-slate">
+                    {lang === 'vi'
+                      ? 'Sở thích & Ghi chú:'
+                      : lang === 'ko'
+                        ? '선호 옵션:'
+                        : lang === 'ja'
+                          ? 'ご希望:'
+                          : 'Preferences:'}
+                  </span>
+                  <strong className="text-espresso text-right break-words max-w-[240px]">
+                    {confirmedReceipt.preferences}
+                  </strong>
+                </div>
+              )}
+
+              <div className="border-t border-champagne/20 pt-2 space-y-1">
+                <div className="flex flex-wrap items-baseline justify-between gap-1">
+                  <span className="text-slate">{t.booking.estimatedTotal}:</span>
+                  <strong className="text-sm text-espresso tabular-nums">
+                    {confirmedReceipt.totalAmount || confirmedReceipt.total}
+                  </strong>
+                </div>
+                <div className="flex flex-wrap justify-between gap-1">
+                  <span className="text-slate">
+                    {lang === 'vi'
+                      ? 'Thanh toán / Cọc:'
+                      : lang === 'ko'
+                        ? '결제 / 보증금 안내:'
+                        : lang === 'ja'
+                          ? 'お支払い・デポジット:'
+                          : 'Payment Policy:'}
+                  </span>
+                  <strong className="text-espresso text-right">
+                    {confirmedReceipt.balanceNote || rulesCopy.depositShortBadge}
+                  </strong>
+                </div>
+              </div>
+
+              <div className="border-t border-champagne/20 pt-2 space-y-1">
+                <div className="flex flex-wrap justify-between gap-1">
+                  <span className="text-slate">
+                    {lang === 'vi'
+                      ? 'Khách hàng:'
+                      : lang === 'ko'
+                        ? '예약자:'
+                        : lang === 'ja'
+                          ? 'お客様:'
+                          : 'Guest:'}
+                  </span>
+                  <strong className="text-espresso">{confirmedReceipt.guestName}</strong>
+                </div>
+                <div className="flex flex-wrap justify-between gap-1">
+                  <span className="text-slate">WhatsApp / Phone:</span>
+                  <strong className="text-espresso tabular-nums">
+                    {confirmedReceipt.phone || confirmedReceipt.contact}
+                  </strong>
+                </div>
+                <div className="flex flex-wrap justify-between gap-1">
+                  <span className="text-slate">{t.booking.reconfirmLabel}:</span>
+                  <strong className="text-espresso">
+                    {getLocalizedReconfirmLabel(
+                      confirmedReceipt.contactMethod || confirmedReceipt.reconfirmChannel,
+                      t
+                    )}
+                  </strong>
+                </div>
+                {(confirmedReceipt.email || confirmedReceipt.guestEmail) && (
+                  <div className="flex flex-wrap justify-between gap-1">
+                    <span className="text-slate">{t.booking.emailLabel}:</span>
+                    <strong className="text-espresso break-all">
+                      {confirmedReceipt.email || confirmedReceipt.guestEmail}
+                    </strong>
+                  </div>
+                )}
+                {receiptNoteDisplay && receiptNoteDisplay !== confirmedReceipt.preferences && (
+                  <div className="pt-1 text-slate break-words">
+                    <span className="font-semibold text-espresso">Note:</span> {receiptNoteDisplay}
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -1163,18 +1491,18 @@ export function FourBlockBookingForm({
                   {isPreorderReceipt
                     ? 'Pre-Order Tracking QR & Review Link'
                     : lang === 'vi'
-                      ? 'Mã QR Xác Thực & Đánh Giá'
+                      ? 'Mã QR Check-In, Tra Cứu & Đánh Giá'
                       : lang === 'ko'
-                        ? '체크인 & 리뷰 인증 QR'
+                        ? '체크인·조회 & 리뷰 인증 QR'
                         : lang === 'ja'
-                          ? '受付・レビュー認証QR'
-                          : 'Check-In & Review QR'}
+                          ? '受付・照会・レビュー認証QR'
+                          : 'Check-In, Tracking & Review QR'}
                 </span>
               </div>
               <div className="space-y-1 text-[11px] text-slate break-all">
                 <div>
                   <span className="font-semibold text-espresso">
-                    {isPreorderReceipt ? 'Track Pre-Order:' : 'Track:'}
+                    {isPreorderReceipt ? 'Track Pre-Order:' : 'Track Booking:'}
                   </span>{' '}
                   <a href={trackQrUrl} className="underline hover:text-espresso">
                     {trackQrUrl}
@@ -1189,12 +1517,15 @@ export function FourBlockBookingForm({
               </div>
             </div>
           </div>
-          {isPreorderReceipt && (
-            <p className="text-[11px] text-slate leading-snug border-t border-champagne/20 pt-2">
-              For privacy, tracking requires your HVS code plus the last 4 digits of your phone
-              number.
-            </p>
-          )}
+          <p className="text-[11px] text-slate leading-snug border-t border-champagne/20 pt-2">
+            {lang === 'vi'
+              ? 'Để bảo mật, tra cứu cần mã HVS cùng 4 số cuối điện thoại của bạn.'
+              : lang === 'ko'
+                ? '개인정보 보호를 위해 조회 시 HVS 코드와 전화번호 뒤 4자리가 필요합니다.'
+                : lang === 'ja'
+                  ? 'プライバシー保護のため、照会にはHVSコードと電話番号の下4桁が必要です。'
+                  : 'For privacy, tracking requires your HVS code plus the last 4 digits of your phone number.'}
+          </p>
         </div>
 
         {/* 1-Tap Action Buttons */}
@@ -1213,7 +1544,15 @@ export function FourBlockBookingForm({
               <>
                 <Copy className="w-3.5 h-3.5 text-champagne shrink-0" />
                 <span className="truncate">
-                  {isPreorderReceipt ? 'Copy Pre-Order Summary' : t.booking.receiptRefLabel}
+                  {isPreorderReceipt
+                    ? 'Copy Pre-Order Summary'
+                    : lang === 'vi'
+                      ? 'Sao chép tóm tắt lịch hẹn'
+                      : lang === 'ko'
+                        ? '예약 요약 복사'
+                        : lang === 'ja'
+                          ? '予約内容をコピー'
+                          : 'Copy Booking Summary'}
                 </span>
               </>
             )}
@@ -1227,7 +1566,11 @@ export function FourBlockBookingForm({
           >
             <MessageCircle className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">
-              {isPreorderReceipt ? 'Confirm via WhatsApp Text' : t.booking.channelWaText}
+              {isPreorderReceipt
+                ? 'Confirm via WhatsApp Text'
+                : lang === 'en'
+                  ? 'Confirm via WhatsApp Text'
+                  : t.booking.channelWaText}
             </span>
           </a>
 
@@ -1463,6 +1806,95 @@ export function FourBlockBookingForm({
             </ol>
           </div>
         )}
+
+        {/* Compact 3-Step "How Direct Booking Works" Guide inside #booking-panel for Service-Only brands */}
+        {isServiceOnly && activeMode !== 'inquiry' && (
+          <div className="rounded-xl bg-cream/75 border border-champagne/35 p-3 space-y-2">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-champagne">
+              {lang === 'vi'
+                ? 'Đặt lịch trực tiếp trong 3 bước'
+                : lang === 'ko'
+                  ? '3단계 간편 직접 예약'
+                  : lang === 'ja'
+                    ? '3ステップでかんたん直接予約'
+                    : 'How Direct Booking Works'}
+            </div>
+            <ol className="grid grid-cols-1 gap-1.5 text-[11px] text-espresso">
+              <li className="flex items-start gap-2">
+                <span className="w-4 h-4 rounded-full bg-sunburst text-espresso font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                  1
+                </span>
+                <span className="leading-snug">
+                  {lang === 'vi' ? (
+                    <>
+                      <strong>Chọn liệu trình &amp; thời lượng</strong> từ danh mục hoặc ô chọn bên dưới.
+                    </>
+                  ) : lang === 'ko' ? (
+                    <>
+                      <strong>트리트먼트와 소요 시간</strong>을 메뉴나 아래 목록에서 선택하세요.
+                    </>
+                  ) : lang === 'ja' ? (
+                    <>
+                      <strong>トリートメントと時間</strong>をメニューまたは下の選択欄から選びます。
+                    </>
+                  ) : (
+                    <>
+                      <strong>Pick treatments &amp; duration</strong> from the menu or dropdown below.
+                    </>
+                  )}
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="w-4 h-4 rounded-full bg-sunburst text-espresso font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                  2
+                </span>
+                <span className="leading-snug">
+                  {lang === 'vi' ? (
+                    <>
+                      <strong>Chọn số khách, khung giờ 24h</strong> &amp; kênh xác nhận WhatsApp / Điện thoại.
+                    </>
+                  ) : lang === 'ko' ? (
+                    <>
+                      <strong>인원, 24시간 방문 슬롯</strong> 및 WhatsApp/전화 확인 채널을 고르세요.
+                    </>
+                  ) : lang === 'ja' ? (
+                    <>
+                      <strong>人数・24時間枠</strong>とWhatsAppまたは電話の確認方法を選択します。
+                    </>
+                  ) : (
+                    <>
+                      <strong>Choose guests, 24h arrival slot</strong> &amp; WhatsApp or Phone reconfirmation.
+                    </>
+                  )}
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="w-4 h-4 rounded-full bg-sunburst text-espresso font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                  3
+                </span>
+                <span className="leading-snug">
+                  {lang === 'vi' ? (
+                    <>
+                      <strong>Nhận mã HVS &amp; QR tức thì</strong> — {rulesCopy.depositShortBadge}.
+                    </>
+                  ) : lang === 'ko' ? (
+                    <>
+                      <strong>즉시 HVS 코드 &amp; QR 발급</strong> — {rulesCopy.depositShortBadge}.
+                    </>
+                  ) : lang === 'ja' ? (
+                    <>
+                      <strong>HVSコード＆QRを即時発行</strong> — {rulesCopy.depositShortBadge}。
+                    </>
+                  ) : (
+                    <>
+                      <strong>Get instant HVS code &amp; QR</strong> — {rulesCopy.depositShortBadge}.
+                    </>
+                  )}
+                </span>
+              </li>
+            </ol>
+          </div>
+        )}
       </div>
 
       {/* BLOCK 2: Multi-Item Cart + Fulfillment + 24h Date/Time Picker OR Inquiry */}
@@ -1476,7 +1908,9 @@ export function FourBlockBookingForm({
                 {cartItems.reduce((s, i) => s + i.quantity, 0)})
               </span>
               <span className="text-[11px] font-semibold text-champagne tabular-nums">
-                {cartTotals.displayLabel}
+                {!isPreorderFlow && cartTotals.totalDurationMins > 0
+                  ? `${cartTotals.totalDurationMins} ${t.common.minShort} · ${cartTotals.displayLabel}`
+                  : cartTotals.displayLabel}
               </span>
             </div>
 
@@ -1775,6 +2209,59 @@ export function FourBlockBookingForm({
                   </button>
                 ))}
               </div>
+              {supportsInquiry && (
+                <div className="rounded-xl bg-cream/65 border border-champagne/30 px-3 py-2 text-[11px] text-slate leading-relaxed">
+                  {lang === 'vi' ? (
+                    <>
+                      Đặt cho nhóm đông, phòng riêng hoặc cần tư vấn nhanh?{' '}
+                      <button
+                        type="button"
+                        onClick={() => onChangeMode('inquiry')}
+                        className="font-bold text-champagne underline hover:text-espresso"
+                      >
+                        Chuyển sang Gọi lại / Hỏi nhóm
+                      </button>
+                      .
+                    </>
+                  ) : lang === 'ko' ? (
+                    <>
+                      단체 예약, 프라이빗 룸 또는 맞춤 상담이 필요하신가요?{' '}
+                      <button
+                        type="button"
+                        onClick={() => onChangeMode('inquiry')}
+                        className="font-bold text-champagne underline hover:text-espresso"
+                      >
+                        빠른 콜백 / 단체 문의로 전환
+                      </button>
+                      .
+                    </>
+                  ) : lang === 'ja' ? (
+                    <>
+                      団体予約・個室・事前相談をご希望ですか？{' '}
+                      <button
+                        type="button"
+                        onClick={() => onChangeMode('inquiry')}
+                        className="font-bold text-champagne underline hover:text-espresso"
+                      >
+                        折返し・団体相談へ切替
+                      </button>
+                      。
+                    </>
+                  ) : (
+                    <>
+                      Planning a large group, private suite, or custom session?{' '}
+                      <button
+                        type="button"
+                        onClick={() => onChangeMode('inquiry')}
+                        className="font-bold text-champagne underline hover:text-espresso"
+                      >
+                        Switch to Callback / Group Inquiry
+                      </button>
+                      .
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1893,6 +2380,101 @@ export function FourBlockBookingForm({
                   </a>
                 )}
               </div>
+            </div>
+          )}
+
+          {isServiceOnly && (
+            <div className="rounded-xl bg-cream/75 border border-champagne/35 p-3 space-y-2 text-xs text-slate leading-relaxed">
+              <div className="font-bold text-espresso">
+                {lang === 'vi'
+                  ? 'Yêu Cầu Gọi Lại, Đặt Nhóm hoặc Tư Vấn Liệu Trình'
+                  : lang === 'ko'
+                    ? '빠른 콜백, 단체 예약 및 맞춤 트리트먼트 상담'
+                    : lang === 'ja'
+                      ? '折返し相談・団体予約・個室リクエスト'
+                      : 'Direct Callback, Group Booking & Custom Session Inquiry'}
+              </div>
+              <p>
+                {lang === 'vi'
+                  ? 'Cho chúng tôi biết số khách, liệu trình quan tâm hoặc giờ đến dự kiến. Lễ tân sẽ phản hồi nhanh qua WhatsApp hoặc điện thoại — không cần đặt cọc.'
+                  : lang === 'ko'
+                    ? '인원, 관심 트리트먼트 또는 희망 방문 시간을 남겨주시면 프런트에서 WhatsApp 또는 전화로 빠르게 회신해 드립니다.'
+                    : lang === 'ja'
+                      ? '人数・ご希望メニュー・来店予定時間をお知らせください。受付よりWhatsAppまたはお電話で迅速にご案内いたします。'
+                      : 'Share your party size, preferred treatment(s), or special timing (late-night arrival, private room, or 5+ guests). Our front desk will reply promptly via WhatsApp or phone.'}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <a
+                  href={buildWhatsAppReconfirmUrl(
+                    brandDoc.businessInfo.whatsapp || brandDoc.businessInfo.phone || '',
+                    `Hi ${brandDoc.businessName}! I have a quick booking or group inquiry.`
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sunburst text-espresso font-bold text-[11px]"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>{t.common.directWhatsapp}</span>
+                </a>
+                <a
+                  href={buildTelUrl(brandDoc.businessInfo.phone || brandDoc.businessInfo.whatsapp)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-champagne/50 text-espresso font-bold text-[11px] hover:border-champagne"
+                >
+                  <Phone className="w-3 h-3 text-champagne" />
+                  <span>{brandDoc.businessInfo.phone || brandDoc.businessInfo.whatsapp}</span>
+                </a>
+              </div>
+            </div>
+          )}
+
+          {isServiceOnly && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-espresso inline-flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-champagne" />
+                  <span>{t.booking.guestCountLabel}</span>
+                </span>
+                <span className="text-[11px] text-slate">
+                  {guestCount === 6 ? '6+' : guestCount} {t.formOptions.guestsWord}
+                </span>
+              </div>
+              <div className="grid grid-cols-6 gap-1.5">
+                {[1, 2, 3, 4, 5, 6].map((cnt) => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    onClick={() => setGuestCount(cnt)}
+                    className={`min-h-[36px] rounded-xl border text-xs font-bold tabular-nums transition ${
+                      guestCount === cnt
+                        ? 'bg-sunburst border-champagne text-espresso shadow-xs'
+                        : 'bg-cream border-champagne/35 text-espresso hover:border-champagne'
+                    }`}
+                  >
+                    {cnt === 6 ? '6+' : cnt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {isServiceOnly && activeServices.length > 0 && (
+            <div className="min-w-0">
+              <label className="block text-xs font-bold text-espresso mb-1">
+                {lang === 'vi'
+                  ? 'Mã dịch vụ quan tâm (Không bắt buộc)'
+                  : lang === 'ko'
+                    ? '관심 서비스 코드 (선택)'
+                    : lang === 'ja'
+                      ? 'ご希望サービスコード（任意）'
+                      : 'Service Ref Code(s) (Optional)'}
+              </label>
+              <input
+                type="text"
+                value={inquiryRefCode}
+                onChange={(e) => setInquiryRefCode(e.target.value)}
+                placeholder={`e.g. ${activeServices[0]?.refCode || 'SRV-01'}`}
+                className="w-full min-w-0 max-w-full box-border min-h-[44px] px-3.5 rounded-xl bg-cream border border-champagne/45 text-[16px] font-mono text-espresso focus:outline-none focus:border-champagne"
+              />
             </div>
           )}
 
@@ -2035,8 +2617,9 @@ export function FourBlockBookingForm({
           </div>
         </div>
 
-        {/* Email Field directly visible ONLY when NOT Service-Only Inquiry AND NOT Pre-Order main mode (Pre-Order puts optional Email inside collapsed toggle) */}
+        {/* Email Field directly visible ONLY when required or on hybrid stores (Pre-Order & Service-Only booking tuck optional Email cleanly inside the collapsed preferences drawer) */}
         {!(isServiceOnly && activeMode === 'inquiry') &&
+          !(isServiceOnly && activeMode === 'booking' && !isEmailRequired) &&
           !(isPreorderOnly && activeMode !== 'inquiry') && (
             <div className="min-w-0">
               <label htmlFor="guest-email-input" className="block text-xs font-bold text-espresso mb-1">
@@ -2093,7 +2676,7 @@ export function FourBlockBookingForm({
           </div>
         </div>
 
-        {/* Collapsed Optional Notes (Pre-Order: Email + Packaging/Delivery Notes; Service: Preferences) */}
+        {/* Collapsed Optional Notes (Pre-Order: Email + Packaging/Delivery Notes; Service: Email + Preferences + Notes) */}
         {!(isServiceOnly && activeMode === 'inquiry') &&
           !(isPreorderOnly && activeMode === 'inquiry') && (
             <div className="border border-champagne/25 rounded-xl bg-cream/40">
@@ -2120,17 +2703,17 @@ export function FourBlockBookingForm({
 
               {detailsExpanded && (
                 <div className="px-3.5 pb-3.5 space-y-2.5 border-t border-champagne/20 pt-2.5">
-                  {isPreorderOnly && (
+                  {(isPreorderOnly || (isServiceOnly && activeMode === 'booking' && !isEmailRequired)) && (
                     <div className="min-w-0">
                       <label
-                        htmlFor="preorder-optional-email-input"
+                        htmlFor="collapsed-optional-email-input"
                         className="block text-xs font-bold text-espresso mb-1"
                       >
                         {t.booking.emailLabel}{' '}
                         <span className="font-normal text-slate">({t.booking.emailOptionalHint})</span>
                       </label>
                       <input
-                        id="preorder-optional-email-input"
+                        id="collapsed-optional-email-input"
                         type="email"
                         inputMode="email"
                         autoComplete="email"
@@ -2288,6 +2871,12 @@ export function FourBlockBookingForm({
                 ? 'Estimated Subtotal (excl. VAT, shipping & arising fees)'
                 : t.booking.estimatedTotal}
             </span>
+            {!isPreorderFlow && activeMode !== 'inquiry' && cartTotals.totalDurationMins > 0 && (
+              <div className="text-[11px] text-champagne font-semibold tabular-nums">
+                {cartTotals.totalDurationMins} {t.common.minShort} ·{' '}
+                {guestCount === 6 ? '6+' : guestCount} {t.formOptions.guestsWord}
+              </div>
+            )}
           </div>
           <span className="text-lg font-bold text-espresso tabular-nums shrink-0">
             {activeMode === 'inquiry' ? t.common.freeInquiry : cartTotals.displayLabel}
@@ -2298,6 +2887,19 @@ export function FourBlockBookingForm({
           <p className="text-[11px] text-slate leading-relaxed">
             Zero upfront payment • COD / Pay upon confirmation • Subtotal excludes VAT, shipping
             &amp; arising fees if any.
+          </p>
+        )}
+
+        {isServiceOnly && activeMode !== 'inquiry' && (
+          <p className="text-[11px] text-slate leading-relaxed">
+            {rulesCopy.depositShortBadge} •{' '}
+            {lang === 'vi'
+              ? 'Nhận mã HVS tức thì — thanh toán trực tiếp tại quầy.'
+              : lang === 'ko'
+                ? '즉시 HVS 코드 발급 — 방문 후 현장에서 결제하세요.'
+                : lang === 'ja'
+                  ? 'HVSコードを即時発行 — 現地にてお支払いください。'
+                  : 'Instant HVS code & QR — pay directly on arrival.'}
           </p>
         )}
 

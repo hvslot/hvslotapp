@@ -4,7 +4,11 @@ import {
   reauthenticateWithPopup,
 } from 'firebase/auth';
 import { auth, formatFirebaseAuthError } from './firebaseClient';
-import type { BookingRecord } from '../types/hvslot';
+import type {
+  BookingRecord,
+  BrandCustomerProfile,
+  MemberFollowUpRecord,
+} from '../types/hvslot';
 
 import { GOOGLE_DRIVE_AND_SHEETS_SCOPES } from './googleWorkspaceAuth';
 
@@ -147,18 +151,22 @@ export function downloadMonthlyCsv(params: {
   bookings: BookingRecord[];
   monthToken: string;
 }): { ok: boolean; fileName: string; count: number; message?: string } {
-  const { brandSlug, bookings, monthToken } = params;
+  const { brandSlug, monthToken } = params;
+  const cleanSlug = (brandSlug || '').trim().toLowerCase();
+  const scopedBookings = cleanSlug
+    ? params.bookings.filter((b) => (b.brandSlug || '').trim().toLowerCase() === cleanSlug)
+    : params.bookings;
   const fileName = buildExportFileName(brandSlug, monthToken);
-  if (bookings.length === 0) {
+  if (scopedBookings.length === 0) {
     return {
       ok: false,
       fileName,
       count: 0,
-      message: 'No bookings match the selected filters and month.',
+      message: 'No records match the selected brand and filters.',
     };
   }
 
-  const csvContent = '\uFEFF' + buildBookingsCsv(bookings);
+  const csvContent = '\uFEFF' + buildBookingsCsv(scopedBookings);
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
@@ -173,8 +181,134 @@ export function downloadMonthlyCsv(params: {
   return {
     ok: true,
     fileName,
-    count: bookings.length,
+    count: scopedBookings.length,
   };
+}
+
+export function buildCustomersCsv(params: {
+  brandSlug: string;
+  customers: BrandCustomerProfile[];
+  followUps?: MemberFollowUpRecord[];
+  isPreorder?: boolean;
+}): string {
+  const cleanSlug = (params.brandSlug || '').trim().toLowerCase();
+  const followUpByContact = new Map<string, MemberFollowUpRecord>();
+  (params.followUps || [])
+    .filter((f) => !cleanSlug || (f.brandSlug || '').trim().toLowerCase() === cleanSlug)
+    .forEach((f) => {
+      const key = (f.memberContact || f.memberName || '').trim().toLowerCase();
+      if (key) followUpByContact.set(key, f);
+    });
+
+  const headers = params.isPreorder
+    ? [
+        'Brand Slug',
+        'Buyer Name',
+        'Phone / WhatsApp',
+        'Email',
+        'Total Orders',
+        'Total Spend (VND)',
+        'Last Source',
+        'Tags',
+        'Default Fulfillment',
+        'Shipping Address Note',
+        'Follow-Up Status',
+        'Next Follow-Up Date',
+        'Notes',
+      ]
+    : [
+        'Brand Slug',
+        'Guest Name',
+        'Phone / WhatsApp',
+        'Email',
+        'Total Visits',
+        'Total Spend (VND)',
+        'Last Source',
+        'Tags',
+        'Service Preferences',
+        'Follow-Up Status',
+        'Next Follow-Up Date',
+        'Notes',
+      ];
+
+  const scopedCustomers = params.customers.filter(
+    (c) => !cleanSlug || (c.brandSlug || '').trim().toLowerCase() === cleanSlug
+  );
+
+  const rows = scopedCustomers.map((c) => {
+    const f = followUpByContact.get((c.phone || c.fullName || '').trim().toLowerCase());
+    const tags = Array.from(new Set([...(c.tags || []), ...(f?.tags || [])])).join(' | ');
+    if (params.isPreorder) {
+      return [
+        c.brandSlug,
+        c.fullName,
+        c.phone,
+        c.email || f?.memberEmail || '',
+        c.totalBookingsCount || 0,
+        c.totalEstimatedSpend || 0,
+        c.lastSource || 'Direct Web',
+        tags,
+        c.defaultFulfillment || f?.defaultFulfillment || '',
+        c.shippingAddressNote || f?.shippingAddressNote || '',
+        f?.followUpStatus || 'New',
+        f?.nextFollowUpDate || '',
+        f?.followUpNote || c.preferencesNote || '',
+      ];
+    }
+    return [
+      c.brandSlug,
+      c.fullName,
+      c.phone,
+      c.email || f?.memberEmail || '',
+      c.totalBookingsCount || 0,
+      c.totalEstimatedSpend || 0,
+      c.lastSource || 'Direct Web',
+      tags,
+      c.preferencesNote || f?.preferencesNote || '',
+      f?.followUpStatus || 'New',
+      f?.nextFollowUpDate || '',
+      f?.followUpNote || '',
+    ];
+  });
+
+  return [headers, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
+}
+
+export function downloadCustomersCsv(params: {
+  brandSlug: string;
+  customers: BrandCustomerProfile[];
+  followUps?: MemberFollowUpRecord[];
+  isPreorder?: boolean;
+}): { ok: boolean; fileName: string; count: number; message?: string } {
+  const cleanBrand = (params.brandSlug || 'brand')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const scoped = params.customers.filter(
+    (c) => !cleanBrand || (c.brandSlug || '').trim().toLowerCase() === cleanBrand
+  );
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  const fileName = `hvslot-${cleanBrand}-${params.isPreorder ? 'buyers' : 'guests'}-${dateStamp}.csv`;
+  if (scoped.length === 0) {
+    return {
+      ok: false,
+      fileName,
+      count: 0,
+      message: `No ${params.isPreorder ? 'buyers' : 'guests'} found for ${cleanBrand} yet.`,
+    };
+  }
+  const csvContent = '\uFEFF' + buildCustomersCsv({ ...params, customers: scoped });
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = fileName;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return { ok: true, fileName, count: scoped.length };
 }
 
 async function acquireDriveAccessToken(forceRefresh = false): Promise<string> {

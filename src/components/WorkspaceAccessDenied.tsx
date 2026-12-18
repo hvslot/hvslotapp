@@ -1,93 +1,105 @@
-import { ArrowRight, LogOut, ShieldAlert } from 'lucide-react';
-import { buildPrivateWorkspaceUrl } from '../services/hvslotStore';
-import type { BusinessProfile } from '../types/hvslot';
+import { ArrowRight, Lock, LogOut, ShieldAlert } from 'lucide-react';
 
 interface WorkspaceAccessDeniedProps {
-  routeSlug: string;
-  signedInBusiness?: BusinessProfile | null;
-  signedInLabel?: string;
-  accessibleBrands?: { brand: string; businessName: string }[];
-  onGoToOwnWorkspace: (brandSlug: string) => void;
+  requestedSlug: string;
+  signedInEmail?: string;
+  assignedBrandSlug?: string;
+  assignedBrandName?: string;
+  onGoToOwnWorkspace?: () => void;
   onSignOut: () => void;
 }
 
 export function WorkspaceAccessDenied({
-  routeSlug,
-  signedInBusiness,
-  signedInLabel,
-  accessibleBrands = [],
+  requestedSlug,
+  signedInEmail,
+  assignedBrandSlug,
+  assignedBrandName,
   onGoToOwnWorkspace,
   onSignOut,
 }: WorkspaceAccessDeniedProps) {
-  const brandTargets =
-    accessibleBrands.length > 0
-      ? accessibleBrands
-      : signedInBusiness
-        ? [{ brand: signedInBusiness.brand, businessName: signedInBusiness.businessName }]
-        : [];
+  const isAdminRoute = requestedSlug === 'admin';
 
   return (
-    <main className="flex-1 w-full max-w-xl mx-auto px-4 sm:px-6 pt-10 pb-14">
-      <div className="bg-white rounded-3xl border-2 border-espresso/85 p-6 sm:p-7 space-y-5">
-        <div className="flex items-start gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-espresso text-sunburst flex items-center justify-center shrink-0">
-            <ShieldAlert className="w-6 h-6" />
+    <div className="min-h-[100dvh] bg-cream text-espresso flex flex-col">
+      <header className="h-14 bg-white border-b border-champagne/30 px-4 sm:px-6 flex items-center justify-between">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-espresso text-sunburst flex items-center justify-center shrink-0">
+            <Lock className="w-4 h-4" />
           </div>
-          <div className="space-y-1">
-            <div className="text-xs font-mono font-bold text-champagne">
-              {buildPrivateWorkspaceUrl(routeSlug)}
+          <span className="text-sm font-bold text-espresso truncate">
+            HVSlot{' '}
+            <span className="text-xs font-mono text-champagne ml-1">
+              app.hvslot.com/{requestedSlug}
+            </span>
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onSignOut}
+          className="h-9 px-3 rounded-xl bg-cream border border-champagne text-espresso text-xs font-bold inline-flex items-center gap-1.5 hover:bg-champagne/15"
+        >
+          <LogOut className="w-3.5 h-3.5 text-champagne" />
+          <span>Sign Out</span>
+        </button>
+      </header>
+
+      <main className="flex-1 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-3xl border-2 border-champagne p-6 sm:p-8 shadow-sm space-y-5">
+          <div className="flex items-start gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-red-50 border border-red-200 text-red-700 flex items-center justify-center shrink-0">
+              <ShieldAlert className="w-5 h-5" />
             </div>
-            <h1 className="text-xl font-bold text-espresso leading-snug">
-              Access Denied — Private Workspace for {routeSlug}
-            </h1>
+            <div>
+              <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-red-700">
+                Private Workspace — Access Denied
+              </div>
+              <h1 className="text-lg font-bold text-espresso mt-0.5">
+                {isAdminRoute
+                  ? 'Root Admin Console Only'
+                  : `You do not have access to /${requestedSlug}`}
+              </h1>
+            </div>
+          </div>
+
+          <p className="text-xs text-slate leading-relaxed">
+            {signedInEmail ? (
+              <>
+                You are signed in as{' '}
+                <span className="font-mono font-semibold text-espresso">{signedInEmail}</span>.{' '}
+              </>
+            ) : null}
+            Each HVSlot brand workspace is strictly isolated to its unique Primary Owner. No
+            bookings, customer profiles, or private settings from{' '}
+            <span className="font-mono font-semibold text-espresso">
+              app.hvslot.com/{requestedSlug}
+            </span>{' '}
+            are accessible from this account.
+          </p>
+
+          <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+            {assignedBrandSlug && onGoToOwnWorkspace && (
+              <button
+                type="button"
+                onClick={onGoToOwnWorkspace}
+                className="flex-1 min-h-[42px] px-4 rounded-xl bg-sunburst text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5 hover:brightness-95"
+              >
+                <span>
+                  Go to My Brand Workspace ({assignedBrandName || assignedBrandSlug})
+                </span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="min-h-[42px] px-4 rounded-xl bg-cream border border-champagne text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5 hover:bg-champagne/15"
+            >
+              <LogOut className="w-3.5 h-3.5 text-champagne" />
+              <span>Sign Out</span>
+            </button>
           </div>
         </div>
-
-        <div className="bg-cream rounded-2xl border border-champagne/50 p-4 space-y-2 text-xs sm:text-sm text-espresso leading-relaxed">
-          <p>
-            You are currently signed in as{' '}
-            <strong>{signedInBusiness?.businessName || signedInLabel || 'Authorized User'}</strong>
-            {signedInBusiness?.brand && (
-              <>
-                {' '}
-                <span className="font-mono text-xs bg-white px-2 py-0.5 rounded border border-champagne/40">
-                  {signedInBusiness.brand}
-                </span>
-              </>
-            )}
-            .
-          </p>
-          <p className="text-slate text-xs leading-relaxed">
-            Strict privacy isolation prevents unauthorized accounts from viewing bookings, customer
-            contacts, chat threads, or settings belonging to{' '}
-            <span className="font-mono font-semibold text-espresso">{routeSlug}</span>.
-          </p>
-        </div>
-
-        <div className="space-y-2.5 pt-1">
-          {brandTargets.map((item) => (
-            <button
-              key={item.brand}
-              type="button"
-              onClick={() => onGoToOwnWorkspace(item.brand)}
-              className="w-full h-11 px-4 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center justify-center gap-2 transition"
-            >
-              <span>
-                Go to {item.businessName} (app.hvslot.com/{item.brand})
-              </span>
-              <ArrowRight className="w-4 h-4 shrink-0" />
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="w-full h-11 px-4 rounded-xl bg-cream border border-champagne text-espresso font-bold text-xs inline-flex items-center justify-center gap-2 hover:bg-white transition"
-          >
-            <LogOut className="w-4 h-4 text-champagne shrink-0" />
-            <span>Sign Out</span>
-          </button>
-        </div>
-      </div>
-    </main>
+      </main>
+    </div>
   );
 }

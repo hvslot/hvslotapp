@@ -52,6 +52,7 @@ const COUNTRY_GROUP_OPTIONS = [
 
 interface MemberFollowUpPanelProps {
   business: BusinessProfile;
+  brandPageType?: 'booking' | 'service' | 'preorder' | 'hybrid';
   bookings: BookingRecord[];
   followUps: MemberFollowUpRecord[];
   guests: GuestProfile[];
@@ -68,6 +69,7 @@ interface MemberFollowUpPanelProps {
     followUpId?: string;
   }) => Promise<void> | void;
   onOpenBookingChat: (booking: BookingRecord) => void;
+  onQuickCreateForCustomer?: (customer: { name: string; phone: string; email?: string }) => void;
 }
 
 interface UnifiedMemberRow {
@@ -115,8 +117,18 @@ function toPhoneDigits(val: string): string {
   return val.replace(/[^0-9]/g, '');
 }
 
+const GUEST_TAG_OPTIONS = ['VIP', 'Repeat', 'Follow-Up Needed', 'Late-Night Arrival'] as const;
+const BUYER_TAG_OPTIONS = [
+  'Repeat Buyer',
+  'Bulk / Wholesale',
+  'Cross-Border',
+  'VIP',
+  'Follow-Up Needed',
+] as const;
+
 export function MemberFollowUpPanel({
   business,
+  brandPageType,
   bookings,
   followUps,
   guests,
@@ -129,8 +141,15 @@ export function MemberFollowUpPanel({
   onUpsertCustomer,
   onDeleteCustomer,
   onOpenBookingChat,
+  onQuickCreateForCustomer,
 }: MemberFollowUpPanelProps) {
-  const [scope, setScope] = useState<'brand' | 'all'>('brand');
+  const effectivePageType = brandPageType || business.brandDocument?.pageType || 'booking';
+  const isPreorderBrand = effectivePageType === 'preorder';
+  const personLabel = isPreorderBrand ? 'Buyer' : 'Guest';
+  const peopleLabel = isPreorderBrand ? 'Buyers' : 'Guests';
+  const tagOptions = isPreorderBrand ? BUYER_TAG_OPTIONS : GUEST_TAG_OPTIONS;
+
+  const [scope] = useState<'brand' | 'all'>('brand');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | FollowUpStatus>('ALL');
   const [segmentFilter, setSegmentFilter] = useState<'all' | 'registered' | 'vip'>('all');
@@ -145,6 +164,10 @@ export function MemberFollowUpPanel({
   const [draftChannel, setDraftChannel] = useState<FollowUpChannel>('WhatsApp');
   const [draftNextDate, setDraftNextDate] = useState('');
   const [draftNote, setDraftNote] = useState('');
+  const [draftTags, setDraftTags] = useState<string[]>([]);
+  const [draftPreferencesNote, setDraftPreferencesNote] = useState('');
+  const [draftDefaultFulfillment, setDraftDefaultFulfillment] = useState('');
+  const [draftShippingAddressNote, setDraftShippingAddressNote] = useState('');
   const [outreachMsg, setOutreachMsg] = useState('');
   const [saveToast, setSaveToast] = useState('');
 
@@ -434,8 +457,30 @@ export function MemberFollowUpPanel({
     setDraftChannel(row.record.preferredChannel);
     setDraftNextDate(row.record.nextFollowUpDate || '');
     setDraftNote(row.record.followUpNote || '');
+    setDraftTags(
+      Array.from(
+        new Set([...(row.record.tags || []), ...(row.customerProfile?.tags || [])])
+      )
+    );
+    setDraftPreferencesNote(
+      row.record.preferencesNote || row.customerProfile?.preferencesNote || ''
+    );
+    setDraftDefaultFulfillment(
+      row.record.defaultFulfillment ||
+        row.customerProfile?.defaultFulfillment ||
+        row.lastBooking?.fulfillmentMethod ||
+        ''
+    );
+    setDraftShippingAddressNote(
+      row.record.shippingAddressNote ||
+        row.customerProfile?.shippingAddressNote ||
+        row.lastBooking?.address ||
+        ''
+    );
     setOutreachMsg(
-      `Hi ${row.record.memberName}! Thank you for choosing ${business.businessName}. Just following up to make sure everything is ready for you—reply anytime if you'd like to adjust your slot or order.`
+      isPreorderBrand
+        ? `Hi ${row.record.memberName}! Thank you for pre-ordering with ${business.businessName}. Reply anytime if you would like a stock check, batch update, or courier tracking.`
+        : `Hi ${row.record.memberName}! Thank you for visiting ${business.businessName}. Reply anytime if you would like to reserve or adjust your next appointment.`
     );
     setSaveToast('');
   };
@@ -510,6 +555,10 @@ export function MemberFollowUpPanel({
       nextFollowUpDate: draftNextDate,
       lastFollowedUpAt: logEntry ? nowStamp : activeRow.record.lastFollowedUpAt,
       followUpNote: trimmedNote,
+      tags: draftTags,
+      preferencesNote: draftPreferencesNote.trim() || undefined,
+      defaultFulfillment: draftDefaultFulfillment.trim() || undefined,
+      shippingAddressNote: draftShippingAddressNote.trim() || undefined,
       followUpHistory: logEntry
         ? [historyEntry, ...activeRow.record.followUpHistory].slice(0, 30)
         : activeRow.record.followUpHistory,
@@ -535,10 +584,14 @@ export function MemberFollowUpPanel({
         phone: cleanContact,
         email: cleanEmail || undefined,
         countryGroup: cleanCountry || undefined,
+        tags: draftTags,
+        preferencesNote: draftPreferencesNote.trim() || undefined,
+        defaultFulfillment: draftDefaultFulfillment.trim() || undefined,
+        shippingAddressNote: draftShippingAddressNote.trim() || undefined,
         updatedAt: new Date().toISOString(),
       });
     }
-    setSaveToast('Customer & follow-up saved ✓');
+    setSaveToast(`${personLabel} profile & follow-up saved ✓`);
     setTimeout(() => setSaveToast(''), 2500);
   };
 
@@ -736,9 +789,19 @@ export function MemberFollowUpPanel({
       {/* KPI Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {[
-          { label: 'Total Customers', value: kpis.total, sub: 'Booking guests & sales leads' },
+          {
+            label: `Total ${peopleLabel}`,
+            value: kpis.total,
+            sub: isPreorderBrand
+              ? 'Pre-order buyers & inquiries'
+              : 'Service guests & repeat clients',
+          },
           { label: 'Needs Follow-Up', value: kpis.needsFollowUp, sub: 'New or waiting outreach' },
-          { label: 'Loyalty Profiles', value: kpis.registered, sub: 'Google / Email customer accounts' },
+          {
+            label: isPreorderBrand ? 'Repeat / VIP Buyers' : 'Repeat / VIP Guests',
+            value: kpis.registered,
+            sub: 'Saved profiles & contacts',
+          },
           { label: 'Contacted / Scheduled', value: kpis.active, sub: 'Active follow-up pipeline' },
         ].map((stat) => (
           <div
@@ -757,7 +820,12 @@ export function MemberFollowUpPanel({
       {/* Toolbar: Search, Status Filters, Segment Toggle, Add Customer & Export */}
       <div className="bg-white border border-champagne/45 rounded-2xl p-3.5 space-y-3">
         <div className="text-[11px] text-slate">
-          <strong className="text-espresso">Customers &amp; Follow-Ups CRM:</strong> Tracks booking guests, loyalty accounts, and sales leads (not workspace staff logins).
+          <strong className="text-espresso">
+            {isPreorderBrand ? 'Buyer CRM & Follow-Ups:' : 'Guest CRM & Follow-Ups:'}
+          </strong>{' '}
+          {isPreorderBrand
+            ? 'Auto-synced from pre-orders and cross-border inquiries for this brand only.'
+            : 'Auto-synced from service appointments and walk-in guests for this brand only.'}
         </div>
         <div className="flex flex-col lg:flex-row gap-2.5">
           <div className="relative flex-1">
@@ -766,38 +834,16 @@ export function MemberFollowUpPanel({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search customer name, email, phone, note, or booking code..."
+              placeholder={
+                isPreorderBrand
+                  ? 'Search buyer name, phone, email, SKU note, or HVS-XXXXXX...'
+                  : 'Search guest name, phone, email, preference note, or HVS-XXXXXX...'
+              }
               className="w-full h-10 pl-9 pr-3 rounded-xl bg-cream border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {isPlatformAdmin && (
-              <div className="inline-flex bg-cream border border-champagne/40 rounded-xl p-0.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setScope('brand')}
-                  className={`px-3 min-h-[36px] rounded-lg whitespace-nowrap shrink-0 transition ${
-                    scope === 'brand'
-                      ? 'bg-white border border-champagne/50 font-bold text-espresso'
-                      : 'text-slate font-semibold'
-                  }`}
-                >
-                  Brand Only
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScope('all')}
-                  className={`px-3 min-h-[36px] rounded-lg whitespace-nowrap shrink-0 transition ${
-                    scope === 'all'
-                      ? 'bg-sunburst font-bold text-espresso'
-                      : 'text-slate font-semibold'
-                  }`}
-                >
-                  All Platform Customers
-                </button>
-              </div>
-            )}
 
             <button
               type="button"
@@ -1507,6 +1553,106 @@ export function MemberFollowUpPanel({
                     ))}
                   </select>
                 </div>
+              </div>
+
+              {/* Role-Specific Tags & Preferences / Shipping Details */}
+              <div className="pt-1 space-y-2 border-t border-champagne/25">
+                <div>
+                  <div className="text-[10px] font-bold text-espresso mb-1">
+                    {isPreorderBrand ? 'Buyer Tags' : 'Guest Tags'}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {tagOptions.map((tag) => {
+                      const active = draftTags.includes(tag);
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() =>
+                            setDraftTags((prev) =>
+                              prev.includes(tag)
+                                ? prev.filter((t) => t !== tag)
+                                : [...prev, tag]
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                            active
+                              ? 'bg-espresso text-sunburst border-espresso'
+                              : 'bg-white text-espresso border-champagne/45 hover:bg-cream'
+                          }`}
+                        >
+                          {active ? `✓ ${tag}` : `+ ${tag}`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {isPreorderBrand ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[10px] font-bold text-espresso block mb-0.5">
+                        Default Fulfillment Preference
+                      </label>
+                      <input
+                        type="text"
+                        value={draftDefaultFulfillment}
+                        onChange={(e) => setDraftDefaultFulfillment(e.target.value)}
+                        placeholder="e.g., HCMC Delivery / Pickup / Global Courier"
+                        className="w-full h-9 px-2.5 rounded-lg bg-white border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-espresso"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-espresso block mb-0.5">
+                        Saved Shipping Address Note
+                      </label>
+                      <input
+                        type="text"
+                        value={draftShippingAddressNote}
+                        onChange={(e) => setDraftShippingAddressNote(e.target.value)}
+                        placeholder="Recipient street, ward, city or country"
+                        className="w-full h-9 px-2.5 rounded-lg bg-white border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-espresso"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="text-[10px] font-bold text-espresso block mb-0.5">
+                      Service Preferences (Therapist, Pressure, Allergies)
+                    </label>
+                    <input
+                      type="text"
+                      value={draftPreferencesNote}
+                      onChange={(e) => setDraftPreferencesNote(e.target.value)}
+                      placeholder="e.g., Female therapist, medium pressure, lavender oil, warm tea"
+                      className="w-full h-9 px-2.5 rounded-lg bg-white border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-espresso"
+                    />
+                  </div>
+                )}
+
+                {onQuickCreateForCustomer && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrawerMemberKey(null);
+                        onQuickCreateForCustomer({
+                          name: draftName || activeRow.record.memberName,
+                          phone: draftContact || activeRow.record.memberContact,
+                          email: draftEmail || activeRow.record.memberEmail,
+                        });
+                      }}
+                      className="w-full min-h-[38px] px-3 rounded-xl bg-sunburst text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:brightness-95"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>
+                        {isPreorderBrand
+                          ? `+ New Pre-Order for ${draftName || activeRow.record.memberName}`
+                          : `+ New Booking for ${draftName || activeRow.record.memberName}`}
+                      </span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 

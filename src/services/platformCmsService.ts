@@ -43,12 +43,18 @@ export interface PlatformPost {
   summary: string;
   body: string;
   coverImageUrl: string;
+  coverImageAlt?: string;
   pinnedToHomepage: boolean;
   published: boolean;
   publishedAt: string; // ISO string
   seoTitle: string;
   seoDescription: string;
+  focusKeyword?: string;
+  keyTakeaways?: string[];
   authorName: string;
+  authorRole?: string;
+  authorUrl?: string;
+  relatedSlugs?: string[];
   i18n?: Partial<Record<PlatformPostI18nLang, PlatformPostLocalizedFields>>;
   createdAt?: string;
   updatedAt?: string;
@@ -88,6 +94,10 @@ export interface SiteHomeConfigLocaleFields {
   primaryCtaLink?: string;
   secondaryCtaLabel?: string;
   secondaryCtaLink?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  ogImageUrl?: string;
+  keywords?: string;
   featuredShowcases?: SiteShowcaseCardConfig[];
   pricingHighlights?: SitePricingHighlightConfig[];
   faqItems?: SiteFaqConfigItem[];
@@ -185,6 +195,17 @@ function normalizePlatformPost(id: string, data: Record<string, unknown>): Platf
       ? (data.i18n as Partial<Record<PlatformPostI18nLang, PlatformPostLocalizedFields>>)
       : undefined;
 
+  const keyTakeaways = Array.isArray(data.keyTakeaways)
+    ? (data.keyTakeaways as unknown[])
+        .map((item) => String(item || '').trim())
+        .filter(Boolean)
+    : undefined;
+  const relatedSlugs = Array.isArray(data.relatedSlugs)
+    ? (data.relatedSlugs as unknown[])
+        .map((item) => slugifyPostTitle(String(item || '')))
+        .filter(Boolean)
+    : undefined;
+
   return {
     id,
     title: String(data.title || '').trim(),
@@ -193,12 +214,26 @@ function normalizePlatformPost(id: string, data: Record<string, unknown>): Platf
     summary: String(data.summary || '').trim(),
     body: String(data.body || ''),
     coverImageUrl: String(data.coverImageUrl || '').trim(),
+    ...(typeof data.coverImageAlt === 'string' && data.coverImageAlt.trim()
+      ? { coverImageAlt: data.coverImageAlt.trim() }
+      : {}),
     pinnedToHomepage: Boolean(data.pinnedToHomepage),
     published: Boolean(data.published),
     publishedAt: toIsoString(data.publishedAt || data.createdAt),
     seoTitle: String(data.seoTitle || '').trim(),
     seoDescription: String(data.seoDescription || '').trim(),
+    ...(typeof data.focusKeyword === 'string' && data.focusKeyword.trim()
+      ? { focusKeyword: data.focusKeyword.trim() }
+      : {}),
+    ...(keyTakeaways && keyTakeaways.length > 0 ? { keyTakeaways } : {}),
     authorName: String(data.authorName || DEFAULT_POST_AUTHOR).trim() || DEFAULT_POST_AUTHOR,
+    ...(typeof data.authorRole === 'string' && data.authorRole.trim()
+      ? { authorRole: data.authorRole.trim() }
+      : {}),
+    ...(typeof data.authorUrl === 'string' && data.authorUrl.trim()
+      ? { authorUrl: data.authorUrl.trim() }
+      : {}),
+    ...(relatedSlugs && relatedSlugs.length > 0 ? { relatedSlugs } : {}),
     ...(rawI18n ? { i18n: rawI18n } : {}),
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),
@@ -354,6 +389,22 @@ export async function savePlatformPost(
   const isUpdate = existingPosts.some((p) => p.id === postId);
   const existingDoc = existingPosts.find((p) => p.id === postId);
 
+  const cleanTakeaways = (input.keyTakeaways || [])
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 8);
+  const cleanRelatedSlugs = Array.from(
+    new Set(
+      (input.relatedSlugs || [])
+        .map((item) => slugifyPostTitle(item))
+        .filter((s) => s && s !== slug)
+    )
+  ).slice(0, 6);
+  const cleanCoverImageAlt = (input.coverImageAlt || '').trim();
+  const cleanFocusKeyword = (input.focusKeyword || '').trim();
+  const cleanAuthorRole = (input.authorRole || '').trim();
+  const cleanAuthorUrl = (input.authorUrl || '').trim();
+
   const payload: Record<string, unknown> = {
     id: postId,
     title,
@@ -362,12 +413,18 @@ export async function savePlatformPost(
     summary: input.summary.trim(),
     body: input.body,
     coverImageUrl: (input.coverImageUrl || '').trim(),
+    coverImageAlt: cleanCoverImageAlt,
     pinnedToHomepage: Boolean(input.pinnedToHomepage),
     published: Boolean(input.published),
     publishedAt: Timestamp.fromDate(safePublishedDate),
     seoTitle: (input.seoTitle || '').trim(),
     seoDescription: (input.seoDescription || '').trim(),
+    focusKeyword: cleanFocusKeyword,
+    keyTakeaways: cleanTakeaways,
     authorName: (input.authorName || DEFAULT_POST_AUTHOR).trim() || DEFAULT_POST_AUTHOR,
+    authorRole: cleanAuthorRole,
+    authorUrl: cleanAuthorUrl,
+    relatedSlugs: cleanRelatedSlugs,
     updatedBy: admin.email,
     updatedAt: serverTimestamp(),
     ...(Object.keys(cleanedI18n).length > 0 ? { i18n: cleanedI18n } : { i18n: {} }),
@@ -402,12 +459,18 @@ export async function savePlatformPost(
       summary: input.summary.trim(),
       body: input.body,
       coverImageUrl: (input.coverImageUrl || '').trim(),
+      ...(cleanCoverImageAlt ? { coverImageAlt: cleanCoverImageAlt } : {}),
       pinnedToHomepage: Boolean(input.pinnedToHomepage),
       published: Boolean(input.published),
       publishedAt: safePublishedDate.toISOString(),
       seoTitle: (input.seoTitle || '').trim(),
       seoDescription: (input.seoDescription || '').trim(),
+      ...(cleanFocusKeyword ? { focusKeyword: cleanFocusKeyword } : {}),
+      ...(cleanTakeaways.length > 0 ? { keyTakeaways: cleanTakeaways } : {}),
       authorName: (input.authorName || DEFAULT_POST_AUTHOR).trim() || DEFAULT_POST_AUTHOR,
+      ...(cleanAuthorRole ? { authorRole: cleanAuthorRole } : {}),
+      ...(cleanAuthorUrl ? { authorUrl: cleanAuthorUrl } : {}),
+      ...(cleanRelatedSlugs.length > 0 ? { relatedSlugs: cleanRelatedSlugs } : {}),
       i18n: cleanedI18n,
       createdAt: existingDoc?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -469,6 +532,10 @@ export async function fetchSiteHomeConfig(): Promise<SiteHomeConfig | null> {
       primaryCtaLink: String(data.primaryCtaLink || ''),
       secondaryCtaLabel: String(data.secondaryCtaLabel || ''),
       secondaryCtaLink: String(data.secondaryCtaLink || ''),
+      seoTitle: String(data.seoTitle || ''),
+      seoDescription: String(data.seoDescription || ''),
+      ogImageUrl: String(data.ogImageUrl || ''),
+      keywords: String(data.keywords || ''),
       featuredShowcases: Array.isArray(data.featuredShowcases)
         ? (data.featuredShowcases as SiteShowcaseCardConfig[])
         : [],

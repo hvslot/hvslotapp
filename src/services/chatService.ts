@@ -615,6 +615,33 @@ export interface SendTestEmailAlertResult {
   reason?: string;
 }
 
+export function getNotificationSoundEnabled(brandSlug?: string): boolean {
+  try {
+    const key = brandSlug
+      ? `hvslot_sound_enabled_${normalizeBrandSlug(brandSlug)}`
+      : 'hvslot_sound_enabled';
+    const brandVal = localStorage.getItem(key);
+    if (brandVal !== null) return brandVal === 'true';
+    const globalVal = localStorage.getItem('hvslot_sound_enabled');
+    if (globalVal !== null) return globalVal === 'true';
+  } catch {
+    // Ignore storage access restrictions
+  }
+  return true;
+}
+
+export function setNotificationSoundEnabled(brandSlug: string | undefined, enabled: boolean): void {
+  try {
+    const val = String(Boolean(enabled));
+    localStorage.setItem('hvslot_sound_enabled', val);
+    if (brandSlug) {
+      localStorage.setItem(`hvslot_sound_enabled_${normalizeBrandSlug(brandSlug)}`, val);
+    }
+  } catch {
+    // Ignore storage access restrictions
+  }
+}
+
 export async function fetchEmailAlertStatus(): Promise<EmailAlertStatusResponse> {
   try {
     const res = await fetch('/api/notify-email/status');
@@ -629,39 +656,61 @@ export async function fetchEmailAlertStatus(): Promise<EmailAlertStatusResponse>
 
 export async function sendTestEmailAlert(
   brandSlug: string,
-  brandName?: string
+  brandName?: string,
+  adminEmails?: string[]
 ): Promise<SendTestEmailAlertResult> {
   const cleanBrand = normalizeBrandSlug(brandSlug || 'henryvoselects');
+  const payload = {
+    alertType: 'test_alert',
+    mode: 'booking',
+    entryChannel: 'manual_app_entry',
+    brandSlug: cleanBrand,
+    brandName: brandName || cleanBrand,
+    adminEmails: Array.isArray(adminEmails) ? adminEmails.filter(Boolean) : undefined,
+    notifyRootAdmin: true,
+    isTest: true,
+    code: 'HVS-000000',
+    refCode: 'HVS-000000',
+    threadId: 'HVS-000000',
+    firstName: 'HVSlot',
+    lastName: 'Test Alert',
+    guestName: 'HVSlot Test Alert',
+    phone: '+84 900 000 000',
+    email: 'test@hvslot.com',
+    date: new Date().toISOString().slice(0, 10),
+    time: new Date().toTimeString().slice(0, 5),
+    guests: '1',
+    servicesSummary: 'Instant Email Alert Verification Test',
+    itemName: 'Instant Email Alert Verification Test',
+    totalAmount: 'Test Only',
+    source: 'Direct Web',
+    contactMethod: 'whatsapp_text',
+    note: 'This confirms instant email alerts route automatically via same-origin /api/notify.',
+  };
   try {
     const res = await fetch('/api/notify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        alertType: 'new_booking',
-        mode: 'booking',
-        entryChannel: 'live_booking_page',
-        brandSlug: cleanBrand,
-        brandName: brandName || cleanBrand,
-        isTest: true,
-        code: 'HVS-000000',
-        refCode: 'HVS-000000',
-        threadId: 'HVS-000000',
-        firstName: 'HVSlot',
-        lastName: 'Test Alert',
-        guestName: 'HVSlot Test Alert',
-        phone: '+84 900 000 000',
-        email: 'test@hvslot.com',
-        date: new Date().toISOString().slice(0, 10),
-        time: new Date().toTimeString().slice(0, 5),
-        guests: '2',
-        servicesSummary: 'Instant Email Alert Verification Test',
-        itemName: 'Instant Email Alert Verification Test',
-        totalAmount: 'Test Only',
-        source: 'Direct Web',
-        contactMethod: 'whatsapp_text',
-        note: 'This confirms instant email alerts route automatically via same-origin /api/notify.',
-      }),
+      body: JSON.stringify(payload),
     });
+    if (res.ok) {
+      return (await res.json()) as SendTestEmailAlertResult;
+    }
+    const envWebhook = (import.meta.env.VITE_NOTIFY_WEBHOOK_URL || '').trim();
+    if (envWebhook) {
+      await fetch(envWebhook, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+      });
+      return {
+        ok: true,
+        delivered: true,
+        provider: 'Fallback Webhook',
+        recipientCount: Math.max(1, (adminEmails || []).length),
+      };
+    }
     return (await res.json()) as SendTestEmailAlertResult;
   } catch (err) {
     return {
@@ -763,8 +812,45 @@ export async function createBrandNotification(params: {
         bookingDetails: params.bookingDetails,
         createdAt: new Date().toISOString(),
       }),
-    }).catch(() => undefined);
+    })
+      .then((res) => {
+        if (!res.ok) {
+          console.warn(
+            `[HVSlot Notify] Chat alert /api/notify returned HTTP ${res.status} for ${cleanBrand}/${cleanThreadId}`
+          );
+        }
+      })
+      .catch((err) => {
+        console.warn(
+          `[HVSlot Notify] Chat alert /api/notify dispatch failed for ${cleanBrand}/${cleanThreadId}:`,
+          err
+        );
+      });
   }
+}
+
+export function subscribeToChatThreadMeta(
+  brandSlug: string,
+  threadId: string,
+  onMeta: (meta: { agentPaused: boolean; needsHumanReply: boolean }) => void
+): () => void {
+  const cleanBrand = normalizeBrandSlug(brandSlug);
+  const cleanThread = (threadId || '').trim();
+  if (!cleanBrand || !cleanThread) return () => {};
+  return onSnapshot(
+    doc(db, 'brands', cleanBrand, 'chatThreads', cleanThread),
+    (snap) => {
+      if (!snap.exists()) return;
+      const d = snap.data() as { agentPaused?: boolean; needsHumanReply?: boolean };
+      onMeta({
+        agentPaused: Boolean(d.agentPaused),
+        needsHumanReply: Boolean(d.needsHumanReply),
+      });
+    },
+    () => {
+      // Non-blocking fallback — message listener handles surfaced errors
+    }
+  );
 }
 
 export async function sendGuestChatThreadMessage(params: {

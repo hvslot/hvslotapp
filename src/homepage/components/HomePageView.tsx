@@ -8,13 +8,14 @@ import {
 } from '../../services/platformCmsService';
 import { HOMEPAGE_IMAGES, HVSLOT_LINKS } from '../media';
 import { getLocalizedPath } from '../routeMap';
-import type { HomePageContent, MarketingLang } from '../types';
+import type { FaqItem, HomePageContent, MarketingLang } from '../types';
 
 interface HomePageViewProps {
   content: HomePageContent;
   lang: MarketingLang;
   publishedPosts?: PlatformPost[];
   featuredShowcases?: SiteShowcaseCardConfig[];
+  faqItems?: FaqItem[];
   primaryCtaHref?: string;
   secondaryCtaHref?: string;
   onNavigate: (path: string) => void;
@@ -25,6 +26,7 @@ export const HomePageView: React.FC<HomePageViewProps> = ({
   lang,
   publishedPosts = [],
   featuredShowcases = [],
+  faqItems = [],
   primaryCtaHref,
   secondaryCtaHref,
   onNavigate,
@@ -33,6 +35,7 @@ export const HomePageView: React.FC<HomePageViewProps> = ({
   const inquiriesPath = getLocalizedPath('inquiries', lang);
   const showcasePath = getLocalizedPath('showcase', lang);
   const newsPath = getLocalizedPath('news', lang);
+  const faqPath = getLocalizedPath('faq', lang);
 
   const resolvedPrimaryHref = primaryCtaHref?.trim() || inquiriesPath;
   const resolvedSecondaryHref = secondaryCtaHref?.trim() || pricingPath;
@@ -59,51 +62,53 @@ export const HomePageView: React.FC<HomePageViewProps> = ({
 
   return (
     <div>
-      {/* 1. HERO — Single dominant focal carrier + unmistakable headline + concrete value prop */}
-      <section className="max-w-6xl mx-auto px-5 sm:px-8 pt-10 pb-16 sm:pt-14 sm:pb-24">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-          <div className="lg:col-span-6 space-y-6">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-champagne">
-              {content.hero.eyebrow}
-            </p>
-            <h1
-              className="font-bold tracking-tight text-espresso-dark leading-[1.1]"
-              style={{
-                fontSize: 'clamp(2.25rem, 4vw, 3.4rem)',
-                textWrap: 'balance',
-              }}
-            >
-              {content.hero.headline}
-            </h1>
-            <p className="text-base sm:text-lg text-espresso/80 leading-relaxed max-w-xl">
-              {content.hero.subheadline}
-            </p>
+      {/* 1. HERO — Crisp SaaS Proposition + Balanced Editorial Visual & Proof Ledger */}
+      <section className="max-w-6xl mx-auto px-5 sm:px-8 pt-10 pb-14 sm:pt-14 sm:pb-20">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
+          <div className="lg:col-span-6 flex flex-col justify-between space-y-6">
+            <div className="space-y-5">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-champagne">
+                {content.hero.eyebrow}
+              </p>
+              <h1
+                className="font-bold tracking-tight text-espresso-dark leading-[1.08]"
+                style={{
+                  fontSize: 'clamp(2.25rem, 4vw, 3.35rem)',
+                  textWrap: 'balance',
+                }}
+              >
+                {content.hero.headline}
+              </h1>
+              <p className="text-base sm:text-lg text-espresso/80 leading-relaxed max-w-xl">
+                {content.hero.subheadline}
+              </p>
 
-            {/* Primary CTA + quiet secondary link */}
-            <div className="flex flex-wrap items-center gap-4 pt-1">
-              <a
-                href={resolvedPrimaryHref}
-                target={isExternalHref(resolvedPrimaryHref) ? '_blank' : undefined}
-                rel={isExternalHref(resolvedPrimaryHref) ? 'noopener noreferrer' : undefined}
-                onClick={(e) => handleLink(e, resolvedPrimaryHref)}
-                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-lg bg-sunburst hover:bg-sunburst-hover text-espresso-dark font-semibold text-sm sm:text-base transition-colors"
-              >
-                {content.hero.primaryCta}
-                <ArrowRight className="w-4 h-4" />
-              </a>
-              <a
-                href={resolvedSecondaryHref}
-                target={isExternalHref(resolvedSecondaryHref) ? '_blank' : undefined}
-                rel={isExternalHref(resolvedSecondaryHref) ? 'noopener noreferrer' : undefined}
-                onClick={(e) => handleLink(e, resolvedSecondaryHref)}
-                className="inline-flex items-center gap-1.5 px-4 py-3 text-sm sm:text-base font-semibold text-espresso-dark hover:text-champagne transition-colors"
-              >
-                {content.hero.secondaryCta}
-              </a>
+              {/* Primary CTA + quiet secondary link */}
+              <div className="flex flex-wrap items-center gap-4 pt-1">
+                <a
+                  href={resolvedPrimaryHref}
+                  target={isExternalHref(resolvedPrimaryHref) ? '_blank' : undefined}
+                  rel={isExternalHref(resolvedPrimaryHref) ? 'noopener noreferrer' : undefined}
+                  onClick={(e) => handleLink(e, resolvedPrimaryHref)}
+                  className="inline-flex items-center gap-2 px-6 py-3.5 rounded-lg bg-sunburst hover:bg-sunburst-hover text-espresso-dark font-semibold text-sm sm:text-base transition-colors"
+                >
+                  {content.hero.primaryCta}
+                  <ArrowRight className="w-4 h-4" />
+                </a>
+                <a
+                  href={resolvedSecondaryHref}
+                  target={isExternalHref(resolvedSecondaryHref) ? '_blank' : undefined}
+                  rel={isExternalHref(resolvedSecondaryHref) ? 'noopener noreferrer' : undefined}
+                  onClick={(e) => handleLink(e, resolvedSecondaryHref)}
+                  className="inline-flex items-center gap-1.5 px-4 py-3 text-sm sm:text-base font-semibold text-espresso-dark hover:text-champagne transition-colors"
+                >
+                  {content.hero.secondaryCta}
+                </a>
+              </div>
             </div>
 
             {/* Clean unboxed trust facts (zero pill clutter) */}
-            <div className="pt-4 border-t border-espresso/12">
+            <div className="pt-5 border-t border-espresso/12">
               <ul className="grid grid-cols-1 sm:grid-cols-2 gap-y-2.5 gap-x-6 text-sm text-espresso/85">
                 {content.hero.trustFacts.map((fact) => (
                   <li key={fact} className="flex items-start gap-2">
@@ -124,23 +129,194 @@ export const HomePageView: React.FC<HomePageViewProps> = ({
             </div>
           </div>
 
-          {/* 16:9 Editorial Hospitality Visual */}
-          <div className="lg:col-span-6">
-            <figure className="overflow-hidden rounded-2xl border border-espresso/12 bg-white">
+          {/* 16:10 Editorial Hospitality Visual + Unboxed SaaS Telemetry Footer */}
+          <div className="lg:col-span-6 flex flex-col">
+            <figure className="flex-1 flex flex-col justify-between overflow-hidden rounded-2xl border border-espresso/12 bg-white">
               <div className="aspect-[16/10] w-full overflow-hidden bg-gold-soft/40">
                 <img
                   src={HOMEPAGE_IMAGES.hero}
                   alt={content.hero.imageAlt}
+                  fetchPriority="high"
                   className="w-full h-full object-cover"
                 />
               </div>
-              <figcaption className="px-5 py-3.5 bg-white border-t border-espresso/10 flex flex-wrap items-center justify-between gap-2 text-xs text-espresso/75">
-                <span>{content.hero.imageCaption}</span>
-                <span className="font-mono text-[11px] text-champagne font-semibold">
-                  {HVSLOT_LINKS.exampleDomain}
-                </span>
-              </figcaption>
+              <div className="px-5 py-4 bg-white border-t border-espresso/10 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-espresso/80">
+                  <span>{content.hero.imageCaption}</span>
+                  <span className="font-mono text-[11px] text-champagne font-semibold">
+                    {HVSLOT_LINKS.exampleDomain}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-3 pt-3 border-t border-espresso/10">
+                  <div>
+                    <div className="font-mono text-base font-bold text-espresso-dark tabular-nums">
+                      0%
+                    </div>
+                    <div className="text-[11px] text-slate">
+                      {lang === 'vi' ? 'Hoa hồng mỗi đơn' : 'Per-order commission'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="font-mono text-base font-bold text-espresso-dark tabular-nums">
+                      5–7d
+                    </div>
+                    <div className="text-[11px] text-slate">
+                      {lang === 'vi' ? 'Triển khai trọn gói' : 'Done-for-you launch'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="font-mono text-base font-bold text-espresso-dark tabular-nums">
+                      4 Langs
+                    </div>
+                    <div className="text-[11px] text-slate">EN · VI · KO · JA</div>
+                  </div>
+                </div>
+              </div>
             </figure>
+          </div>
+        </div>
+      </section>
+
+      {/* 1.5 TWO PURPOSE-BUILT STOREFRONT ENGINES — Service Booking vs Physical Product Pre-Order */}
+      <section className="border-t border-espresso/10 bg-[#F7F3EC] py-14 sm:py-20">
+        <div className="max-w-6xl mx-auto px-5 sm:px-8">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
+            <div className="space-y-2 max-w-2xl">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-champagne">
+                {lang === 'vi'
+                  ? 'HAI HỆ THỐNG CHUYÊN BIỆT TRÊN CÙNG MỘT NỀN TẢNG'
+                  : 'TWO PURPOSE-BUILT STOREFRONT ENGINES'}
+              </p>
+              <h2
+                className="text-2xl sm:text-3xl font-bold tracking-tight text-espresso-dark"
+                style={{ textWrap: 'balance' }}
+              >
+                {lang === 'vi'
+                  ? 'Thiết kế riêng biệt cho Đặt Lịch Dịch Vụ và Đặt Trước Sản Phẩm Vật Lý.'
+                  : 'Purpose-built workflows for Service Booking and Physical Product Pre-Orders.'}
+              </h2>
+            </div>
+            <p className="text-xs sm:text-sm text-espresso/75 max-w-sm leading-relaxed">
+              {lang === 'vi'
+                ? 'Mỗi loại hình có giao diện khách hàng, biểu mẫu xác nhận, mã QR và bộ CMS quản trị tách biệt hoàn toàn.'
+                : 'Each business model gets its own storefront architecture, checkout logic, QR pass wording, and dedicated CMS workspace.'}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+            {/* Engine 01: Service Booking */}
+            <article className="bg-white rounded-2xl border border-espresso/14 p-6 sm:p-7 flex flex-col justify-between space-y-6">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2 pb-3 border-b border-espresso/10">
+                  <span className="font-mono text-xs font-bold tracking-wider text-champagne">
+                    01 · {lang === 'vi' ? 'ĐẶT LỊCH DỊCH VỤ' : 'SERVICE BOOKING ENGINE'}
+                  </span>
+                  <span className="font-mono text-[11px] text-slate">
+                    rosiewellnessspa.hvslot.com
+                  </span>
+                </div>
+                <h3 className="font-serif text-2xl font-semibold text-espresso-dark tracking-tight">
+                  {lang === 'vi'
+                    ? 'Spa, Salon, Phòng khám & Dịch vụ địa phương'
+                    : 'Spas, Salons, Clinics & Local Hospitality'}
+                </h3>
+                <p className="text-sm text-espresso/75 leading-relaxed">
+                  {lang === 'vi'
+                    ? 'Phong cách không gian thư giãn sang trọng với thực đơn liệu trình theo thời lượng, đặt khung giờ 24h, chọn số khách & yêu cầu phòng riêng — thanh toán tại nơi.'
+                    : 'Editorial sanctuary layout featuring duration-based treatment menus, 24-hour arrival slot rules, party size & therapist preferences, and zero-deposit pay-on-arrival passes.'}
+                </p>
+                <ul className="space-y-2 text-xs sm:text-sm text-espresso/85 pt-1">
+                  <li className="flex items-start gap-2">
+                    <Check className="w-4 h-4 text-champagne shrink-0 mt-0.5" />
+                    <span>
+                      {lang === 'vi'
+                        ? 'Menu liệu trình đa thời lượng (60 / 90 / 120 phút) & lịch hẹn 24h'
+                        : 'Duration-tier treatment menu (60 / 90 / 120 min) & 24h scheduling'}
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <Check className="w-4 h-4 text-champagne shrink-0 mt-0.5" />
+                    <span>
+                      {lang === 'vi'
+                        ? 'Phiếu đặt lịch QR HVS-XXXXXX & xác minh đánh giá Google 2 lớp'
+                        : 'Instant HVS-XXXXXX reservation QR pass & verified review loop'}
+                    </span>
+                  </li>
+                </ul>
+              </div>
+              <div className="pt-4 border-t border-espresso/10 flex items-center justify-between gap-3">
+                <a
+                  href="https://rosiewellnessspa.hvslot.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-espresso-dark hover:text-champagne transition-colors"
+                >
+                  <span>{lang === 'vi' ? 'Xem mẫu Spa trực tiếp' : 'Explore Live Spa Storefront'}</span>
+                  <ArrowUpRight className="w-4 h-4 text-champagne" />
+                </a>
+                <span className="text-[11px] font-mono text-slate">
+                  {lang === 'vi' ? 'Không cọc · Trả khi đến' : 'Zero Deposit · Pay on Arrival'}
+                </span>
+              </div>
+            </article>
+
+            {/* Engine 02: Physical Product Pre-Order */}
+            <article className="bg-espresso-dark text-cream rounded-2xl border border-espresso-dark p-6 sm:p-7 flex flex-col justify-between space-y-6">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2 pb-3 border-b border-cream/15">
+                  <span className="font-mono text-xs font-bold tracking-wider text-sunburst">
+                    02 · {lang === 'vi' ? 'ĐẶT TRƯỚC SẢN PHẨM VẬT LÝ' : 'PHYSICAL PRODUCT PRE-ORDER ENGINE'}
+                  </span>
+                  <span className="font-mono text-[11px] text-cream/65">
+                    henryvoselects.hvslot.com
+                  </span>
+                </div>
+                <h3 className="text-2xl font-bold text-cream tracking-tight">
+                  {lang === 'vi'
+                    ? 'Đặc sản địa phương, Cà phê, Quà tặng & Thủ công'
+                    : 'Specialty Foods, Craft Goods & Direct-from-Origin Retail'}
+                </h3>
+                <p className="text-sm text-cream/80 leading-relaxed">
+                  {lang === 'vi'
+                    ? 'Giao diện trưng bày danh mục SKU theo quy cách đóng gói, hỗ trợ nhận tại điểm, giao nhanh nội thành, ship COD toàn quốc và yêu cầu xuất khẩu/số lượng lớn.'
+                    : 'Structured direct-from-origin catalog with pack weight variants, Vietnam pickup / local delivery / nationwide COD fulfillment, plus dedicated cross-border bulk inquiry routing.'}
+                </p>
+                <ul className="space-y-2 text-xs sm:text-sm text-cream/90 pt-1">
+                  <li className="flex items-start gap-2">
+                    <Check className="w-4 h-4 text-sunburst shrink-0 mt-0.5" />
+                    <span>
+                      {lang === 'vi'
+                        ? 'Mã SKU rõ ràng, chọn khối lượng/hộp quà & giỏ hàng đặt trước tức thì'
+                        : 'Clean SKU cards, pack-weight selectors & instant pre-order cart'}
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <Check className="w-4 h-4 text-sunburst shrink-0 mt-0.5" />
+                    <span>
+                      {lang === 'vi'
+                        ? 'Tách biệt hoàn toàn luồng giao hàng COD Việt Nam & báo giá xuất khẩu'
+                        : 'Dedicated Vietnam COD fulfillment & cross-border / bulk quotation'}
+                    </span>
+                  </li>
+                </ul>
+              </div>
+              <div className="pt-4 border-t border-cream/15 flex items-center justify-between gap-3">
+                <a
+                  href="https://henryvoselects.hvslot.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-sunburst hover:underline transition-colors"
+                >
+                  <span>
+                    {lang === 'vi' ? 'Xem mẫu Đặt Trước trực tiếp' : 'Explore Live Pre-Order Catalog'}
+                  </span>
+                  <ArrowUpRight className="w-4 h-4" />
+                </a>
+                <span className="text-[11px] font-mono text-cream/65">
+                  {lang === 'vi' ? 'Không cọc · COD' : 'Zero Deposit · COD'}
+                </span>
+              </div>
+            </article>
           </div>
         </div>
       </section>
@@ -183,7 +359,8 @@ export const HomePageView: React.FC<HomePageViewProps> = ({
                     <div className="aspect-[16/10] w-full overflow-hidden bg-gold-soft/40">
                       <img
                         src={card.imageUrl}
-                        alt={card.businessName}
+                        alt={`${card.businessName} — ${card.category} on HVSlot`}
+                        loading="lazy"
                         className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                       />
                     </div>
@@ -251,6 +428,78 @@ export const HomePageView: React.FC<HomePageViewProps> = ({
                 </div>
               </div>
             ))}
+          </div>
+
+          {/* Crawlable Zero-Commission Comparison Table (AIO / AI Search Overview friendly) */}
+          <div className="mt-10 overflow-x-auto rounded-xl border border-espresso/12 bg-cream/40">
+            <table className="w-full text-left border-collapse text-xs sm:text-sm">
+              <caption className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-[0.12em] text-champagne border-b border-espresso/10 bg-white">
+                {lang === 'vi'
+                  ? 'So sánh nhanh: HVSlot Trực Tiếp vs. Sàn OTA & Nhắn Tin Thủ Công'
+                  : 'Quick Comparison: HVSlot Direct Storefronts vs. OTA & Marketplace Platforms'}
+              </caption>
+              <thead>
+                <tr className="border-b border-espresso/10 bg-white/80 text-espresso-dark">
+                  <th scope="col" className="px-4 py-3 font-semibold">
+                    {lang === 'vi' ? 'Tiêu chí' : 'Feature'}
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-semibold">
+                    {lang === 'vi' ? 'HVSlot (yourbrand.hvslot.com)' : 'HVSlot Direct Storefront'}
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-semibold text-slate">
+                    {lang === 'vi' ? 'Sàn trung gian / OTA' : 'OTA / Marketplace Platforms'}
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-espresso/10">
+                <tr>
+                  <th scope="row" className="px-4 py-3 font-semibold text-espresso-dark">
+                    {lang === 'vi' ? 'Hoa hồng mỗi đơn' : 'Per-order commission'}
+                  </th>
+                  <td className="px-4 py-3 font-semibold text-espresso-dark">
+                    0% {lang === 'vi' ? '(cố định theo gói năm)' : '(flat annual setup)'}
+                  </td>
+                  <td className="px-4 py-3 text-slate">15% – 30%</td>
+                </tr>
+                <tr>
+                  <th scope="row" className="px-4 py-3 font-semibold text-espresso-dark">
+                    {lang === 'vi' ? 'Đặt cọc & tài khoản khách' : 'Deposit & guest login'}
+                  </th>
+                  <td className="px-4 py-3 text-espresso-dark">
+                    {lang === 'vi'
+                      ? 'Không cần đặt cọc, không cần đăng nhập · Mã HVS-XXXXXX tức thì'
+                      : 'Zero upfront deposit, no guest login · Instant HVS-XXXXXX pass'}
+                  </td>
+                  <td className="px-4 py-3 text-slate">
+                    {lang === 'vi'
+                      ? 'Yêu cầu thẻ / thanh toán trước & đăng ký app'
+                      : 'Prepayment / card checkout & marketplace account required'}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row" className="px-4 py-3 font-semibold text-espresso-dark">
+                    {lang === 'vi' ? 'Hai mô hình hỗ trợ' : 'Supported storefront engines'}
+                  </th>
+                  <td className="px-4 py-3 text-espresso-dark">
+                    {lang === 'vi'
+                      ? 'Đặt Lịch Dịch Vụ (Spa/Salon) & Đặt Trước Sản Phẩm Vật Lý (COD + Xuất khẩu)'
+                      : 'Service Booking (Spas/Clinics) & Physical Product Pre-Order (Vietnam COD + Cross-Border)'}
+                  </td>
+                  <td className="px-4 py-3 text-slate">
+                    {lang === 'vi' ? 'Một khuôn mẫu chung, khó tuỳ chỉnh' : 'Generic marketplace listings'}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row" className="px-4 py-3 font-semibold text-espresso-dark">
+                    {lang === 'vi' ? 'Đa ngôn ngữ tự động' : 'Multilingual guest UX'}
+                  </th>
+                  <td className="px-4 py-3 text-espresso-dark">EN · VI · KO · JA</td>
+                  <td className="px-4 py-3 text-slate">
+                    {lang === 'vi' ? 'Phụ thuộc sàn' : 'Limited / platform-controlled'}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </section>
@@ -480,7 +729,8 @@ export const HomePageView: React.FC<HomePageViewProps> = ({
                       >
                         <img
                           src={post.coverImageUrl}
-                          alt={loc.title}
+                          alt={post.coverImageAlt || loc.title}
+                          loading="lazy"
                           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                         />
                       </a>
@@ -522,6 +772,53 @@ export const HomePageView: React.FC<HomePageViewProps> = ({
                 </article>
               );
             })}
+          </div>
+        </section>
+      )}
+
+      {/* 7.5 HOMEPAGE FAQ ACCORDION (Matches FAQPage JSON-LD) */}
+      {faqItems.length > 0 && (
+        <section className="max-w-6xl mx-auto px-5 sm:px-8 pb-16 sm:pb-20">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
+            <div className="space-y-2 max-w-2xl">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-champagne">
+                {lang === 'vi' ? 'CÂU HỎI THƯỜNG GẶP' : 'FREQUENTLY ASKED QUESTIONS'}
+              </p>
+              <h2
+                className="text-2xl sm:text-3xl font-bold tracking-tight text-espresso-dark"
+                style={{ textWrap: 'balance' }}
+              >
+                {lang === 'vi'
+                  ? 'Giải đáp nhanh về mô hình không hoa hồng trên HVSlot.'
+                  : 'Straight answers on zero-commission direct storefronts.'}
+              </h2>
+            </div>
+            <a
+              href={faqPath}
+              onClick={(e) => handleLink(e, faqPath)}
+              className="text-sm font-semibold text-espresso-dark hover:text-champagne inline-flex items-center gap-1.5 shrink-0 transition-colors"
+            >
+              {lang === 'vi' ? 'Xem toàn bộ FAQ' : 'View all FAQs'}
+              <ArrowRight className="w-4 h-4" />
+            </a>
+          </div>
+          <div className="space-y-2.5">
+            {faqItems.map((item) => (
+              <details
+                key={item.question}
+                className="group bg-white rounded-xl border border-espresso/12 px-5 py-4"
+              >
+                <summary className="cursor-pointer list-none flex items-center justify-between gap-4 text-sm sm:text-base font-semibold text-espresso-dark">
+                  <span>{item.question}</span>
+                  <span className="font-mono text-champagne text-lg leading-none group-open:rotate-45 transition-transform">
+                    +
+                  </span>
+                </summary>
+                <p className="mt-3 pt-3 border-t border-espresso/10 text-sm text-espresso/80 leading-relaxed">
+                  {item.answer}
+                </p>
+              </details>
+            ))}
           </div>
         </section>
       )}

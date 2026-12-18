@@ -1,10 +1,13 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import type { FirebaseApp } from 'firebase/app';
-import { getAuth, signInAnonymously } from 'firebase/auth';
 import {
-  doc,
+  getAuth,
+  sendPasswordResetEmail,
+  signInAnonymously,
+  updateProfile,
+} from 'firebase/auth';
+import {
   enableNetwork,
-  getDocFromServer,
   getFirestore,
   initializeFirestore,
 } from 'firebase/firestore';
@@ -32,9 +35,14 @@ function createFirestoreInstance(firebaseApp: FirebaseApp, databaseId: string): 
   try {
     return initializeFirestore(
       firebaseApp,
-      {
-        experimentalAutoDetectLongPolling: true,
-      },
+      typeof window !== 'undefined'
+        ? {
+            experimentalForceLongPolling: true,
+            experimentalLongPollingOptions: {
+              timeoutSeconds: 20,
+            },
+          }
+        : {},
       databaseId
     );
   } catch {
@@ -66,6 +74,25 @@ export async function ensureGuestAnonymousAuth(): Promise<string | null> {
   }
 }
 
+export async function sendOwnerPasswordResetEmail(email: string): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail) {
+    throw new Error('No email address is linked to this account.');
+  }
+  await sendPasswordResetEmail(auth, cleanEmail);
+}
+
+export async function updateOwnerDisplayName(displayName: string): Promise<void> {
+  const cleanName = displayName.trim().slice(0, 80);
+  if (!cleanName) {
+    throw new Error('Display name cannot be empty.');
+  }
+  if (!auth.currentUser) {
+    throw new Error('Please sign in again before updating your profile.');
+  }
+  await updateProfile(auth.currentUser, { displayName: cleanName });
+}
+
 export function isOfflineFirestoreError(error: unknown): boolean {
   const code =
     typeof error === 'object' && error !== null && 'code' in error
@@ -75,7 +102,9 @@ export function isOfflineFirestoreError(error: unknown): boolean {
   return (
     code.includes('unavailable') ||
     msg.includes('client is offline') ||
-    msg.includes('failed to get document because the client is offline')
+    msg.includes('failed to get document because the client is offline') ||
+    msg.includes('could not reach cloud firestore backend') ||
+    msg.includes("backend didn't respond")
   );
 }
 
@@ -85,6 +114,12 @@ export async function ensureFirestoreNetwork(): Promise<void> {
   } catch {
     // Ignore network enable errors when device is offline
   }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    void ensureFirestoreNetwork();
+  });
 }
 
 export enum OperationType {

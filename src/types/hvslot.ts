@@ -10,8 +10,11 @@ export type BookingStatus =
   | 'Pending'
   | 'Reconfirmed'
   | 'Confirmed'
+  | 'In-Service'
+  | 'Stock Verified / Quoted'
   | 'In Progress / Packed'
   | 'Packed / Ready'
+  | 'Dispatched / Shipped'
   | 'Shipped'
   | 'Completed / Delivered'
   | 'Completed'
@@ -19,6 +22,7 @@ export type BookingStatus =
   | 'Rescheduled'
   | 'Cancelled'
   | 'No-Show'
+  | 'Unclaimed'
   | 'lead'
   | 'new';
 
@@ -206,6 +210,13 @@ export interface BookingRecord {
   assignedStaff?: string;
   assignedStationOrTable?: string;
   confirmedTimeWindow?: string;
+  therapistGenderPref?: string;
+  pressurePref?: string;
+  englishReceiptRequested?: boolean;
+  partnerShopNote?: string;
+  courierName?: string;
+  trackingNumber?: string;
+  packagingNotes?: string;
   bookedByAgent?: string;
   salesAgent?: string;
   thankYouNote?: string;
@@ -248,6 +259,11 @@ export interface BrandCustomerProfile {
   totalBookingsCount: number;
   totalEstimatedSpend: number;
   bookingHistory: CustomerBookingHistoryEntry[];
+  tags?: string[];
+  preferencesNote?: string;
+  defaultFulfillment?: string;
+  shippingAddressNote?: string;
+  topSkus?: string[];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -314,6 +330,8 @@ export interface BrandServiceItem {
   variants?: { label: string; durationMins: number; priceVnd: number }[];
   badge?: string;
   imageUrl?: string;
+  imageAlt?: string;
+  seoSummary?: string;
   iconKey?: SpaIconKey;
   stockStatus?: CatalogStockStatus;
   featured?: boolean;
@@ -378,6 +396,11 @@ export interface BrandProductItem {
   variants?: BrandProductVariant[];
   badge?: string;
   imageUrl?: string;
+  imageAlt?: string;
+  seoSummary?: string;
+  countryOfOrigin?: string;
+  batchLabel?: string;
+  batchDropDate?: string;
   stockStatus?: CatalogStockStatus;
   featured?: boolean;
   sortOrder?: number;
@@ -408,12 +431,25 @@ export interface LocalizedBrandProfileText {
   faqs?: BrandFaqItem[];
 }
 
+export type BrandSchemaType =
+  | 'DaySpa'
+  | 'HealthAndBeautyBusiness'
+  | 'BeautySalon'
+  | 'LocalBusiness'
+  | 'Store'
+  | 'OnlineStore'
+  | 'Organization';
+
+export type PreorderShippingScope = 'Vietnam Domestic' | 'Vietnam + Cross-Border Inquiry';
+
 export interface BrandBusinessInfo {
   tagline: string;
   tagline_vi?: string;
   description?: string;
   location: string;
   city?: string;
+  neighborhoodArea?: string;
+  country?: string;
   districtOrArea?: string;
   hours: string;
   hours_vi?: string;
@@ -425,9 +461,17 @@ export interface BrandBusinessInfo {
   email: string;
   website?: string;
   contactPageUrl?: string;
+  googleMapsUrl?: string;
   seoTitle?: string;
   seoDescription?: string;
   keywords?: string;
+  schemaType?: BrandSchemaType;
+  priceRange?: string;
+  geoLat?: number;
+  geoLng?: number;
+  sameAs?: string[];
+  originRegion?: string;
+  shippingScope?: PreorderShippingScope;
   trustPillars: string[];
   faqs: BrandFaqItem[];
   faqs_i18n?: Partial<Record<LangCode, BrandFaqItem[]>>;
@@ -502,6 +546,7 @@ export interface BrandDocument {
   templateId: BrandTemplateId;
   status: BrandPublishStatus;
   subdomainStatus: SubdomainStatus;
+  customDomainStatus?: 'none' | 'pending' | 'active';
   enabledModes: BookingIntentMode[];
   themeTokens: BrandThemeTokens;
   businessInfo: BrandBusinessInfo;
@@ -548,6 +593,7 @@ export interface BrandUpdatePost {
   imageUrl?: string;
   pinned: boolean;
   published: boolean;
+  category?: 'promo' | 'update' | 'drop' | 'notice';
   expiresAt?: string;
   i18n?: Partial<Record<LangCode, LocalizedUpdateText>>;
   createdAt: string;
@@ -719,6 +765,10 @@ export interface MemberFollowUpRecord {
   nextFollowUpDate: string;
   lastFollowedUpAt: string;
   followUpNote: string;
+  tags?: string[];
+  preferencesNote?: string;
+  defaultFulfillment?: string;
+  shippingAddressNote?: string;
   followUpHistory: FollowUpLogEntry[];
 }
 

@@ -5,6 +5,58 @@ interface MarkdownContentProps {
   className?: string;
 }
 
+export interface MarkdownHeadingItem {
+  level: 2 | 3;
+  text: string;
+  id: string;
+}
+
+export function slugifyMarkdownHeading(raw: string): string {
+  const clean = (raw || '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[*_`]/g, '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return clean || 'section';
+}
+
+export function extractMarkdownHeadings(content: string): MarkdownHeadingItem[] {
+  const lines = (content || '').replace(/\r\n/g, '\n').split('\n');
+  const seen = new Map<string, number>();
+  const headings: MarkdownHeadingItem[] = [];
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    let level: 2 | 3 | null = null;
+    let text = '';
+    if (trimmed.startsWith('### ')) {
+      level = 3;
+      text = trimmed.slice(4).trim();
+    } else if (trimmed.startsWith('## ')) {
+      level = 2;
+      text = trimmed.slice(3).trim();
+    }
+    if (!level || !text) continue;
+    const base = slugifyMarkdownHeading(text);
+    const count = seen.get(base) || 0;
+    seen.set(base, count + 1);
+    const id = count === 0 ? base : `${base}-${count + 1}`;
+    headings.push({
+      level,
+      text: text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*_`]/g, ''),
+      id,
+    });
+  }
+
+  return headings;
+}
+
 /**
  * Safe, zero-HTML-injection Markdown renderer for platform news & SaaS update bodies.
  * Supports headings (##, ###), paragraphs, bullet/numbered lists, blockquotes,
@@ -72,6 +124,13 @@ function renderInlineTokens(text: string): React.ReactNode[] {
 export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, className = '' }) => {
   const lines = (content || '').replace(/\r\n/g, '\n').split('\n');
   const blocks: React.ReactNode[] = [];
+  const seenHeadingIds = new Map<string, number>();
+  const nextHeadingId = (rawText: string): string => {
+    const base = slugifyMarkdownHeading(rawText);
+    const count = seenHeadingIds.get(base) || 0;
+    seenHeadingIds.set(base, count + 1);
+    return count === 0 ? base : `${base}-${count + 1}`;
+  };
   let i = 0;
   let blockKey = 0;
 
@@ -86,12 +145,15 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
 
     // Headings
     if (trimmed.startsWith('### ')) {
+      const headingText = trimmed.slice(4).trim();
+      const headingId = nextHeadingId(headingText);
       blocks.push(
         <h3
           key={`h3-${blockKey++}`}
-          className="text-lg sm:text-xl font-bold text-espresso-dark tracking-tight pt-3"
+          id={headingId}
+          className="scroll-mt-24 text-lg sm:text-xl font-bold text-espresso-dark tracking-tight pt-3"
         >
-          {renderInlineTokens(trimmed.slice(4))}
+          {renderInlineTokens(headingText)}
         </h3>
       );
       i += 1;
@@ -99,12 +161,15 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({ content, class
     }
 
     if (trimmed.startsWith('## ')) {
+      const headingText = trimmed.slice(3).trim();
+      const headingId = nextHeadingId(headingText);
       blocks.push(
         <h2
           key={`h2-${blockKey++}`}
-          className="text-xl sm:text-2xl font-bold text-espresso-dark tracking-tight pt-4"
+          id={headingId}
+          className="scroll-mt-24 text-xl sm:text-2xl font-bold text-espresso-dark tracking-tight pt-4"
         >
-          {renderInlineTokens(trimmed.slice(3))}
+          {renderInlineTokens(headingText)}
         </h2>
       );
       i += 1;

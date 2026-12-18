@@ -8,6 +8,7 @@ import {
   FileText,
   Globe,
   Image as ImageIcon,
+  Link2,
   Loader2,
   Plus,
   Save,
@@ -45,6 +46,7 @@ import {
 import { ImageSpecCard } from './OwnerSetupGuideModal';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { DEFAULT_SCHEDULING_CONFIG, type BrandSchedulingConfig } from '../../utils/schedulingRules';
+import { buildBrandItemUrl } from '../../utils/seo';
 
 const TARGET_LANG_TABS: { code: TargetTranslationLang; label: string; name: string }[] = [
   { code: 'vi', label: 'VI', name: 'Tiếng Việt' },
@@ -145,6 +147,7 @@ export function CatalogAndMediaPanel({
   const [catalogFeedback, setCatalogFeedback] = useState('');
   const [translateError, setTranslateError] = useState('');
   const [copiedMediaUrl, setCopiedMediaUrl] = useState<string | null>(null);
+  const [copiedDeepLinkId, setCopiedDeepLinkId] = useState<string | null>(null);
   const [pendingDeleteItem, setPendingDeleteItem] = useState<{
     kind: 'service' | 'product';
     idx: number;
@@ -204,6 +207,72 @@ export function CatalogAndMediaPanel({
 
   const toggleExpand = (id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const cycleStockStatus = (current?: CatalogStockStatus): CatalogStockStatus => {
+    const order: CatalogStockStatus[] = ['available', 'limited', 'sold_out', 'hidden'];
+    const idx = order.indexOf(current || 'available');
+    return order[(idx + 1) % order.length];
+  };
+
+  const duplicateService = (idx: number) => {
+    const src = services[idx];
+    if (!src) return;
+    const copyId = `svc_${Date.now().toString(36)}`;
+    const copy: BrandServiceItem = {
+      ...src,
+      id: copyId,
+      name: `${src.name} (Copy)`,
+      refCode: `HVS-S${String(services.length + 1).padStart(2, '0')}`,
+      sortOrder: idx + 1,
+    };
+    const next = [...services.slice(0, idx + 1), copy, ...services.slice(idx + 1)].map((item, i) => ({
+      ...item,
+      sortOrder: i,
+    }));
+    setServices(next);
+    setExpandedIds((prev) => ({ ...prev, [copyId]: true }));
+    setCatalogFeedback('Duplicated service — click Save Catalog to publish ✓');
+  };
+
+  const moveService = (idx: number, delta: -1 | 1) => {
+    const target = idx + delta;
+    if (target < 0 || target >= services.length) return;
+    const next = [...services];
+    const [moved] = next.splice(idx, 1);
+    next.splice(target, 0, moved);
+    setServices(next.map((item, i) => ({ ...item, sortOrder: i })));
+    setCatalogFeedback('Updated display order — click Save Catalog to publish ✓');
+  };
+
+  const duplicateProduct = (idx: number) => {
+    const src = products[idx];
+    if (!src) return;
+    const copyId = `prd_${Date.now().toString(36)}`;
+    const copy: BrandProductItem = {
+      ...src,
+      id: copyId,
+      name: `${src.name} (Copy)`,
+      refCode: `HVS-P${String(products.length + 1).padStart(2, '0')}`,
+      sortOrder: idx + 1,
+    };
+    const next = [...products.slice(0, idx + 1), copy, ...products.slice(idx + 1)].map((item, i) => ({
+      ...item,
+      sortOrder: i,
+    }));
+    setProducts(next);
+    setExpandedIds((prev) => ({ ...prev, [copyId]: true }));
+    setCatalogFeedback('Duplicated product — click Save Catalog to publish ✓');
+  };
+
+  const moveProduct = (idx: number, delta: -1 | 1) => {
+    const target = idx + delta;
+    if (target < 0 || target >= products.length) return;
+    const next = [...products];
+    const [moved] = next.splice(idx, 1);
+    next.splice(target, 0, moved);
+    setProducts(next.map((item, i) => ({ ...item, sortOrder: i })));
+    setCatalogFeedback('Updated display order — click Save Catalog to publish ✓');
   };
 
   const getItemLangTab = (id: string): TargetTranslationLang =>
@@ -599,11 +668,94 @@ export function CatalogAndMediaPanel({
     }
   };
 
+  const handleCopyItemDeepLink = async (
+    itemId: string,
+    refCode: string,
+    mode: 'booking' | 'preorder'
+  ) => {
+    try {
+      const url = buildBrandItemUrl(brandDoc.brandSlug, refCode, mode, false);
+      await navigator.clipboard.writeText(url);
+      setCopiedDeepLinkId(itemId);
+      setTimeout(() => setCopiedDeepLinkId(null), 2000);
+    } catch {
+      // Ignored
+    }
+  };
+
   const { supportsBooking, supportsPreorder, supportsBoth } =
     getBrandModeCapabilities(brandDoc);
+  const isPreorderOnly = supportsPreorder && !supportsBooking;
+  const isServiceOnly = supportsBooking && !supportsPreorder;
 
   return (
     <div className="space-y-4">
+      {/* Role-Specific CMS Context Header */}
+      <div className="bg-white rounded-2xl border border-champagne/65 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div className="text-[10px] font-bold uppercase tracking-wider text-champagne">
+            {isPreorderOnly
+              ? 'CMS Type 03 · Physical Product Pre-Order Storefront'
+              : isServiceOnly
+                ? 'CMS Type 02 · Service Booking Storefront'
+                : 'Hybrid Storefront CMS · Services & Pre-Order'}
+          </div>
+          <h2 className="text-base sm:text-lg font-extrabold text-espresso mt-0.5">
+            {isPreorderOnly
+              ? `${brandDoc.businessName} — SKU Catalog, Fulfillment & COD CMS`
+              : isServiceOnly
+                ? `${brandDoc.businessName} — Treatment Menu, Schedule & Arrival CMS`
+                : `${brandDoc.businessName} — Unified Catalog & Storefront CMS`}
+          </h2>
+          <p className="text-xs text-slate mt-0.5">
+            {isPreorderOnly
+              ? 'Manage physical SKUs, pack sizes/variants, COD delivery & pickup policy, and R2 product photography.'
+              : isServiceOnly
+                ? 'Manage bookable treatments, session durations, 24h arrival rules, and R2 venue photography.'
+                : 'Manage bookable services, physical products, scheduling rules, and R2 media assets.'}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 shrink-0 border-t sm:border-t-0 sm:border-l border-champagne/30 pt-2.5 sm:pt-0 sm:pl-4 text-xs">
+          {isPreorderOnly ? (
+            <>
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate">Active SKUs</div>
+                <div className="text-base font-extrabold text-espresso tabular-nums">
+                  {products.filter((p) => (p.stockStatus || 'available') !== 'hidden').length}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate">Settlement</div>
+                <div className="text-xs font-bold text-espresso mt-0.5">Zero Deposit · COD</div>
+              </div>
+            </>
+          ) : isServiceOnly ? (
+            <>
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate">Treatments</div>
+                <div className="text-base font-extrabold text-espresso tabular-nums">
+                  {services.filter((s) => (s.stockStatus || 'available') !== 'hidden').length}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate">Settlement</div>
+                <div className="text-xs font-bold text-espresso mt-0.5">Zero Deposit · Pay on Arrival</div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate">Services / SKUs</div>
+                <div className="text-base font-extrabold text-espresso tabular-nums">
+                  {services.length} / {products.length}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
       {readOnly && (
         <div className="rounded-2xl bg-sunburst/25 border border-champagne px-4 py-3 text-xs text-espresso font-medium">
           <strong>Read-Only View (Staff Role):</strong> You can browse{' '}
@@ -624,7 +776,11 @@ export function CatalogAndMediaPanel({
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-champagne/25">
               <div>
                 <h2 className="text-base font-bold text-espresso">
-                  Storefront Copy &amp; Hours
+                  {isPreorderOnly
+                    ? 'Storefront Positioning, Pickup Hub & Shipping Policy'
+                    : isServiceOnly
+                      ? 'Sanctuary Profile, Hours & Arrival Policy'
+                      : 'Storefront Copy & Hours'}
                 </h2>
                 <p className="text-xs text-slate">
                   Updates live copy shown on{' '}
@@ -679,12 +835,17 @@ export function CatalogAndMediaPanel({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-bold text-espresso block mb-1">
-                    Tagline / Hero Subtitle (EN)
+                    {isPreorderOnly ? 'Brand Positioning Tagline (EN)' : 'Hero Tagline / Promise (EN)'}
                   </label>
                   <input
                     type="text"
                     value={tagline}
                     onChange={(e) => setTagline(e.target.value)}
+                    placeholder={
+                      isPreorderOnly
+                        ? 'e.g., Direct-from-Origin Vietnam Specialty Goods · COD Available'
+                        : 'e.g., Quiet Luxury Spa & Recovery · Zero Deposit, Pay on Arrival'
+                    }
                     className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
                   />
                 </div>
@@ -705,23 +866,33 @@ export function CatalogAndMediaPanel({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-bold text-espresso block mb-1">
-                    Address / Location
+                    {isPreorderOnly ? 'Dispatch Hub / Pickup Location' : 'Venue Address / Location'}
                   </label>
                   <input
                     type="text"
                     value={location}
                     onChange={(e) => setLocation(e.target.value)}
+                    placeholder={
+                      isPreorderOnly
+                        ? 'e.g., Da Nang Dispatch Hub · Nationwide Vietnam Delivery'
+                        : 'e.g., 128 An Thuong 2, Ngu Hanh Son, Da Nang'
+                    }
                     className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
                   />
                 </div>
                 <div>
                   <label className="text-xs font-bold text-espresso block mb-1">
-                    Opening Hours
+                    {isPreorderOnly ? 'Dispatch & Hotline Hours' : 'Opening & Last-Booking Hours'}
                   </label>
                   <input
                     type="text"
                     value={hours}
                     onChange={(e) => setHours(e.target.value)}
+                    placeholder={
+                      isPreorderOnly
+                        ? 'e.g., Daily 08:30 – 20:00 (GMT+7)'
+                        : 'e.g., Open Daily 09:00 – 02:00 AM'
+                    }
                     className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
                   />
                 </div>
@@ -730,18 +901,23 @@ export function CatalogAndMediaPanel({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-bold text-espresso block mb-1">
-                    Highlight Notice
+                    {isPreorderOnly ? 'Origin / Batch Highlight Notice' : 'Sanctuary Highlight Notice'}
                   </label>
                   <input
                     type="text"
                     value={highlightBadge}
                     onChange={(e) => setHighlightBadge(e.target.value)}
+                    placeholder={
+                      isPreorderOnly
+                        ? 'e.g., Small-Batch Fresh Harvest · Direct Producer Pricing'
+                        : 'e.g., Late-Night Flight Recovery · Private Couple Rooms'
+                    }
                     className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
                   />
                 </div>
                 <div>
                   <label className="text-xs font-bold text-espresso block mb-1">
-                    Public Phone / Zalo
+                    Public Phone / WhatsApp / Zalo
                   </label>
                   <input
                     type="text"
@@ -754,7 +930,9 @@ export function CatalogAndMediaPanel({
 
               <div>
                 <label className="text-xs font-bold text-espresso block mb-1">
-                  Trust Pillars (one per line, max 4 shown)
+                  {isPreorderOnly
+                    ? 'Fulfillment & Quality Assurance Pillars (one per line, max 4 shown)'
+                    : 'Hospitality Trust Pillars (one per line, max 4 shown)'}
                 </label>
                 <textarea
                   rows={2}
@@ -768,14 +946,19 @@ export function CatalogAndMediaPanel({
                 <label className="text-xs font-bold text-espresso block mb-1">
                   {supportsBoth
                     ? 'Booking / Shipping Policy Note'
-                    : supportsPreorder
-                      ? 'Shipping & Fulfillment Policy Note'
-                      : 'Booking & Cancellation Policy Note'}
+                    : isPreorderOnly
+                      ? 'Vietnam Delivery, Shipping & COD Settlement Policy'
+                      : 'Arrival, Cancellation & Pay-on-Arrival Policy'}
                 </label>
                 <input
                   type="text"
                   value={shippingPolicyNote}
                   onChange={(e) => setShippingPolicyNote(e.target.value)}
+                  placeholder={
+                    isPreorderOnly
+                      ? 'e.g., Same-day Da Nang courier & nationwide Vietnam COD; export quotes within 24h.'
+                      : 'e.g., Zero upfront deposit — free reschedule up to 2 hours before arrival.'
+                  }
                   className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
                 />
               </div>
@@ -1113,6 +1296,67 @@ export function CatalogAndMediaPanel({
                             </div>
                           </button>
 
+                          {!readOnly && (
+                            <div className="hidden sm:flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextStatus = cycleStockStatus(stockStatus);
+                                  setServices((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx
+                                        ? {
+                                            ...item,
+                                            stockStatus: nextStatus,
+                                            isActive: nextStatus !== 'hidden',
+                                          }
+                                        : item
+                                    )
+                                  );
+                                }}
+                                title="Cycle availability status"
+                                className={`h-8 px-2 rounded-lg text-[10px] font-bold border transition ${
+                                  stockStatus === 'available'
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    : stockStatus === 'limited'
+                                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                      : stockStatus === 'sold_out'
+                                        ? 'bg-red-50 text-red-700 border-red-200'
+                                        : 'bg-white text-slate border-champagne/40'
+                                }`}
+                              >
+                                {STOCK_STATUS_OPTIONS.find((o) => o.value === stockStatus)?.label ||
+                                  'Available'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => moveService(idx, -1)}
+                                disabled={idx === 0}
+                                title="Move up"
+                                className="w-7 h-8 rounded-lg bg-white border border-champagne/35 text-espresso flex items-center justify-center disabled:opacity-35"
+                              >
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => moveService(idx, 1)}
+                                disabled={idx === services.length - 1}
+                                title="Move down"
+                                className="w-7 h-8 rounded-lg bg-white border border-champagne/35 text-espresso flex items-center justify-center disabled:opacity-35"
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => duplicateService(idx)}
+                                title="Duplicate service"
+                                className="w-8 h-8 rounded-lg bg-white border border-champagne/35 text-espresso hover:bg-sunburst/30 flex items-center justify-center"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => toggleExpand(svc.id)}
@@ -1406,6 +1650,76 @@ export function CatalogAndMediaPanel({
                                 placeholder="Cold-pressed coconut oil&#10;Private suite with herbal tea"
                                 className="w-full p-2 rounded-lg bg-cream border border-champagne/40 text-xs text-espresso"
                               />
+                            </div>
+
+                            {/* Per-Service SEO / AIO Fields & Direct Deep Link */}
+                            <div className="space-y-2 rounded-lg border border-champagne/35 bg-cream/55 p-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11px] font-bold text-espresso">
+                                  SEO / AI Search Fields &amp; Direct Link
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleCopyItemDeepLink(
+                                      svc.id,
+                                      svc.refCode || `HVS-S${String(idx + 1).padStart(2, '0')}`,
+                                      'booking'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 rounded-lg bg-white border border-champagne/45 hover:border-champagne text-[11px] font-bold text-espresso inline-flex items-center gap-1"
+                                >
+                                  {copiedDeepLinkId === svc.id ? (
+                                    <>
+                                      <Check className="w-3 h-3 text-emerald-700" />
+                                      <span>Copied Link</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Link2 className="w-3 h-3 text-champagne" />
+                                      <span>Copy Direct Link</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <div>
+                                  <label className="text-[11px] font-bold text-slate block mb-1">
+                                    Image Alt Text (optional)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={svc.imageAlt || ''}
+                                    onChange={(e) =>
+                                      setServices((prev) =>
+                                        prev.map((item, i) =>
+                                          i === idx ? { ...item, imageAlt: e.target.value } : item
+                                        )
+                                      )
+                                    }
+                                    placeholder={`${svc.name} at ${brandDoc.businessName}`}
+                                    className="w-full h-8 px-2.5 rounded-lg bg-white border border-champagne/35 text-xs text-espresso"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[11px] font-bold text-slate block mb-1">
+                                    1-Sentence AI / SEO Summary (optional)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={svc.seoSummary || ''}
+                                    onChange={(e) =>
+                                      setServices((prev) =>
+                                        prev.map((item, i) =>
+                                          i === idx ? { ...item, seoSummary: e.target.value } : item
+                                        )
+                                      )
+                                    }
+                                    placeholder="Concise summary for Google & AI Overviews"
+                                    className="w-full h-8 px-2.5 rounded-lg bg-white border border-champagne/35 text-xs text-espresso"
+                                  />
+                                </div>
+                              </div>
                             </div>
 
                             {/* Duration / Price Variants */}
@@ -1870,6 +2184,69 @@ export function CatalogAndMediaPanel({
                             </div>
                           </button>
 
+                          {!readOnly && (
+                            <div className="hidden sm:flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextStatus = cycleStockStatus(stockStatus);
+                                  setProducts((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx
+                                        ? {
+                                            ...item,
+                                            stockStatus: nextStatus,
+                                            isActive: nextStatus !== 'hidden',
+                                          }
+                                        : item
+                                    )
+                                  );
+                                }}
+                                title="Cycle stock availability"
+                                className={`h-8 px-2 rounded-lg text-[10px] font-bold border transition ${
+                                  stockStatus === 'available'
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    : stockStatus === 'limited'
+                                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                      : stockStatus === 'sold_out'
+                                        ? 'bg-red-50 text-red-700 border-red-200'
+                                        : 'bg-white text-slate border-champagne/40'
+                                }`}
+                              >
+                                {stockStatus === 'available'
+                                  ? 'In Stock'
+                                  : STOCK_STATUS_OPTIONS.find((o) => o.value === stockStatus)
+                                      ?.label || 'In Stock'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => moveProduct(idx, -1)}
+                                disabled={idx === 0}
+                                title="Move up"
+                                className="w-7 h-8 rounded-lg bg-white border border-champagne/35 text-espresso flex items-center justify-center disabled:opacity-35"
+                              >
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => moveProduct(idx, 1)}
+                                disabled={idx === products.length - 1}
+                                title="Move down"
+                                className="w-7 h-8 rounded-lg bg-white border border-champagne/35 text-espresso flex items-center justify-center disabled:opacity-35"
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => duplicateProduct(idx)}
+                                title="Duplicate product"
+                                className="w-8 h-8 rounded-lg bg-white border border-champagne/35 text-espresso hover:bg-sunburst/30 flex items-center justify-center"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => toggleExpand(prd.id)}
@@ -2208,6 +2585,135 @@ export function CatalogAndMediaPanel({
                                 }
                                 className="w-full p-2 rounded-lg bg-cream border border-champagne/40 text-xs text-espresso"
                               />
+                            </div>
+
+                            {/* Per-Product SEO / Origin / Batch Fields & Direct Deep Link */}
+                            <div className="space-y-2 rounded-lg border border-champagne/35 bg-cream/55 p-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11px] font-bold text-espresso">
+                                  SKU Origin, Batch &amp; AI Search Fields
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleCopyItemDeepLink(
+                                      prd.id,
+                                      prd.refCode || `HVS-P${String(idx + 1).padStart(2, '0')}`,
+                                      'preorder'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 rounded-lg bg-white border border-champagne/45 hover:border-champagne text-[11px] font-bold text-espresso inline-flex items-center gap-1"
+                                >
+                                  {copiedDeepLinkId === prd.id ? (
+                                    <>
+                                      <Check className="w-3 h-3 text-emerald-700" />
+                                      <span>Copied Link</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Link2 className="w-3 h-3 text-champagne" />
+                                      <span>Copy Direct Link</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <div>
+                                  <label className="text-[11px] font-bold text-slate block mb-1">
+                                    Country / Origin
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={prd.countryOfOrigin || ''}
+                                    onChange={(e) =>
+                                      setProducts((prev) =>
+                                        prev.map((item, i) =>
+                                          i === idx
+                                            ? { ...item, countryOfOrigin: e.target.value }
+                                            : item
+                                        )
+                                      )
+                                    }
+                                    placeholder="e.g., Dak Lak, Vietnam"
+                                    className="w-full h-8 px-2.5 rounded-lg bg-white border border-champagne/35 text-xs text-espresso"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[11px] font-bold text-slate block mb-1">
+                                    Batch Label (optional)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={prd.batchLabel || ''}
+                                    onChange={(e) =>
+                                      setProducts((prev) =>
+                                        prev.map((item, i) =>
+                                          i === idx ? { ...item, batchLabel: e.target.value } : item
+                                        )
+                                      )
+                                    }
+                                    placeholder="e.g., Harvest Lot #26-04"
+                                    className="w-full h-8 px-2.5 rounded-lg bg-white border border-champagne/35 text-xs text-espresso"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[11px] font-bold text-slate block mb-1">
+                                    Batch Drop Date (optional)
+                                  </label>
+                                  <input
+                                    type="date"
+                                    value={prd.batchDropDate || ''}
+                                    onChange={(e) =>
+                                      setProducts((prev) =>
+                                        prev.map((item, i) =>
+                                          i === idx
+                                            ? { ...item, batchDropDate: e.target.value }
+                                            : item
+                                        )
+                                      )
+                                    }
+                                    className="w-full h-8 px-2.5 rounded-lg bg-white border border-champagne/35 text-xs font-mono text-espresso"
+                                  />
+                                </div>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <div>
+                                  <label className="text-[11px] font-bold text-slate block mb-1">
+                                    Product Image Alt Text
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={prd.imageAlt || ''}
+                                    onChange={(e) =>
+                                      setProducts((prev) =>
+                                        prev.map((item, i) =>
+                                          i === idx ? { ...item, imageAlt: e.target.value } : item
+                                        )
+                                      )
+                                    }
+                                    placeholder={`${prd.name} — ${brandDoc.businessName}`}
+                                    className="w-full h-8 px-2.5 rounded-lg bg-white border border-champagne/35 text-xs text-espresso"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[11px] font-bold text-slate block mb-1">
+                                    1-Sentence AI / SEO Summary
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={prd.seoSummary || ''}
+                                    onChange={(e) =>
+                                      setProducts((prev) =>
+                                        prev.map((item, i) =>
+                                          i === idx ? { ...item, seoSummary: e.target.value } : item
+                                        )
+                                      )
+                                    }
+                                    placeholder="Concise SKU summary for Product JSON-LD & llms.txt"
+                                    className="w-full h-8 px-2.5 rounded-lg bg-white border border-champagne/35 text-xs text-espresso"
+                                  />
+                                </div>
+                              </div>
                             </div>
 
                             {/* Spec1 & Spec2 Options Editor */}

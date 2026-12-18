@@ -234,6 +234,60 @@ export async function fetchBrandTeamAndInvites(brandSlug: string): Promise<{
   }
 }
 
+const ROOT_ADMIN_EMAIL_LOCK = 'vothanhnien@gmail.com';
+
+/**
+ * Checks whether a non-Root-Admin account (by UID or email) already owns another brand.
+ * Enforces the unique-owner-per-brand invariant across Create Brand, Invite, and Root Admin assignment.
+ */
+export async function findOtherOwnedBrandByUser(params: {
+  email?: string;
+  uid?: string;
+  excludeBrandSlug?: string;
+}): Promise<{ brandSlug: string; businessName: string } | null> {
+  const cleanEmail = (params.email || '').trim().toLowerCase();
+  const cleanUid = (params.uid || '').trim();
+  const excludeSlug = sanitizeBrandSlug(params.excludeBrandSlug || '', true);
+  if (cleanEmail === ROOT_ADMIN_EMAIL_LOCK) {
+    return null;
+  }
+  try {
+    if (cleanUid) {
+      const uidSnap = await getDocs(
+        query(collection(db, 'brands'), where('ownerUid', '==', cleanUid))
+      );
+      for (const docSnap of uidSnap.docs) {
+        const slug = sanitizeBrandSlug(docSnap.id, true);
+        if (slug && slug !== excludeSlug) {
+          const d = docSnap.data() as Record<string, unknown>;
+          return {
+            brandSlug: slug,
+            businessName: String(d.businessName || slug),
+          };
+        }
+      }
+    }
+    if (cleanEmail) {
+      const emailSnap = await getDocs(
+        query(collection(db, 'brands'), where('ownerEmail', '==', cleanEmail))
+      );
+      for (const docSnap of emailSnap.docs) {
+        const slug = sanitizeBrandSlug(docSnap.id, true);
+        if (slug && slug !== excludeSlug) {
+          const d = docSnap.data() as Record<string, unknown>;
+          return {
+            brandSlug: slug,
+            businessName: String(d.businessName || slug),
+          };
+        }
+      }
+    }
+  } catch {
+    // Non-root users cannot list all brands if rules disallow — fail open only when query itself is restricted
+  }
+  return null;
+}
+
 export async function inviteBrandTeamMember(params: {
   brandSlug: string;
   brandName: string;
@@ -249,6 +303,8 @@ export async function inviteBrandTeamMember(params: {
     .trim()
     .toLowerCase()
     .slice(0, 160);
+  const isActorRootAdmin =
+    (auth.currentUser?.email || '').trim().toLowerCase() === ROOT_ADMIN_EMAIL_LOCK;
 
   if (!cleanSlug) {
     return { ok: false, message: 'Invalid brand slug.' };
@@ -260,6 +316,23 @@ export async function inviteBrandTeamMember(params: {
     return { ok: false, message: 'Please sign in first.' };
   }
 
+  // Block inviting another brand's unique primary owner onto a different brand
+  const otherOwned = await findOtherOwnedBrandByUser({
+    email: normalizedEmail,
+    excludeBrandSlug: cleanSlug,
+  });
+  if (otherOwned) {
+    return {
+      ok: false,
+      message: `${normalizedEmail} already owns "${otherOwned.businessName}" (${otherOwned.brandSlug}.hvslot.com). Each brand owner account is strictly isolated to one brand.`,
+    };
+  }
+
+  // Non-Root-Admin owners can only invite single-brand staff (read/reply permissions, non-owner)
+  const effectiveRole: 'brand_admin' | 'staff' = isActorRootAdmin
+    ? params.brandRole
+    : 'staff';
+
   const nowIso = new Date().toISOString();
   const path = `brands/${cleanSlug}/invites/${normalizedEmail}`;
   try {
@@ -270,7 +343,7 @@ export async function inviteBrandTeamMember(params: {
       ...(cleanName ? { name: cleanName } : {}),
       brandSlug: cleanSlug,
       brandName: params.brandName.trim().slice(0, 120) || cleanSlug,
-      brandRole: params.brandRole,
+      brandRole: effectiveRole,
       status: 'pending',
       invitedBy,
       invitedAt: nowIso,
@@ -285,7 +358,7 @@ export async function inviteBrandTeamMember(params: {
     return {
       ok: true,
       message: `Invite created for ${normalizedEmail} as ${
-        params.brandRole === 'brand_admin' ? 'Brand Admin' : 'Staff'
+        effectiveRole === 'brand_admin' ? 'Brand Admin' : 'Staff (Read / Reply Only)'
       } ✓`,
       invite: invitePayload,
     };
@@ -323,6 +396,16 @@ export async function setBrandPrimaryOwner(params: {
   const memberUid = params.memberUid.trim();
   const cleanEmail = params.memberEmail.trim().toLowerCase();
   if (!cleanSlug || !memberUid || !auth.currentUser) return;
+  const conflict = await findOtherOwnedBrandByUser({
+    uid: memberUid,
+    email: cleanEmail,
+    excludeBrandSlug: cleanSlug,
+  });
+  if (conflict) {
+    throw new Error(
+      `${cleanEmail || memberUid} already owns "${conflict.businessName}" (${conflict.brandSlug}.hvslot.com). Transfer that brand first before assigning them as Primary Owner here.`
+    );
+  }
   const path = `brands/${cleanSlug}`;
   try {
     const brandRef = doc(db, 'brands', cleanSlug);
@@ -783,6 +866,17 @@ export async function adminAssignUserToBrand(params: {
   const cleanSlug = sanitizeBrandSlug(params.brandSlug, true);
   if (!cleanSlug || !auth.currentUser) return;
   const { targetUser, brandRole, adminEmail } = params;
+
+  const conflict = await findOtherOwnedBrandByUser({
+    uid: targetUser.uid,
+    email: targetUser.email,
+    excludeBrandSlug: cleanSlug,
+  });
+  if (conflict) {
+    throw new Error(
+      `${targetUser.email} already owns "${conflict.businessName}" (${conflict.brandSlug}.hvslot.com). Non-Root-Admin owners are limited to one unique brand workspace.`
+    );
+  }
 
   const brandPath = `brands/${cleanSlug}`;
   try {

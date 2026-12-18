@@ -147,8 +147,14 @@ export function sortBookingsNewestFirst(items: BookingRecord[]): BookingRecord[]
   return [...items].sort((a, b) => {
     const diff = parseBookingSortTimestamp(b) - parseBookingSortTimestamp(a);
     if (diff !== 0) return diff;
-    const aUnread = a.unreadForStaff || a.status === 'Pending' || a.status === 'lead' ? 1 : 0;
-    const bUnread = b.unreadForStaff || b.status === 'Pending' || b.status === 'lead' ? 1 : 0;
+    const aUnread =
+      a.unreadForStaff || a.status === 'Pending' || a.status === 'new' || a.status === 'lead'
+        ? 1
+        : 0;
+    const bUnread =
+      b.unreadForStaff || b.status === 'Pending' || b.status === 'new' || b.status === 'lead'
+        ? 1
+        : 0;
     if (bUnread !== aUnread) return bUnread - aUnread;
     return b.code.localeCompare(a.code);
   });
@@ -175,31 +181,46 @@ export function buildFrontDeskSummaryText(params: {
 }): string {
   const { businessName, brandSlug, booking } = params;
   const { dateLabel, timeLabel } = splitBookingDateTime(booking.datetime);
-  const serviceDisplay =
-    booking.guestCount && booking.guestCount > 0 && !/guest/i.test(booking.item)
-      ? `${booking.item} • ${booking.guestCount} Guest${booking.guestCount > 1 ? 's' : ''}`
-      : booking.item;
+  const trackUrl = buildBookingReconfirmQrUrl(brandSlug, booking.refCode || booking.code);
+  const isInquiry = booking.mode === 'inquiry';
+  const serviceDisplay = booking.servicesSummary || booking.itemName || booking.item;
+  const guestLabel =
+    booking.guestCount && booking.guestCount > 0
+      ? `${booking.guestCount} Guest${booking.guestCount > 1 ? 's' : ''}`
+      : '';
+  const durationLabel =
+    booking.durationMins && booking.durationMins > 0 ? `${booking.durationMins} min` : '';
   const assignedDisplay =
     [booking.assignedStaff, booking.assignedStationOrTable].filter(Boolean).join(' • ') ||
-    'Unassigned';
-  const reminders = [
-    booking.preferences,
-    booking.staffNote,
-    'Pay on Arrival • Zero Deposit',
-  ]
+    '';
+  const notesDisplay = [booking.preferences, booking.note || booking.notes, booking.staffNote]
     .filter(Boolean)
+    .filter((v, idx, arr) => arr.indexOf(v) === idx)
     .join(' • ');
+  const balancePolicy =
+    booking.balanceNote ||
+    (isInquiry
+      ? 'Free consultation · Front desk will reply with confirmation & tailored quote'
+      : 'Pay on arrival · Zero deposit');
 
   return [
-    `SERVICE BOOKING • ${businessName.toUpperCase()} (${brandSlug}.hvslot.com)`,
-    `Estimated Total: ${booking.total}`,
-    `${booking.code} • ${dateLabel} • ${timeLabel}`,
+    `${isInquiry ? 'SERVICE INQUIRY' : 'SERVICE BOOKING'} • ${businessName.toUpperCase()} (${brandSlug}.hvslot.com)`,
+    `Ref Code: ${booking.refCode || booking.code}`,
+    `Schedule: ${dateLabel} • ${timeLabel}`,
     `Services: ${serviceDisplay}`,
-    booking.options ? `Options: ${booking.options}` : '',
-    `Staff / Room / Table: ${assignedDisplay}`,
-    `Guest: ${booking.guestName} (${booking.contact}) • ${formatReconfirmChannelLabel(booking.reconfirmChannel)}`,
-    booking.guestEmail ? `Email: ${booking.guestEmail}` : '',
-    `Reminders & Notes: ${reminders}`,
+    booking.itemRefCode ? `Service Ref: ${booking.itemRefCode}` : '',
+    [guestLabel ? `Party Size: ${guestLabel}` : '', durationLabel ? `Est. Duration: ${durationLabel}` : '']
+      .filter(Boolean)
+      .join(' • '),
+    booking.fulfillmentOrVenue ? `Visit Type: ${booking.fulfillmentOrVenue}` : '',
+    booking.options && !booking.fulfillmentOrVenue ? `Options: ${booking.options}` : '',
+    assignedDisplay ? `Assigned Staff / Room: ${assignedDisplay}` : '',
+    `Estimated Total: ${booking.totalAmount || booking.total}`,
+    `Payment / Deposit Policy: ${balancePolicy}`,
+    `Guest: ${booking.guestName} (${booking.phone || booking.guestContact || booking.contact}) • ${formatReconfirmChannelLabel(booking.contactMethod || booking.reconfirmChannel)}`,
+    booking.email || booking.guestEmail ? `Email: ${booking.email || booking.guestEmail}` : '',
+    notesDisplay ? `Preferences & Notes: ${notesDisplay}` : '',
+    `Track Booking: ${trackUrl}`,
   ]
     .filter(Boolean)
     .join('\n');

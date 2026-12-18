@@ -1229,7 +1229,7 @@ export function ManualBookingModal({
                   recordMode === 'booking' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
                 } gap-3`}
               >
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="mb-date" className="text-xs font-bold text-espresso block mb-1">
                     {recordMode === 'preorder' ? 'Delivery / Pickup Date' : 'Arrival Date'}
                   </label>
@@ -1239,21 +1239,21 @@ export function ManualBookingModal({
                     min={urgentOverride ? undefined : scheduleResult.earliestDate}
                     value={arrivalDate}
                     onChange={(e) => setArrivalDate(e.target.value)}
-                    className="w-full h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
+                    className="w-full min-w-0 max-w-full h-11 sm:h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-[16px] sm:text-xs font-mono text-espresso tabular-nums focus:outline-none focus:border-champagne"
                   />
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="mb-time" className="text-xs font-bold text-espresso block mb-1">
                     Time (24h HH:mm)
                   </label>
-                  <div className="relative">
+                  <div className="relative min-w-0">
                     <Clock className="w-3.5 h-3.5 text-champagne absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <select
                       id="mb-time"
                       value={arrivalTime}
                       onChange={(e) => setArrivalTime(e.target.value)}
-                      className="w-full h-10 pl-8 pr-3 rounded-xl bg-cream border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-champagne"
+                      className="w-full min-w-0 max-w-full h-11 sm:h-10 pl-8 pr-3 rounded-xl bg-cream border border-champagne/45 text-[16px] sm:text-xs font-mono font-semibold text-espresso tabular-nums focus:outline-none focus:border-champagne"
                     >
                       {scheduleResult.availableTimeSlots.length === 0 ? (
                         <option value="" disabled>No slots available</option>

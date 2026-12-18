@@ -24,6 +24,7 @@ export interface CreateBrandPayload {
 interface CreateBrandModalProps {
   isOpen: boolean;
   existingSlugs: string[];
+  existingOwnersByEmail?: Record<string, string>;
   onClose: () => void;
   onCreateBrand: (payload: CreateBrandPayload) => Promise<{ ok: boolean; error?: string; slug?: string }>;
 }
@@ -50,6 +51,7 @@ const TEMPLATE_OPTIONS: { value: BrandTemplateId; label: string }[] = [
 export function CreateBrandModal({
   isOpen,
   existingSlugs,
+  existingOwnersByEmail = {},
   onClose,
   onCreateBrand,
 }: CreateBrandModalProps) {
@@ -140,6 +142,16 @@ export function CreateBrandModal({
       setError(`Brand "${cleanSlug}" already exists. Choose a different subdomain slug.`);
       return;
     }
+    const cleanOwnerEmail = (ownerEmail.trim().toLowerCase() || ROOT_ADMIN_EMAIL);
+    if (cleanOwnerEmail !== ROOT_ADMIN_EMAIL) {
+      const alreadyOwnedSlug = existingOwnersByEmail[cleanOwnerEmail];
+      if (alreadyOwnedSlug) {
+        setError(
+          `${cleanOwnerEmail} already owns "${alreadyOwnedSlug}.hvslot.com". Each non-Root-Admin owner account must be unique to one brand.`
+        );
+        return;
+      }
+    }
 
     setSubmitting(true);
     try {
@@ -150,7 +162,7 @@ export function CreateBrandModal({
         templateId,
         pageType,
         status,
-        ownerEmail: ownerEmail.trim().toLowerCase() || ROOT_ADMIN_EMAIL,
+        ownerEmail: cleanOwnerEmail,
         whatsapp: whatsapp.trim(),
         address: address.trim(),
         city: city.trim(),

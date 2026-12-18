@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   Link2,
   MapPin,
   Plus,
@@ -42,6 +43,7 @@ import type {
   LangCode,
 } from '../../types/hvslot';
 import { formatBookingRulesCopy, getEffectiveBookingRules } from '../../utils/i18nData';
+import { parseDurationFromVariantLabel } from '../../utils/schedulingRules';
 import {
   buildBrandItemUrl,
   findBrandItemByRefCode,
@@ -194,6 +196,7 @@ export function SpaDefaultBookingTemplate({
       const firstVariant = srv.variants?.[0];
       const label = firstVariant ? firstVariant.label : `${srv.durationMins} ${t.common.minShort}`;
       const price = firstVariant ? firstVariant.priceVnd : srv.priceVnd;
+      const durationMins = parseDurationFromVariantLabel(firstVariant?.label, srv.durationMins);
       return [
         {
           id: srv.id,
@@ -201,6 +204,7 @@ export function SpaDefaultBookingTemplate({
           refCode,
           name: getLocalizedItemText(srv, activeLang).name,
           variantLabel: label,
+          durationMins,
           unitPrice: price,
           quantity: 1,
           lineTotal: price,
@@ -215,6 +219,7 @@ export function SpaDefaultBookingTemplate({
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [highlightedRefCode, setHighlightedRefCode] = useState('');
   const [copiedItemRef, setCopiedItemRef] = useState('');
+  const [copiedCodeRef, setCopiedCodeRef] = useState('');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [chatDrawerOpen, setChatDrawerOpen] = useState(Boolean(initialLookupCode));
   const [chatInitialTab, setChatInitialTab] = useState<'chat' | 'lookup'>(
@@ -237,6 +242,7 @@ export function SpaDefaultBookingTemplate({
     const chosenVariant = srv.variants?.[chosenIdx] || srv.variants?.[0];
     const label = chosenVariant ? chosenVariant.label : `${srv.durationMins} ${t.common.minShort}`;
     const price = chosenVariant ? chosenVariant.priceVnd : srv.priceVnd;
+    const durationMins = parseDurationFromVariantLabel(chosenVariant?.label, srv.durationMins);
     const locName = getLocalizedItemText(srv, activeLang).name;
 
     setSelectedServiceId(srv.id);
@@ -250,7 +256,7 @@ export function SpaDefaultBookingTemplate({
       if (idx >= 0) {
         const next = [...prev];
         const qty = Math.min(50, next[idx].quantity + 1);
-        next[idx] = { ...next[idx], quantity: qty, lineTotal: qty * next[idx].unitPrice };
+        next[idx] = { ...next[idx], durationMins, quantity: qty, lineTotal: qty * next[idx].unitPrice };
         return next;
       }
       return [
@@ -261,6 +267,7 @@ export function SpaDefaultBookingTemplate({
           refCode,
           name: locName,
           variantLabel: label,
+          durationMins,
           unitPrice: price,
           quantity: 1,
           lineTotal: price,
@@ -353,6 +360,16 @@ export function SpaDefaultBookingTemplate({
     }
   };
 
+  const handleCopyItemCode = async (refCode: string) => {
+    try {
+      await navigator.clipboard.writeText(refCode);
+      setCopiedCodeRef(refCode);
+      window.setTimeout(() => setCopiedCodeRef(''), 2000);
+    } catch {
+      // Ignore blocked clipboard
+    }
+  };
+
   const handleTriggerOffer = (post: BrandUpdatePost) => {
     setActiveMode('booking');
     if (post.linkedItemId) {
@@ -401,75 +418,94 @@ export function SpaDefaultBookingTemplate({
 
   const leftContent = (
     <div className="space-y-10">
-      {/* Editorial Spa Sanctuary Hero */}
+      {/* Editorial Wellness Sanctuary Hero */}
       <section
         id="home"
-        className="scroll-mt-32 bg-white border border-champagne/40 rounded-2xl overflow-hidden shadow-xs"
+        className="scroll-mt-32 bg-white border border-champagne/35 rounded-3xl overflow-hidden shadow-xs"
       >
         {effectiveBrandDoc.media.heroUrl && (
-          <div className="aspect-[16/7] w-full bg-cream border-b border-champagne/25 overflow-hidden">
+          <div className="relative aspect-[16/7] w-full bg-cream border-b border-champagne/25 overflow-hidden">
             <img
               src={effectiveBrandDoc.media.heroUrl}
-              alt={effectiveBrandDoc.businessName}
+              alt={`${effectiveBrandDoc.businessName} — ${effectiveBrandDoc.businessInfo.city || effectiveBrandDoc.category}`}
+              fetchPriority="high"
               className="w-full h-full object-cover"
             />
+            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-espresso-dark/75 via-espresso-dark/25 to-transparent px-6 pb-4 pt-10 flex flex-wrap items-end justify-between gap-2 text-cream">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-sunburst">
+                {localizedInfo.highlightBadge ||
+                  `${effectiveBrandDoc.category} · ${effectiveBrandDoc.brandSlug}.hvslot.com`}
+              </span>
+              <span className="font-mono text-[11px] text-cream/90">
+                {rulesCopy.depositShortBadge}
+              </span>
+            </div>
           </div>
         )}
-        <div className="p-5 sm:p-8 space-y-5">
-          <div className="space-y-2">
-            <div className="text-xs font-bold uppercase tracking-wider text-champagne">
-              {localizedInfo.highlightBadge ||
-                `${effectiveBrandDoc.category} · ${effectiveBrandDoc.brandSlug}.hvslot.com`}
-            </div>
-            <h1 className="text-2xl sm:text-4xl font-bold text-espresso tracking-tight leading-tight">
+        <div className="p-6 sm:p-9 space-y-6">
+          <div className="space-y-3">
+            {!effectiveBrandDoc.media.heroUrl && (
+              <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-champagne">
+                {localizedInfo.highlightBadge ||
+                  `${effectiveBrandDoc.category} · ${effectiveBrandDoc.brandSlug}.hvslot.com`}
+              </div>
+            )}
+            <h1 className="font-serif text-3xl sm:text-5xl font-semibold text-espresso-dark tracking-tight leading-[1.08]">
               {effectiveBrandDoc.businessName}
             </h1>
-            <p className="text-sm sm:text-base text-slate leading-relaxed">
+            <p className="text-sm sm:text-base text-espresso/75 leading-relaxed max-w-2xl">
               {localizedInfo.tagline}
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-4 text-xs text-espresso pt-1">
-            <span className="inline-flex items-center gap-1.5 font-medium">
+          {/* Hairline Venue & Hours Ledger */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-3.5 border-y border-champagne/25 text-xs text-espresso">
+            <span className="inline-flex items-center gap-2 font-medium">
               <MapPin className="w-4 h-4 text-champagne shrink-0" />
               <span>{effectiveBrandDoc.businessInfo.location}</span>
             </span>
-            <span className="inline-flex items-center gap-1.5 font-medium">
+            <span className="inline-flex items-center gap-2 font-medium sm:justify-end">
               <Clock className="w-4 h-4 text-champagne shrink-0" />
               <span>{localizedInfo.hours}</span>
             </span>
           </div>
 
-          {/* 4-Pillar Trust Strip */}
+          {/* Unboxed Hospitality Trust Pillars */}
           {trustPillars.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-3 border-t border-champagne/20">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-2.5 gap-x-6">
               {trustPillars.map((pillar) => (
                 <div
                   key={pillar}
-                  className="flex items-center gap-2 text-xs font-semibold text-espresso"
+                  className="flex items-start gap-2 text-xs font-medium text-espresso/90"
                 >
-                  <ShieldCheck className="w-4 h-4 text-champagne shrink-0" />
+                  <ShieldCheck className="w-4 h-4 text-champagne shrink-0 mt-0.5" />
                   <span>{pillar}</span>
                 </div>
               ))}
             </div>
           )}
 
-          {/* Visual 3-Step How It Works Strip */}
-          <div className="pt-4 border-t border-champagne/20 space-y-2.5">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-champagne">
+          {/* Hairline-Divided 01 / 02 / 03 Direct-Booking Ritual Strip */}
+          <div className="pt-5 border-t border-champagne/25 space-y-3">
+            <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-champagne">
               {howItWorksHeading}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-champagne/25">
               {howItWorksSteps.map((step, idx) => (
                 <div
                   key={step}
-                  className="rounded-xl bg-cream/80 border border-champagne/25 px-3 py-2.5 flex items-start gap-2.5"
+                  className={`${
+                    idx === 0
+                      ? 'pb-3 sm:pb-0 sm:pr-4'
+                      : idx === 1
+                        ? 'py-3 sm:py-0 sm:px-4'
+                        : 'pt-3 sm:pt-0 sm:pl-4'
+                  } space-y-1`}
                 >
-                  <span className="w-5 h-5 rounded-md bg-sunburst text-espresso text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
-                    {idx + 1}
-                  </span>
-                  <span className="text-xs font-medium text-espresso leading-snug">{step}</span>
+                  <div className="font-mono text-xs font-bold text-champagne tabular-nums">
+                    0{idx + 1}
+                  </div>
+                  <p className="text-xs font-medium text-espresso leading-relaxed">{step}</p>
                 </div>
               ))}
             </div>
@@ -496,16 +532,21 @@ export function SpaDefaultBookingTemplate({
 
         {filteredServices.length > 0 && (
           <section aria-label={t.storefront.spaTreatmentMenuHeading} className="space-y-4">
-            <div className="flex items-baseline justify-between gap-2 border-b border-champagne/25 pb-2">
-              <h2 className="text-xl font-bold text-espresso tracking-tight">
-                {t.storefront.spaTreatmentMenuHeading}
-              </h2>
-              <span className="text-xs text-slate tabular-nums">
-                {filteredServices.length} · {rulesCopy.depositShortBadge}
+            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-champagne/30 pb-3">
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-champagne">
+                  {rulesCopy.depositShortBadge}
+                </div>
+                <h2 className="font-serif text-2xl sm:text-3xl font-semibold text-espresso-dark tracking-tight mt-0.5">
+                  {t.storefront.spaTreatmentMenuHeading}
+                </h2>
+              </div>
+              <span className="font-mono text-xs text-slate tabular-nums">
+                {filteredServices.length} Treatments
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-3.5">
+            <div className="grid grid-cols-1 gap-4">
               {filteredServices.map(({ srv, refCode }) => {
                 const loc = getLocalizedItemText(srv, activeLang);
                 const variants = srv.variants && srv.variants.length > 0 ? srv.variants : [];
@@ -533,34 +574,34 @@ export function SpaDefaultBookingTemplate({
                   <article
                     key={srv.id}
                     id={`item-${refCode}`}
-                    className={`bg-white rounded-2xl border p-4 sm:p-5 flex flex-col gap-3.5 transition ${
+                    className={`bg-white rounded-3xl border p-5 sm:p-6 flex flex-col gap-4 transition ${
                       isDeepLinked
                         ? 'border-champagne ring-2 ring-sunburst bg-sunburst/10'
                         : qtyInCart > 0
                           ? 'border-espresso ring-1 ring-espresso'
-                          : 'border-champagne/35 hover:border-champagne'
+                          : 'border-champagne/30 hover:border-champagne'
                     }`}
                   >
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                      <div className="flex gap-3.5 min-w-0 flex-1">
+                      <div className="flex gap-4 min-w-0 flex-1">
                         {srv.imageUrl ? (
                           <img
                             src={srv.imageUrl}
-                            alt={loc.name}
+                            alt={srv.imageAlt || `${loc.name} — ${effectiveBrandDoc.businessName}`}
                             loading="lazy"
-                            className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border border-champagne/25 shrink-0"
+                            className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border border-champagne/25 shrink-0"
                           />
                         ) : (
                           <div
                             aria-hidden="true"
-                            className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-cream border border-champagne/35 flex items-center justify-center shrink-0"
+                            className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-cream border border-champagne/30 flex items-center justify-center shrink-0"
                           >
                             <SpaServiceIcon iconKey={iconKey} className="w-8 h-8 text-champagne" />
                           </div>
                         )}
 
                         <div className="space-y-1.5 min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-bold uppercase tracking-wider text-champagne">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-champagne">
                             <span className="font-mono">{refCode}</span>
                             <span>·</span>
                             <span>{loc.category || srv.category}</span>
@@ -573,11 +614,11 @@ export function SpaDefaultBookingTemplate({
                               </>
                             )}
                           </div>
-                          <h3 className="text-base font-bold text-espresso leading-snug">
+                          <h3 className="font-serif text-lg sm:text-xl font-semibold text-espresso-dark leading-snug">
                             {loc.name}
                           </h3>
                           {loc.subtitle && (
-                            <div className="text-xs font-semibold text-champagne">
+                            <div className="text-xs font-medium text-champagne italic">
                               {loc.subtitle}
                             </div>
                           )}
@@ -631,6 +672,24 @@ export function SpaDefaultBookingTemplate({
                           )}
                         </div>
                         <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyItemCode(refCode)}
+                            title={`Copy ${refCode}`}
+                            className="min-h-[38px] px-2.5 rounded-xl bg-cream border border-champagne/45 hover:border-champagne text-[11px] font-bold text-espresso inline-flex items-center gap-1 transition"
+                          >
+                            {copiedCodeRef === refCode ? (
+                              <>
+                                <Check className="w-3 h-3 text-champagne" />
+                                <span>{t.common.copied}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3 text-champagne" />
+                                <span className="font-mono">{refCode}</span>
+                              </>
+                            )}
+                          </button>
                           <button
                             type="button"
                             onClick={() => void handleCopyItemLink(refCode)}
@@ -714,6 +773,23 @@ export function SpaDefaultBookingTemplate({
               })}
             </div>
           </section>
+        )}
+
+        {activeServices.length > 0 && filteredServices.length === 0 && (
+          <div className="bg-white border border-champagne/35 rounded-2xl p-6 text-center space-y-2.5">
+            <div className="text-sm font-bold text-espresso">{t.search.noMatches}</div>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setModeFilter('all');
+                setSelectedCategory('All');
+              }}
+              className="min-h-[36px] px-4 rounded-xl bg-sunburst text-espresso font-bold text-xs"
+            >
+              {t.search.clearFilters}
+            </button>
+          </div>
         )}
       </div>
 

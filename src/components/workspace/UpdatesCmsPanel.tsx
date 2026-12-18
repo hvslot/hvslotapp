@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
   Check,
+  Copy,
   Edit3,
+  Eye,
+  EyeOff,
   Globe,
   Megaphone,
   Pin,
@@ -66,6 +69,9 @@ export function UpdatesCmsPanel({
   const [imageUrl, setImageUrl] = useState('');
   const [pinned, setPinned] = useState(false);
   const [published, setPublished] = useState(true);
+  const [category, setCategory] = useState<'promo' | 'update' | 'drop' | 'notice'>(
+    defaultRecordMode === 'preorder' ? 'drop' : 'promo'
+  );
   const [expiresAt, setExpiresAt] = useState('');
   const [i18nMap, setI18nMap] = useState<
     Partial<Record<UpdateTargetLang, LocalizedUpdateText>>
@@ -73,6 +79,7 @@ export function UpdatesCmsPanel({
   const [activeLangTab, setActiveLangTab] = useState<UpdateTargetLang>('vi');
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [copiedUpdateId, setCopiedUpdateId] = useState<string | null>(null);
   const [pendingDeletePost, setPendingDeletePost] = useState<BrandUpdatePost | null>(null);
   const [deletingPost, setDeletingPost] = useState(false);
 
@@ -128,6 +135,7 @@ export function UpdatesCmsPanel({
     setImageUrl('');
     setPinned(false);
     setPublished(true);
+    setCategory(defaultRecordMode === 'preorder' ? 'drop' : 'promo');
     setExpiresAt('');
     setI18nMap({});
   };
@@ -144,6 +152,7 @@ export function UpdatesCmsPanel({
     setImageUrl(post.imageUrl || '');
     setPinned(post.pinned);
     setPublished(post.published);
+    setCategory(post.category || (defaultRecordMode === 'preorder' ? 'drop' : 'promo'));
     setExpiresAt(post.expiresAt || '');
     setI18nMap({ ...(post.i18n || {}) });
     setFeedback('');
@@ -185,6 +194,7 @@ export function UpdatesCmsPanel({
         imageUrl: imageUrl.trim() || undefined,
         pinned,
         published,
+        category,
         expiresAt: expiresAt.trim() || '',
         ...(Object.keys(i18nMap).length > 0 ? { i18n: i18nMap } : {}),
         createdAt: nowIso,
@@ -200,8 +210,85 @@ export function UpdatesCmsPanel({
     }
   };
 
+  const isPreorderOnly = supportsPreorder && !supportsBooking;
+  const isServiceOnly = supportsBooking && !supportsPreorder;
+
+  const quickTemplates = isPreorderOnly
+    ? [
+        {
+          label: '+ Fresh Batch Drop',
+          title: 'New Small-Batch Harvest Now Open for Pre-Order',
+          summary: 'Limited allocation available for Da Nang same-day delivery and nationwide Vietnam COD.',
+          body: 'Reserve your preferred pack weight directly with zero upfront deposit. Our team reconfirms availability and dispatch timing before shipping.',
+          ctaType: 'preorder' as const,
+          ctaLabel: 'Pre-Order This Batch',
+        },
+        {
+          label: '+ Holiday Gift Box',
+          title: 'Curated Vietnam Specialty Gift Boxes — Pre-Order Now',
+          summary: 'Custom ribbons, tasting cards, and scheduled courier delivery for corporate & family gifting.',
+          body: 'Select your preferred box configuration and preferred delivery date. Bulk corporate inquiries are also welcome.',
+          ctaType: 'preorder' as const,
+          ctaLabel: 'Reserve Gift Box',
+        },
+        {
+          label: '+ Cross-Border / Bulk',
+          title: 'Wholesale & Cross-Border Export Sourcing Open',
+          summary: 'Direct producer quotations for international hospitality, retail, and bulk gifting orders.',
+          body: 'Submit your destination country, target quantities, and product selection via our inquiry channel for a tailored quotation within 24 hours.',
+          ctaType: 'inquiry' as const,
+          ctaLabel: 'Request Export Quote',
+        },
+      ]
+    : [
+        {
+          label: '+ Late-Night Recovery',
+          title: 'Late-Night Flight Recovery Open Until 02:00 AM',
+          summary: 'Direct zero-deposit booking for evening arrivals — settle comfortably on arrival.',
+          body: 'Landed late in Da Nang? Reserve a calming aroma, herbal, or deep tissue session online with instant HVS confirmation and pay on arrival.',
+          ctaType: 'booking' as const,
+          ctaLabel: 'Book Evening Session',
+        },
+        {
+          label: '+ Couple / VIP Room',
+          title: 'Private Couple Suite & Signature Ritual',
+          summary: 'Complimentary herbal tea & warm foot soak included with every 90-minute dual session.',
+          body: 'Request a quiet private suite for two directly through our booking form with no upfront card required.',
+          ctaType: 'booking' as const,
+          ctaLabel: 'Reserve Couple Suite',
+        },
+        {
+          label: '+ Group / Concierge',
+          title: 'Group Wellness & Hotel Concierge Bookings',
+          summary: 'Coordinated arrival slots for families, retreats, and 4+ guest spa parties.',
+          body: 'Share your preferred date, guest count, and treatment focus to receive a coordinated room and therapist schedule.',
+          ctaType: 'inquiry' as const,
+          ctaLabel: 'Request Group Slot',
+        },
+      ];
+
   return (
     <div className="space-y-4">
+      <div className="bg-white rounded-2xl border border-champagne/65 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="text-[10px] font-bold uppercase tracking-wider text-champagne">
+            {isPreorderOnly
+              ? 'CMS Type 03 · Pre-Order Drops & Batch Announcements'
+              : isServiceOnly
+                ? 'CMS Type 02 · Service Offers & Seasonal Ritual Promos'
+                : 'Storefront Updates & Promotions CMS'}
+          </div>
+          <p className="text-xs text-slate mt-0.5">
+            {isPreorderOnly
+              ? 'Publish batch drops, gift-box pre-orders, or export announcements linked directly to your product SKUs.'
+              : 'Publish seasonal treatments, couple suite offers, or extended-hours announcements linked to your service menu.'}
+          </p>
+        </div>
+        <div className="text-xs font-bold text-espresso tabular-nums">
+          {updates.filter((u) => isUpdateActive(u)).length} Active · {updates.length} Total
+        </div>
+      </div>
+
       {readOnly && (
         <div className="rounded-2xl bg-sunburst/25 border border-champagne px-4 py-3 text-xs text-espresso font-medium">
           <strong>Read-Only View (Staff Role):</strong> You can preview active storefront promos. Ask a{' '}
@@ -219,7 +306,13 @@ export function UpdatesCmsPanel({
           <div className="inline-flex items-center gap-2 text-sm font-bold text-espresso">
             <Megaphone className="w-4 h-4 text-champagne" />
             <span>
-              {editingId ? 'Edit Update / Promo' : 'Post Storefront Update / Promo'}
+              {editingId
+                ? isPreorderOnly
+                  ? 'Edit Batch Drop / Offer'
+                  : 'Edit Service Promo / Update'
+                : isPreorderOnly
+                  ? 'Post Batch Drop / Pre-Order Offer'
+                  : 'Post Service Promo / Update'}
             </span>
           </div>
           {editingId && (
@@ -234,6 +327,29 @@ export function UpdatesCmsPanel({
           )}
         </div>
 
+        {/* One-Click Role-Specific Starter Templates */}
+        {!editingId && !readOnly && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="font-bold uppercase tracking-wider text-slate mr-1">Templates:</span>
+            {quickTemplates.map((tpl) => (
+              <button
+                key={tpl.label}
+                type="button"
+                onClick={() => {
+                  setTitle(tpl.title);
+                  setSummary(tpl.summary);
+                  setBody(tpl.body);
+                  setCtaType(tpl.ctaType);
+                  setCtaLabel(tpl.ctaLabel);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-cream border border-champagne/45 hover:border-champagne font-semibold text-espresso transition cursor-pointer"
+              >
+                {tpl.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div>
           <label className="text-xs font-bold text-espresso block mb-1">
             Headline <span className="text-champagne">*</span>
@@ -243,7 +359,11 @@ export function UpdatesCmsPanel({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             required
-            placeholder="e.g., Late-Night Flight Recovery Open Until 02:00 AM"
+            placeholder={
+              isPreorderOnly
+                ? 'e.g., Fresh Small-Batch Roast Open for Da Nang & Nationwide COD'
+                : 'e.g., Late-Night Flight Recovery Open Until 02:00 AM'
+            }
             className="w-full h-11 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
           />
         </div>
@@ -270,7 +390,11 @@ export function UpdatesCmsPanel({
             rows={3}
             value={body}
             onChange={(e) => setBody(e.target.value)}
-            placeholder="Full promo copy shown when guest opens the ?update= modal..."
+            placeholder={
+              isPreorderOnly
+                ? 'Full batch availability, pack notes, or delivery schedule shown in the ?update= modal...'
+                : 'Full treatment offer copy shown when a guest opens the ?update= modal...'
+            }
             className="w-full p-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
           />
         </div>
@@ -387,26 +511,59 @@ export function UpdatesCmsPanel({
           onRemove={() => setImageUrl('')}
         />
 
-        <div className="flex flex-wrap items-center gap-4 pt-1 text-xs">
-          <label className="inline-flex items-center gap-2 font-semibold text-espresso cursor-pointer">
-            <input
-              type="checkbox"
-              checked={published}
-              onChange={(e) => setPublished(e.target.checked)}
-              className="w-4 h-4 accent-[#C89D44]"
-            />
-            <span>Published on Public Page</span>
-          </label>
+        <div className="space-y-2.5 pt-1 text-xs">
+          <div>
+            <label className="text-[11px] font-bold text-espresso block mb-1">Post Badge / Category</label>
+            <div className="flex flex-wrap gap-1.5">
+              {(isPreorderOnly
+                ? [
+                    { id: 'drop', label: 'Batch Drop' },
+                    { id: 'promo', label: 'Promo' },
+                    { id: 'notice', label: 'Notice' },
+                  ]
+                : [
+                    { id: 'promo', label: 'Promo' },
+                    { id: 'update', label: 'Service Update' },
+                    { id: 'notice', label: 'Notice' },
+                  ]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setCategory(opt.id as 'promo' | 'update' | 'drop' | 'notice')}
+                  className={`px-3 py-1 rounded-lg font-bold border transition ${
+                    category === opt.id
+                      ? 'bg-espresso text-sunburst border-espresso'
+                      : 'bg-cream text-espresso border-champagne/40'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
-          <label className="inline-flex items-center gap-2 font-semibold text-espresso cursor-pointer">
-            <input
-              type="checkbox"
-              checked={pinned}
-              onChange={(e) => setPinned(e.target.checked)}
-              className="w-4 h-4 accent-[#C89D44]"
-            />
-            <span>Pin to Top Announcement Bar (max 1)</span>
-          </label>
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="inline-flex items-center gap-2 font-semibold text-espresso cursor-pointer">
+              <input
+                type="checkbox"
+                checked={published}
+                onChange={(e) => setPublished(e.target.checked)}
+                className="w-4 h-4 accent-[#C89D44]"
+              />
+              <span>Published on Public Page</span>
+            </label>
+
+            <label className="inline-flex items-center gap-2 font-semibold text-espresso cursor-pointer">
+              <input
+                type="checkbox"
+                checked={pinned}
+                onChange={(e) => setPinned(e.target.checked)}
+                className="w-4 h-4 accent-[#C89D44]"
+              />
+              <span>Pin to Top Announcement Bar (max 1)</span>
+            </label>
+          </div>
         </div>
 
         {/* Compact VI | KO | JA Manual Translations */}
@@ -530,6 +687,17 @@ export function UpdatesCmsPanel({
                       <span className="px-1.5 py-0.5 rounded bg-cream border border-champagne/40 text-espresso">
                         {active ? 'Live' : post.published ? 'Expired' : 'Draft'}
                       </span>
+                      {post.category && (
+                        <span className="px-1.5 py-0.5 rounded bg-white border border-champagne/40 text-champagne">
+                          {post.category === 'drop'
+                            ? 'Batch Drop'
+                            : post.category === 'update'
+                              ? 'Service Update'
+                              : post.category === 'notice'
+                                ? 'Notice'
+                                : 'Promo'}
+                        </span>
+                      )}
                     </div>
                     <div className="font-bold text-sm text-espresso">{post.title}</div>
                     <p className="text-xs text-slate mt-0.5">{post.summary}</p>
@@ -544,31 +712,95 @@ export function UpdatesCmsPanel({
                   )}
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-champagne/20 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-champagne/20 text-[11px]">
                   <span className="text-slate">
                     CTA: <strong className="text-espresso">{post.ctaLabel}</strong>
                     {post.expiresAt ? ` · Ends ${post.expiresAt.slice(0, 10)}` : ''}
                   </span>
-                  {!readOnly && (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => startEdit(post)}
-                        className="px-2.5 min-h-[30px] rounded-lg bg-cream border border-champagne/45 text-xs font-bold text-espresso inline-flex items-center gap-1 hover:border-champagne"
-                      >
-                        <Edit3 className="w-3 h-3 text-champagne" />
-                        <span>Edit</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPendingDeletePost(post)}
-                        className="px-2.5 min-h-[30px] rounded-lg bg-white border border-red-200 text-xs font-semibold text-red-600 hover:bg-red-50 inline-flex items-center gap-1"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        <span>Delete</span>
-                      </button>
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const liveLink = `https://${brandDoc.brandSlug}.hvslot.com/?update=${encodeURIComponent(post.id)}`;
+                        void navigator.clipboard?.writeText(liveLink);
+                        setCopiedUpdateId(post.id);
+                        setTimeout(
+                          () => setCopiedUpdateId((cur) => (cur === post.id ? null : cur)),
+                          2000
+                        );
+                      }}
+                      className="px-2 min-h-[30px] rounded-lg bg-cream border border-champagne/45 text-[11px] font-bold text-espresso inline-flex items-center gap-1 hover:border-champagne"
+                      title="Copy direct link to this update"
+                    >
+                      {copiedUpdateId === post.id ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-700" />
+                          <span>Link Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3 text-champagne" />
+                          <span>Copy Link</span>
+                        </>
+                      )}
+                    </button>
+                    {!readOnly && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onUpsertUpdate({
+                              ...post,
+                              pinned: !post.pinned,
+                              updatedAt: new Date().toISOString(),
+                            })
+                          }
+                          className={`px-2 min-h-[30px] rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 ${
+                            post.pinned
+                              ? 'bg-sunburst/45 border-champagne text-espresso'
+                              : 'bg-white border-champagne/40 text-slate hover:text-espresso'
+                          }`}
+                          title={post.pinned ? 'Unpin' : 'Pin to top bar'}
+                        >
+                          <Pin className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onUpsertUpdate({
+                              ...post,
+                              published: !post.published,
+                              updatedAt: new Date().toISOString(),
+                            })
+                          }
+                          className="px-2 min-h-[30px] rounded-lg bg-white border border-champagne/40 text-[11px] font-bold text-espresso inline-flex items-center gap-1 hover:bg-cream"
+                          title={post.published ? 'Unpublish (hide)' : 'Publish live'}
+                        >
+                          {post.published ? (
+                            <EyeOff className="w-3 h-3 text-slate" />
+                          ) : (
+                            <Eye className="w-3 h-3 text-emerald-700" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startEdit(post)}
+                          className="px-2.5 min-h-[30px] rounded-lg bg-cream border border-champagne/45 text-xs font-bold text-espresso inline-flex items-center gap-1 hover:border-champagne"
+                        >
+                          <Edit3 className="w-3 h-3 text-champagne" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeletePost(post)}
+                          className="px-2.5 min-h-[30px] rounded-lg bg-white border border-red-200 text-xs font-semibold text-red-600 hover:bg-red-50 inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Delete</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
             );

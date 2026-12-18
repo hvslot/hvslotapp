@@ -150,7 +150,11 @@ export function InstantAlertsSetupCard({
     setSendingTestEmail(true);
     setFeedback(null);
     try {
-      const res = await sendTestEmailAlert(brandSlug || 'henryvoselects', brandName);
+      const res = await sendTestEmailAlert(
+        brandSlug || 'henryvoselects',
+        brandName,
+        notifyEmails
+      );
       if (res.delivered) {
         setFeedback(
           `Test alert email sent via ${res.provider || 'Same-Origin /api/notify'} to ${res.recipientCount} verified recipient(s) ✓`

@@ -1003,6 +1003,27 @@ export async function updateBookingInFirebase(
     if (patch.confirmedTimeWindow !== undefined) {
       cleanPatch.confirmedTimeWindow = String(patch.confirmedTimeWindow).slice(0, 100);
     }
+    if (patch.therapistGenderPref !== undefined) {
+      cleanPatch.therapistGenderPref = String(patch.therapistGenderPref).slice(0, 60);
+    }
+    if (patch.pressurePref !== undefined) {
+      cleanPatch.pressurePref = String(patch.pressurePref).slice(0, 60);
+    }
+    if (patch.englishReceiptRequested !== undefined) {
+      cleanPatch.englishReceiptRequested = Boolean(patch.englishReceiptRequested);
+    }
+    if (patch.partnerShopNote !== undefined) {
+      cleanPatch.partnerShopNote = String(patch.partnerShopNote).slice(0, 240);
+    }
+    if (patch.courierName !== undefined) {
+      cleanPatch.courierName = String(patch.courierName).slice(0, 100);
+    }
+    if (patch.trackingNumber !== undefined) {
+      cleanPatch.trackingNumber = String(patch.trackingNumber).slice(0, 100);
+    }
+    if (patch.packagingNotes !== undefined) {
+      cleanPatch.packagingNotes = String(patch.packagingNotes).slice(0, 300);
+    }
     if (patch.bookedByAgent !== undefined) {
       cleanPatch.bookedByAgent = String(patch.bookedByAgent).slice(0, 120);
     }
@@ -1095,6 +1116,15 @@ export async function updateReviewApprovalInFirebase(
   }
 }
 
+export async function deleteReviewFromFirebase(id: number): Promise<void> {
+  const path = `reviews/${id}`;
+  try {
+    await deleteDoc(doc(db, 'reviews', String(id)));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function upsertMemberFollowUpToFirebase(
   record: MemberFollowUpRecord
 ): Promise<void> {
@@ -1116,6 +1146,16 @@ export async function upsertMemberFollowUpToFirebase(
           nextFollowUpDate: record.nextFollowUpDate.slice(0, 32),
           lastFollowedUpAt: record.lastFollowedUpAt.slice(0, 40),
           followUpNote: record.followUpNote.slice(0, 600),
+          tags: Array.isArray(record.tags)
+            ? record.tags.map((t) => String(t).trim().slice(0, 40)).filter(Boolean).slice(0, 12)
+            : undefined,
+          preferencesNote: record.preferencesNote ? record.preferencesNote.slice(0, 400) : undefined,
+          defaultFulfillment: record.defaultFulfillment
+            ? record.defaultFulfillment.slice(0, 100)
+            : undefined,
+          shippingAddressNote: record.shippingAddressNote
+            ? record.shippingAddressNote.slice(0, 300)
+            : undefined,
           followUpHistory: record.followUpHistory.slice(0, 30),
           updatedAt: serverTimestamp(),
         })
@@ -1143,6 +1183,16 @@ export async function upsertMemberFollowUpToFirebase(
         nextFollowUpDate: record.nextFollowUpDate.slice(0, 32),
         lastFollowedUpAt: record.lastFollowedUpAt.slice(0, 40),
         followUpNote: record.followUpNote.slice(0, 600),
+        tags: Array.isArray(record.tags)
+          ? record.tags.map((t) => String(t).trim().slice(0, 40)).filter(Boolean).slice(0, 12)
+          : undefined,
+        preferencesNote: record.preferencesNote ? record.preferencesNote.slice(0, 400) : undefined,
+        defaultFulfillment: record.defaultFulfillment
+          ? record.defaultFulfillment.slice(0, 100)
+          : undefined,
+        shippingAddressNote: record.shippingAddressNote
+          ? record.shippingAddressNote.slice(0, 300)
+          : undefined,
         followUpHistory: record.followUpHistory.slice(0, 30),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),

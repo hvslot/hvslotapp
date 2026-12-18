@@ -1,862 +1,732 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
-  ArrowUpRight,
-  CalendarCheck,
+  Bell,
+  BookOpen,
+  Building2,
+  Calendar,
   Check,
   ChevronDown,
   Copy,
-  Image as ImageIcon,
+  ExternalLink,
+  LayoutDashboard,
   LogOut,
   Megaphone,
-  Menu,
-  MessageSquare,
-  PackageCheck,
-  PanelLeftClose,
-  PanelLeftOpen,
+  MessageCircle,
+  Package,
   Plus,
   Settings,
   ShieldCheck,
-  Star,
-  UserCog,
+  Sparkles,
   Users,
-  X,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
-import { ROOT_ADMIN_EMAIL } from '../utils/permissions';
-import { buildPublicBrandUrl } from '../services/hvslotStore';
 import type {
   BrandNotificationRecord,
+  BrandPageType,
   BrandPublishStatus,
   BrandTeamRole,
-  BusinessProfile,
 } from '../types/hvslot';
 import {
-  NotificationBellDropdown,
-  NotificationToastBanner,
-  resolveNotificationTargetUrl,
-  useRealtimeNotifications,
-} from './workspace/NotificationCenter';
+  getNotificationSoundEnabled,
+  playNotificationChime,
+  setNotificationSoundEnabled,
+  subscribeToBrandNotifications,
+} from '../services/chatService';
 
 export type WorkspaceTabId =
-  | 'service_bookings'
-  | 'pre_orders'
+  | 'overview'
+  | 'bookings'
+  | 'preorders'
   | 'chat'
-  | 'members'
-  | 'team'
   | 'updates'
   | 'catalog'
+  | 'members'
   | 'reviews'
+  | 'team'
   | 'settings';
 
-const HEADER_ROLE_LABELS: Record<BrandTeamRole | 'platform_admin', string> = {
-  platform_admin: 'Platform Admin',
-  primary_owner: 'Primary Owner',
-  brand_admin: 'Brand Admin',
-  staff: 'Staff',
-};
+interface AccessibleBrandOption {
+  brand: string;
+  businessName: string;
+}
 
 interface AuthenticatedAppShellProps {
-  business: BusinessProfile;
-  activeTab: WorkspaceTabId;
-  onChangeTab: (tab: WorkspaceTabId) => void;
-  unreadServiceBookingsCount: number;
-  unreadPreOrdersCount: number;
-  supportsBooking?: boolean;
-  supportsPreorder?: boolean;
-  unreadChatCount: number;
-  pendingReviewsCount: number;
-  subdomainStatus?: BrandPublishStatus;
-  currentBrandRole?: BrandTeamRole | 'platform_admin' | null;
-  accessibleBrands?: { brand: string; businessName: string }[];
-  onSwitchBrand?: (brandSlug: string) => void;
+  brandSlug: string;
+  businessName: string;
+  brandLogoUrl?: string;
+  brandStatus?: BrandPublishStatus;
+  brandPageType?: BrandPageType;
+  categoryLabel?: string;
+  currentRole?: BrandTeamRole;
   isPlatformAdmin?: boolean;
-  isRootAdminMode?: boolean;
-  currentUserUid?: string;
-  soundEnabled?: boolean;
-  extraUnreadCount?: number;
-  onSelectNotification?: (notif: BrandNotificationRecord, targetUrl: string) => void;
+  accessibleBrands?: AccessibleBrandOption[];
+  onSwitchBrand?: (slug: string) => void;
+  activeTab: WorkspaceTabId;
+  onSelectTab: (tab: WorkspaceTabId) => void;
+  pendingBookingsCount: number;
+  pendingPreordersCount?: number;
+  unreadChatCount?: number;
+  pendingReviewsCount: number;
+  membersCount?: number;
+  updatesCount?: number;
+  teamCount?: number;
+  onPreviewLivePage: () => void;
+  onOpenPortalRoot: () => void;
   onOpenAdminConsole?: () => void;
   onOpenCreateBrandModal?: () => void;
-  onOpenPortalRoot?: () => void;
-  onPreviewBrandPage: (brandSlug: string) => void;
+  onOpenSetupGuide?: () => void;
+  onOpenNotificationTarget?: (notif: BrandNotificationRecord) => void;
+  onOpenLiveChatQuick?: () => void;
+  onMarkNotificationsRead?: (ids: string[]) => void;
   onSignOut: () => void;
   children: ReactNode;
 }
 
 export function AuthenticatedAppShell({
-  business,
-  activeTab,
-  onChangeTab,
-  unreadServiceBookingsCount,
-  unreadPreOrdersCount,
-  supportsBooking = true,
-  supportsPreorder = true,
-  unreadChatCount,
-  pendingReviewsCount,
-  subdomainStatus = business.status || 'active',
-  currentBrandRole = null,
+  brandSlug,
+  businessName,
+  brandLogoUrl,
+  brandStatus = 'active',
+  brandPageType = 'booking',
+  currentRole = 'primary_owner',
+  isPlatformAdmin = false,
   accessibleBrands = [],
   onSwitchBrand,
-  isPlatformAdmin = false,
-  isRootAdminMode = false,
-  currentUserUid,
-  soundEnabled = true,
-  extraUnreadCount = 0,
-  onSelectNotification,
+  activeTab,
+  onSelectTab,
+  pendingBookingsCount,
+  pendingPreordersCount = 0,
+  unreadChatCount = 0,
+  pendingReviewsCount,
+  membersCount = 0,
+  updatesCount = 0,
+  onPreviewLivePage,
   onOpenAdminConsole,
   onOpenCreateBrandModal,
-  onOpenPortalRoot,
-  onPreviewBrandPage,
+  onOpenSetupGuide,
+  onOpenNotificationTarget,
+  onOpenLiveChatQuick,
+  onMarkNotificationsRead,
   onSignOut,
   children,
 }: AuthenticatedAppShellProps) {
-  const {
-    notifications,
-    unreadCount: notifUnreadCount,
-    latestToast,
-    markRead,
-    markAllRead,
-    dismissToast,
-  } = useRealtimeNotifications({
-    scope: 'brand',
-    brandSlug: business.brand,
-    currentUserUid,
-    soundEnabled,
-    extraUnreadCount,
-    brandNameMap: { [business.brand]: business.businessName },
-  });
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [brandSwitcherOpen, setBrandSwitcherOpen] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [notifications, setNotifications] = useState<BrandNotificationRecord[]>([]);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() =>
+    getNotificationSoundEnabled(brandSlug)
+  );
+  const [liveToast, setLiveToast] = useState<BrandNotificationRecord | null>(null);
+  const knownNotifIdsRef = useRef<Set<string>>(new Set());
+  const firstSnapshotLoadedRef = useRef(false);
+  const notifContainerRef = useRef<HTMLDivElement | null>(null);
+  const switcherRef = useRef<HTMLDivElement | null>(null);
 
-  const handleNotificationSelect = (notif: BrandNotificationRecord) => {
-    void markRead(notif);
-    const targetUrl = resolveNotificationTargetUrl(notif);
-    if (onSelectNotification) {
-      onSelectNotification(notif, targetUrl);
-    } else if (typeof window !== 'undefined') {
-      window.location.href = targetUrl;
+  const isPreorderBrand = brandPageType === 'preorder';
+  const isHybridBrand = brandPageType === 'hybrid';
+  const isStaff = currentRole === 'staff' && !isPlatformAdmin;
+  const publicLiveUrl = `https://${brandSlug}.hvslot.com`;
+  const showRootSwitcher = Boolean(
+    isPlatformAdmin && onSwitchBrand && accessibleBrands.length > 0
+  );
+
+  useEffect(() => {
+    setSoundEnabled(getNotificationSoundEnabled(brandSlug));
+    knownNotifIdsRef.current = new Set();
+    firstSnapshotLoadedRef.current = false;
+  }, [brandSlug]);
+
+  useEffect(() => {
+    const unsub = subscribeToBrandNotifications(brandSlug, (list) => {
+      if (firstSnapshotLoadedRef.current) {
+        const newestUnread = list.find(
+          (n) => !n.read && !knownNotifIdsRef.current.has(n.id)
+        );
+        if (newestUnread) {
+          setLiveToast(newestUnread);
+          if (getNotificationSoundEnabled(brandSlug)) {
+            playNotificationChime();
+          }
+          setTimeout(() => {
+            setLiveToast((prev) => (prev?.id === newestUnread.id ? null : prev));
+          }, 5500);
+        }
+      }
+      knownNotifIdsRef.current = new Set(list.map((n) => n.id));
+      firstSnapshotLoadedRef.current = true;
+      setNotifications(list);
+    });
+    return () => unsub();
+  }, [brandSlug]);
+
+  useEffect(() => {
+    const onOutsideClick = (e: MouseEvent) => {
+      if (notifContainerRef.current && !notifContainerRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+      if (switcherRef.current && !switcherRef.current.contains(e.target as Node)) {
+        setBrandSwitcherOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutsideClick);
+    return () => document.removeEventListener('mousedown', onOutsideClick);
+  }, []);
+
+  const unreadNotifications = notifications.filter((n) => !n.read);
+  const unreadNotifCount = unreadNotifications.length;
+
+  const handleToggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    setNotificationSoundEnabled(brandSlug, next);
+    if (next) playNotificationChime();
+  };
+
+  const handleCopyLiveLink = () => {
+    void navigator.clipboard?.writeText(publicLiveUrl);
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 2000);
+  };
+
+  const handleOpenNotifItem = (notif: BrandNotificationRecord) => {
+    setNotifOpen(false);
+    if (!notif.read) {
+      onMarkNotificationsRead?.([notif.id]);
+    }
+    if (onOpenNotificationTarget) {
+      onOpenNotificationTarget(notif);
+    } else if (notif.type === 'booking_alert' || notif.type === 'new_booking') {
+      onSelectTab(isPreorderBrand ? 'preorders' : 'bookings');
+    } else {
+      onSelectTab('chat');
     }
   };
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [copiedPublic, setCopiedPublic] = useState(false);
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
-
-  const tabStripRef = useRef<HTMLDivElement | null>(null);
-  const tabRefs = useRef<Partial<Record<WorkspaceTabId, HTMLButtonElement | null>>>({});
-
-  const publicUrl = buildPublicBrandUrl(business.brand);
-  const logoSrc = business.logoAttachment?.fileUrl || business.logoUrl;
-  const canViewTeamTab = currentBrandRole !== 'staff';
-  const showBrandSwitcher = accessibleBrands.length > 1 && Boolean(onSwitchBrand);
 
   const navItems: {
     id: WorkspaceTabId;
     label: string;
-    shortLabel: string;
-    icon: typeof CalendarCheck;
+    mobileLabel: string;
+    icon: typeof LayoutDashboard;
     badge?: number;
+    pulse?: boolean;
   }[] = [
-    ...(supportsBooking
+    {
+      id: 'overview',
+      label: 'Overview',
+      mobileLabel: 'Overview',
+      icon: LayoutDashboard,
+    },
+    ...(isPreorderBrand
       ? [
           {
-            id: 'service_bookings' as const,
-            label: 'Service Bookings',
-            shortLabel: 'Service Bookings',
-            icon: CalendarCheck,
-            badge: unreadServiceBookingsCount > 0 ? unreadServiceBookingsCount : undefined,
-          },
-        ]
-      : []),
-    ...(supportsPreorder
-      ? [
-          {
-            id: 'pre_orders' as const,
+            id: 'preorders' as WorkspaceTabId,
             label: 'Pre-Orders',
-            shortLabel: 'Pre-Orders',
-            icon: PackageCheck,
-            badge: unreadPreOrdersCount > 0 ? unreadPreOrdersCount : undefined,
+            mobileLabel: 'Orders',
+            icon: Package,
+            badge: pendingPreordersCount || pendingBookingsCount,
           },
         ]
-      : []),
+      : isHybridBrand
+        ? [
+            {
+              id: 'bookings' as WorkspaceTabId,
+              label: 'Bookings',
+              mobileLabel: 'Bookings',
+              icon: Calendar,
+              badge: pendingBookingsCount,
+            },
+            {
+              id: 'preorders' as WorkspaceTabId,
+              label: 'Pre-Orders',
+              mobileLabel: 'Orders',
+              icon: Package,
+              badge: pendingPreordersCount,
+            },
+          ]
+        : [
+            {
+              id: 'bookings' as WorkspaceTabId,
+              label: 'Bookings',
+              mobileLabel: 'Bookings',
+              icon: Calendar,
+              badge: pendingBookingsCount,
+            },
+          ]),
     {
       id: 'chat',
       label: 'Live Chat',
-      shortLabel: 'Live Chat',
-      icon: MessageSquare,
-      badge: unreadChatCount > 0 ? unreadChatCount : undefined,
+      mobileLabel: 'Chat',
+      icon: MessageCircle,
+      badge: unreadChatCount,
+      pulse: unreadChatCount > 0,
     },
-    {
-      id: 'members',
-      label: 'Customers & Follow-Ups',
-      shortLabel: 'Customers',
-      icon: Users,
-    },
-    ...(canViewTeamTab
+    ...(!isStaff
       ? [
           {
-            id: 'team' as const,
-            label: 'Team & Brand Admins',
-            shortLabel: 'Team',
-            icon: UserCog,
+            id: 'catalog' as WorkspaceTabId,
+            label: isPreorderBrand ? 'Products' : isHybridBrand ? 'Catalog' : 'Services',
+            mobileLabel: isPreorderBrand ? 'Products' : 'Services',
+            icon: Sparkles,
+          },
+          {
+            id: 'updates' as WorkspaceTabId,
+            label: isPreorderBrand ? 'Updates & Drops' : 'News & Promos',
+            mobileLabel: 'News',
+            icon: Megaphone,
+            badge: updatesCount > 0 ? undefined : 0,
           },
         ]
       : []),
     {
-      id: 'updates',
-      label: 'Updates & Promos',
-      shortLabel: 'Updates',
-      icon: Megaphone,
-    },
-    {
-      id: 'catalog',
-      label: 'Catalog & R2 Media',
-      shortLabel: 'Catalog',
-      icon: ImageIcon,
-    },
-    {
-      id: 'reviews',
-      label: 'Reviews',
-      shortLabel: 'Reviews',
-      icon: Star,
+      id: 'members',
+      label: 'Customers',
+      mobileLabel: 'Customers',
+      icon: Users,
       badge: pendingReviewsCount > 0 ? pendingReviewsCount : undefined,
     },
-    {
-      id: 'settings',
-      label: 'Business Settings',
-      shortLabel: 'Settings',
-      icon: Settings,
-    },
+    ...(!isStaff
+      ? [
+          {
+            id: 'settings' as WorkspaceTabId,
+            label: 'Settings',
+            mobileLabel: 'Settings',
+            icon: Settings,
+          },
+        ]
+      : []),
   ];
 
-  const activeNavItem = navItems.find((item) => item.id === activeTab) || navItems[0];
+  // Compact mobile bottom quick-nav (5 primary actions)
+  const mobileQuickTabs: WorkspaceTabId[] = [
+    'overview',
+    isPreorderBrand ? 'preorders' : 'bookings',
+    'chat',
+    isStaff ? 'members' : 'catalog',
+    isStaff ? 'members' : 'settings',
+  ].filter((tab, idx, arr) => arr.indexOf(tab) === idx) as WorkspaceTabId[];
 
-  const updateScrollFades = useCallback(() => {
-    const el = tabStripRef.current;
-    if (!el) return;
-    setCanScrollLeft(el.scrollLeft > 6);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 6);
-  }, []);
-
-  useEffect(() => {
-    updateScrollFades();
-    const el = tabStripRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => updateScrollFades());
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [updateScrollFades, navItems.length]);
-
-  useEffect(() => {
-    const btn = tabRefs.current[activeTab];
-    if (btn && typeof btn.scrollIntoView === 'function') {
-      btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-    }
-    const timer = window.setTimeout(updateScrollFades, 260);
-    return () => window.clearTimeout(timer);
-  }, [activeTab, updateScrollFades]);
-
-  const handleSelectTab = (tabId: WorkspaceTabId) => {
-    onChangeTab(tabId);
-    setMobileDrawerOpen(false);
-    const btn = tabRefs.current[tabId];
-    if (btn && typeof btn.scrollIntoView === 'function') {
-      btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-    }
-  };
-
-  const handleCopyPublicLink = async () => {
-    try {
-      await navigator.clipboard.writeText(publicUrl);
-      setCopiedPublic(true);
-      setTimeout(() => setCopiedPublic(false), 2000);
-    } catch {
-      // Clipboard fallback ignored
-    }
-  };
+  const isLiveActive = brandStatus === 'active';
 
   return (
-    <div className="min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden flex flex-col bg-cream text-espresso">
-      {/* Mobile Sticky Top Primary Header (< 1024px) */}
-      <header className="no-print lg:hidden sticky top-0 z-40 h-[52px] shrink-0 bg-white border-b border-[#E5E2DC] px-3 py-2 flex items-center justify-between gap-2">
-        {/* Left: Active Section Drawer Trigger */}
-        <button
-          type="button"
-          onClick={() => setMobileDrawerOpen(true)}
-          aria-expanded={mobileDrawerOpen}
-          aria-label={`Open workspace navigation menu (${activeNavItem.label})`}
-          className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-xl bg-[#F6EBD2] border border-[#E2C98F] text-[#2E1F14] font-bold text-xs shrink-0 max-w-[48%] transition active:scale-[0.98]"
-        >
-          <Menu className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">
-            {activeNavItem.id === 'settings' ? 'Business Settings' : activeNavItem.shortLabel}
-          </span>
-          <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-80" />
-        </button>
-
-        {/* Center/Right: Brand Name / Switcher + Quick Actions */}
-        <div className="flex items-center justify-end gap-1.5 min-w-0 flex-1">
-          {showBrandSwitcher && onSwitchBrand ? (
-            <select
-              aria-label="Switch active brand workspace"
-              value={business.brand}
-              onChange={(e) => onSwitchBrand(e.target.value)}
-              className="h-[34px] min-w-0 max-w-[140px] px-2 rounded-lg bg-[#FAF8F5] border border-[#E5E2DC] text-xs font-bold text-[#2E1F14] truncate focus:outline-none focus:border-[#C89D44]"
-            >
-              {accessibleBrands.map((b) => (
-                <option key={b.brand} value={b.brand}>
-                  {b.businessName}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <span className="text-xs font-bold text-[#2E1F14] truncate max-w-[130px]">
-              {business.businessName}
-            </span>
-          )}
-
-          <NotificationBellDropdown
-            compact
-            notifications={notifications}
-            unreadCount={notifUnreadCount}
-            currentUserUid={currentUserUid}
-            onSelectNotification={handleNotificationSelect}
-            onMarkAllRead={() => void markAllRead()}
-          />
-
-          <button
-            type="button"
-            onClick={() => void handleCopyPublicLink()}
-            aria-label={copiedPublic ? `Copied ${publicUrl}` : `Copy ${publicUrl}`}
-            title={copiedPublic ? `Copied ${publicUrl}` : `Copy ${publicUrl}`}
-            className="w-[34px] h-[34px] rounded-lg bg-[#FAF8F5] border border-[#E5E2DC] hover:border-[#C89D44] text-[#2E1F14] inline-flex items-center justify-center shrink-0 transition"
-          >
-            {copiedPublic ? (
-              <Check className="w-3.5 h-3.5 text-[#C89D44]" />
-            ) : (
-              <Copy className="w-3.5 h-3.5 text-[#C89D44]" />
-            )}
-          </button>
-
-          <a
-            href={publicUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={`Open live public page (${business.brand}.hvslot.com)`}
-            title={`Open ${publicUrl}`}
-            onClick={(e) => {
-              if (
-                typeof window !== 'undefined' &&
-                !window.location.hostname.endsWith('.hvslot.com')
-              ) {
-                e.preventDefault();
-                onPreviewBrandPage(business.brand);
-              }
-            }}
-            className="w-[34px] h-[34px] rounded-lg bg-sunburst hover:brightness-95 text-[#2E1F14] inline-flex items-center justify-center shrink-0 transition"
-          >
-            <ArrowUpRight className="w-4 h-4" />
-          </a>
-        </div>
-      </header>
-
-      {/* Mobile Easy-Slide Horizontal Tab Strip (< 1024px) */}
-      <div className="no-print lg:hidden sticky top-[52px] z-30 shrink-0 bg-[#FAF8F5] border-b border-[#E5E2DC]">
-        <div className="relative">
-          {canScrollLeft && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute left-0 top-0 bottom-0 w-7 z-10 bg-gradient-to-r from-[#FAF8F5] to-transparent"
-            />
-          )}
-          {canScrollRight && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute right-0 top-0 bottom-0 w-10 z-10 bg-gradient-to-l from-[#FAF8F5] via-[#FAF8F5]/85 to-transparent"
-            />
-          )}
-          <div
-            ref={tabStripRef}
-            onScroll={updateScrollFades}
-            role="tablist"
-            aria-label="Workspace sections"
-            className="flex items-center gap-2 overflow-x-auto scroll-smooth no-scrollbar py-2 pl-3 pr-14"
-          >
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
+    <div className="min-h-[100dvh] flex flex-col bg-[#FAF8F5] text-espresso">
+      {/* Slim Sticky Top Header + Quick Action Bar */}
+      <header className="no-print sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-champagne/35">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-15 flex items-center justify-between gap-2">
+          {/* Left: Brand Identity + Live Status + Root Admin Switcher */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            {isPlatformAdmin && onOpenAdminConsole && (
               <button
-                key={item.id}
-                ref={(el) => {
-                  tabRefs.current[item.id] = el;
-                }}
                 type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => handleSelectTab(item.id)}
-                className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl text-xs whitespace-nowrap shrink-0 transition ${
-                  isActive
-                    ? 'bg-[#F6EBD2] border border-[#C89D44] text-[#2E1F14] font-bold shadow-xs'
-                    : 'bg-white border border-[#E5E2DC] text-slate font-semibold hover:text-[#2E1F14]'
-                }`}
+                onClick={onOpenAdminConsole}
+                className="min-h-[34px] px-2.5 rounded-lg bg-espresso text-sunburst text-[11px] font-bold inline-flex items-center gap-1 hover:brightness-110 shrink-0"
+                title="Back to Root Admin Console"
               >
-                <Icon className="w-3.5 h-3.5 text-[#C89D44] shrink-0" />
-                <span>{item.shortLabel}</span>
-                {item.badge !== undefined && (
-                  <span className="px-1.5 py-0.5 rounded bg-espresso text-sunburst text-[10px] font-bold tabular-nums leading-none">
-                    {item.badge}
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">← Admin</span>
+              </button>
+            )}
+
+            <div className="w-9 h-9 rounded-xl bg-espresso text-sunburst border border-champagne/50 overflow-hidden flex items-center justify-center shrink-0">
+              {brandLogoUrl ? (
+                <img
+                  src={brandLogoUrl}
+                  alt={businessName}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <Building2 className="w-4 h-4" />
+              )}
+            </div>
+
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                {showRootSwitcher ? (
+                  <div className="relative" ref={switcherRef}>
+                    <button
+                      type="button"
+                      onClick={() => setBrandSwitcherOpen((v) => !v)}
+                      className="inline-flex items-center gap-1 text-sm sm:text-base font-bold text-espresso hover:text-champagne truncate max-w-[170px] sm:max-w-[260px]"
+                    >
+                      <span className="truncate">{businessName}</span>
+                      <ChevronDown className="w-3.5 h-3.5 text-champagne shrink-0" />
+                    </button>
+                    {brandSwitcherOpen && (
+                      <div className="absolute left-0 mt-1.5 w-72 bg-white rounded-2xl border border-champagne/60 shadow-xl py-1.5 z-50">
+                        <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate border-b border-champagne/25 flex items-center justify-between">
+                          <span>Switch Brand (Root Admin)</span>
+                          {onOpenCreateBrandModal && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBrandSwitcherOpen(false);
+                                onOpenCreateBrandModal();
+                              }}
+                              className="text-espresso hover:text-champagne inline-flex items-center gap-0.5 font-bold"
+                            >
+                              <Plus className="w-3 h-3" />
+                              New
+                            </button>
+                          )}
+                        </div>
+                        <div className="max-h-64 overflow-y-auto py-1">
+                          {accessibleBrands.map((b) => {
+                            const active = b.brand === brandSlug;
+                            return (
+                              <button
+                                key={b.brand}
+                                type="button"
+                                onClick={() => {
+                                  setBrandSwitcherOpen(false);
+                                  onSwitchBrand?.(b.brand);
+                                }}
+                                className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between gap-2 hover:bg-cream ${
+                                  active ? 'bg-sunburst/20 font-bold text-espresso' : 'text-espresso'
+                                }`}
+                              >
+                                <span className="truncate">{b.businessName}</span>
+                                <span className="text-[10px] font-mono text-slate shrink-0">
+                                  /{b.brand}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <h1 className="text-sm sm:text-base font-bold text-espresso truncate max-w-[165px] sm:max-w-[260px]">
+                    {businessName}
+                  </h1>
+                )}
+
+                <span
+                  className={`hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-semibold border shrink-0 ${
+                    isLiveActive
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isLiveActive ? 'bg-emerald-500' : 'bg-amber-500'
+                    }`}
+                  />
+                  {isLiveActive ? 'Live • Active' : 'Setup In Progress'}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 text-[11px] font-mono text-slate truncate">
+                <span className="truncate">{brandSlug}.hvslot.com</span>
+                <span className="hidden md:inline text-champagne">·</span>
+                <span className="hidden md:inline font-sans text-[10px] text-slate">
+                  {isPreorderBrand
+                    ? 'Product Pre-Order Console'
+                    : isHybridBrand
+                      ? 'Hybrid Booking & Pre-Order Console'
+                      : 'Service Booking Console'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Right: Quick Action Controls */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onPreviewLivePage}
+              className="min-h-[36px] px-2.5 sm:px-3 rounded-xl bg-sunburst text-espresso text-xs font-bold inline-flex items-center gap-1.5 hover:brightness-95 transition"
+              title={`Open ${publicLiveUrl}`}
+            >
+              <span className="hidden sm:inline">View Live Page</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCopyLiveLink}
+              className="hidden md:inline-flex min-h-[36px] px-2.5 rounded-xl bg-cream border border-champagne/50 text-espresso text-xs font-semibold items-center gap-1.5 hover:bg-champagne/15 transition"
+              title={`Copy ${publicLiveUrl}`}
+            >
+              {copiedLink ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-700" />
+                  <span className="text-emerald-800">Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 text-champagne" />
+                  <span>Copy Link</span>
+                </>
+              )}
+            </button>
+
+            {/* Persistent Live Chat Shortcut Pill */}
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenLiveChatQuick) {
+                  onOpenLiveChatQuick();
+                } else {
+                  onSelectTab('chat');
+                }
+              }}
+              className={`min-h-[36px] px-2.5 sm:px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition ${
+                unreadChatCount > 0
+                  ? 'bg-espresso text-sunburst border-espresso'
+                  : 'bg-cream text-espresso border-champagne/50 hover:bg-champagne/15'
+              }`}
+              title="Open Live Guest Chat"
+            >
+              <span className="relative inline-flex">
+                <MessageCircle className="w-3.5 h-3.5" />
+                {unreadChatCount > 0 && (
+                  <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-red-500 animate-ping" />
+                )}
+              </span>
+              <span className="hidden sm:inline">Live Chat</span>
+              {unreadChatCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-sunburst text-espresso text-[10px] font-bold tabular-nums">
+                  {unreadChatCount}
+                </span>
+              )}
+            </button>
+
+            {/* Alerts Bell + Sound Toggle */}
+            <div className="relative" ref={notifContainerRef}>
+              <button
+                type="button"
+                onClick={() => setNotifOpen((v) => !v)}
+                className="relative w-9 h-9 rounded-xl bg-cream border border-champagne/50 text-espresso flex items-center justify-center hover:bg-champagne/15"
+                aria-label="Workspace alerts"
+                title="Alerts & Notifications"
+              >
+                <Bell className="w-4 h-4 text-espresso" />
+                {unreadNotifCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                    {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
                   </span>
                 )}
               </button>
-            );
-          })}
-          </div>
-        </div>
-      </div>
 
-      {/* Mobile Left Slide-Out Navigation Drawer (< 1024px) */}
-      {mobileDrawerOpen && (
-        <div
-          className="no-print lg:hidden fixed inset-0 z-50 flex bg-[#2E1F14]/45 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Workspace Navigation Menu"
-          onClick={() => setMobileDrawerOpen(false)}
-        >
-          <aside
-            className="w-72 max-w-[85vw] bg-[#FAF8F5] h-full shadow-2xl z-50 flex flex-col border-r border-[#E5E2DC]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Drawer Brand Header */}
-            <div className="p-4 bg-white border-b border-[#E5E2DC] space-y-3 shrink-0">
-              <div className="flex items-start justify-between gap-2.5">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  {logoSrc ? (
-                    <img
-                      src={logoSrc}
-                      alt={business.businessName}
-                      className="w-10 h-10 rounded-xl object-cover border border-[#E2C98F] shrink-0"
-                    />
-                  ) : (
-                    <div className="w-10 h-10 rounded-xl bg-espresso text-sunburst font-bold text-xs flex items-center justify-center shrink-0">
-                      {business.businessName.slice(0, 2).toUpperCase()}
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl border border-champagne/60 shadow-2xl overflow-hidden z-50">
+                  <div className="px-4 py-3 bg-cream border-b border-champagne/30 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-espresso">
+                        Instant Alerts ({unreadNotifCount} unread)
+                      </div>
+                      <div className="text-[10px] text-slate font-mono">
+                        {brandSlug}.hvslot.com
+                      </div>
                     </div>
-                  )}
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-[#2E1F14] truncate">
-                      {business.businessName}
-                    </div>
-                    <div className="text-[11px] font-mono text-slate truncate">
-                      app.hvslot.com/{business.brand}
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleToggleSound}
+                        className="h-7 px-2 rounded-lg bg-white border border-champagne/50 text-[11px] font-semibold text-espresso inline-flex items-center gap-1"
+                        title={soundEnabled ? 'Mute alert chime' : 'Enable alert chime'}
+                      >
+                        {soundEnabled ? (
+                          <>
+                            <Volume2 className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>Sound On</span>
+                          </>
+                        ) : (
+                          <>
+                            <VolumeX className="w-3.5 h-3.5 text-slate" />
+                            <span>Muted</span>
+                          </>
+                        )}
+                      </button>
+                      {unreadNotifCount > 0 && onMarkNotificationsRead && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onMarkNotificationsRead(unreadNotifications.map((n) => n.id))
+                          }
+                          className="h-7 px-2 rounded-lg bg-espresso text-white text-[10px] font-bold"
+                        >
+                          Mark all read
+                        </button>
+                      )}
                     </div>
                   </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setMobileDrawerOpen(false)}
-                  aria-label="Close navigation drawer"
-                  className="w-8 h-8 rounded-lg bg-[#FAF8F5] border border-[#E5E2DC] flex items-center justify-center text-[#2E1F14] shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                {isRootAdminMode && (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-espresso text-sunburst border border-champagne">
-                    🛡️ Root Admin Mode ({ROOT_ADMIN_EMAIL})
-                  </span>
-                )}
-                <span
-                  className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${
-                    subdomainStatus === 'active'
-                      ? 'bg-[#FAF8F5] text-[#2E1F14] border-[#E2C98F]'
-                      : 'bg-sunburst/30 text-[#2E1F14] border-[#C89D44]'
-                  }`}
-                >
-                  {subdomainStatus === 'active' ? 'Live' : 'Pending Setup'}
-                </span>
-                {currentBrandRole && (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#F6EBD2] border border-[#E2C98F] text-[#2E1F14]">
-                    {HEADER_ROLE_LABELS[currentBrandRole]}
-                  </span>
-                )}
-              </div>
-
-              {showBrandSwitcher && onSwitchBrand && (
-                <select
-                  aria-label="Switch active brand workspace in menu"
-                  value={business.brand}
-                  onChange={(e) => {
-                    onSwitchBrand(e.target.value);
-                    setMobileDrawerOpen(false);
-                  }}
-                  className="w-full h-9 px-2.5 rounded-xl bg-[#FAF8F5] border border-[#E2C98F] text-xs font-bold text-[#2E1F14] focus:outline-none focus:border-[#C89D44]"
-                >
-                  {accessibleBrands.map((b) => (
-                    <option key={b.brand} value={b.brand}>
-                      {b.businessName} ({b.brand})
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-
-            {/* Vertical Section List */}
-            <nav className="flex-1 overflow-y-auto p-3 space-y-1.5" aria-label="Drawer sections">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleSelectTab(item.id)}
-                    className={`w-full flex items-center justify-between gap-2.5 px-3.5 min-h-[44px] rounded-xl text-xs transition ${
-                      isActive
-                        ? 'bg-[#F6EBD2] border border-[#C89D44] font-bold text-[#2E1F14]'
-                        : 'bg-white/75 hover:bg-white border border-transparent text-[#2E1F14] font-semibold'
-                    }`}
-                  >
-                    <span className="flex items-center gap-3 min-w-0">
-                      <Icon className="w-4 h-4 text-[#C89D44] shrink-0" />
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    {item.badge !== undefined && (
-                      <span className="px-1.5 py-0.5 rounded bg-espresso text-sunburst text-[10px] font-bold tabular-nums shrink-0">
-                        {item.badge}
-                      </span>
+                  <div className="max-h-80 overflow-y-auto divide-y divide-champagne/20">
+                    {notifications.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate">
+                        No alerts yet for {businessName}.
+                      </div>
+                    ) : (
+                      notifications.slice(0, 15).map((n) => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={() => handleOpenNotifItem(n)}
+                          className={`w-full text-left px-4 py-3 hover:bg-cream transition ${
+                            !n.read ? 'bg-sunburst/10' : 'bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-espresso truncate">
+                              {n.guestName || 'Guest'}
+                              {n.refCode ? ` · ${n.refCode}` : ''}
+                            </span>
+                            {!n.read && (
+                              <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" />
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate line-clamp-2 mt-0.5">
+                            {n.summary || n.messagePreview || 'New activity'}
+                          </div>
+                        </button>
+                      ))
                     )}
-                  </button>
-                );
-              })}
-            </nav>
-
-            {/* Drawer Footer Actions */}
-            <div className="p-3 bg-white border-t border-[#E5E2DC] space-y-2 shrink-0">
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleCopyPublicLink()}
-                  className="min-h-[36px] px-2.5 rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] text-[11px] font-bold text-[#2E1F14] inline-flex items-center justify-center gap-1"
-                >
-                  {copiedPublic ? (
-                    <Check className="w-3.5 h-3.5 text-[#C89D44]" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5 text-[#C89D44]" />
-                  )}
-                  <span>{copiedPublic ? 'Copied' : 'Copy Link'}</span>
-                </button>
-                <a
-                  href={publicUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => {
-                    if (
-                      typeof window !== 'undefined' &&
-                      !window.location.hostname.endsWith('.hvslot.com')
-                    ) {
-                      e.preventDefault();
-                      setMobileDrawerOpen(false);
-                      onPreviewBrandPage(business.brand);
-                    }
-                  }}
-                  className="min-h-[36px] px-2.5 rounded-xl bg-sunburst text-[11px] font-bold text-[#2E1F14] inline-flex items-center justify-center gap-1"
-                >
-                  <span>Live Page</span>
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                </a>
-              </div>
-
-              {isRootAdminMode && onOpenCreateBrandModal && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileDrawerOpen(false);
-                    onOpenCreateBrandModal();
-                  }}
-                  className="w-full min-h-[36px] px-2.5 rounded-xl bg-espresso text-sunburst text-[11px] font-bold inline-flex items-center justify-center gap-1"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>+ Create New Brand</span>
-                </button>
+                  </div>
+                </div>
               )}
-
-              <div className="flex items-center gap-2">
-                {isPlatformAdmin && onOpenAdminConsole && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileDrawerOpen(false);
-                      onOpenAdminConsole();
-                    }}
-                    className="flex-1 min-h-[36px] px-2.5 rounded-xl bg-[#FAF8F5] border border-[#E2C98F] text-[11px] font-bold text-[#2E1F14] inline-flex items-center justify-center gap-1"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#C89D44]" />
-                    <span>All Brands (/admin)</span>
-                  </button>
-                )}
-                {onOpenPortalRoot && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileDrawerOpen(false);
-                      onOpenPortalRoot();
-                    }}
-                    className="min-h-[36px] px-2.5 rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] text-[11px] font-semibold text-slate"
-                  >
-                    Portal
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileDrawerOpen(false);
-                    onSignOut();
-                  }}
-                  className="flex-1 min-h-[36px] px-2.5 rounded-xl bg-white border border-[#E5E2DC] text-[11px] font-bold text-[#2E1F14] inline-flex items-center justify-center gap-1"
-                >
-                  <LogOut className="w-3.5 h-3.5 text-[#C89D44]" />
-                  <span>Sign Out</span>
-                </button>
-              </div>
             </div>
-          </aside>
-        </div>
-      )}
 
-      {/* Desktop Top Utility Bar (>= 1024px) */}
-      <header className="no-print hidden lg:flex h-16 shrink-0 bg-white border-b border-champagne/35 px-3 sm:px-5 items-center justify-between gap-3 z-30">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={() => setSidebarCollapsed((c) => !c)}
-            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="inline-flex w-9 h-9 rounded-lg border border-champagne/35 bg-cream items-center justify-center text-espresso hover:border-champagne transition shrink-0"
-          >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="w-4 h-4 text-champagne" />
-            ) : (
-              <PanelLeftClose className="w-4 h-4 text-champagne" />
-            )}
-          </button>
-
-          {logoSrc ? (
-            <img
-              src={logoSrc}
-              alt={business.businessName}
-              className="w-9 h-9 rounded-lg object-cover border border-champagne/45 shrink-0"
-            />
-          ) : (
-            <div className="w-9 h-9 rounded-lg bg-espresso text-sunburst font-bold text-xs flex items-center justify-center shrink-0">
-              {business.businessName.slice(0, 2).toUpperCase()}
-            </div>
-          )}
-
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-bold text-espresso truncate">
-                {business.businessName}
-              </span>
-              <span
-                className={`inline-block text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border shrink-0 ${
-                  subdomainStatus === 'active'
-                    ? 'bg-cream text-espresso border-champagne/50'
-                    : 'bg-sunburst/30 text-espresso border-champagne'
-                }`}
+            {onOpenSetupGuide && (
+              <button
+                type="button"
+                onClick={onOpenSetupGuide}
+                className="hidden xl:inline-flex w-9 h-9 rounded-xl bg-cream border border-champagne/50 text-espresso items-center justify-center hover:bg-champagne/15"
+                title="Setup Guide"
               >
-                {subdomainStatus === 'active' ? 'Live' : 'Pending Setup'}
-              </span>
-              {isRootAdminMode ? (
-                <span
-                  title={`Root Admin Mode (${ROOT_ADMIN_EMAIL}) — 100% Add, Edit, Update & Delete rights`}
-                  className="hidden xl:inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-espresso text-sunburst border border-champagne shrink-0"
-                >
-                  <span>🛡️ Root Admin Mode ({ROOT_ADMIN_EMAIL})</span>
-                </span>
-              ) : (
-                currentBrandRole && (
-                  <span className="inline-block text-[10px] font-bold px-1.5 py-0.5 rounded bg-sunburst/30 border border-champagne/60 text-espresso shrink-0">
-                    {HEADER_ROLE_LABELS[currentBrandRole]}
-                  </span>
-                )
-              )}
-            </div>
-            <div className="text-[11px] font-mono text-slate truncate">
-              app.hvslot.com/{business.brand}
-            </div>
-          </div>
-
-          {showBrandSwitcher && onSwitchBrand && (
-            <select
-              aria-label="Switch active brand workspace"
-              value={business.brand}
-              onChange={(e) => onSwitchBrand(e.target.value)}
-              className="ml-1 h-9 max-w-[190px] px-2.5 rounded-lg bg-cream border border-champagne/60 text-xs font-bold text-espresso focus:outline-none focus:border-champagne shrink-0"
-            >
-              {accessibleBrands.map((b) => (
-                <option key={b.brand} value={b.brand}>
-                  {b.businessName} ({b.brand})
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-
-        {/* Right Quick Actions */}
-        <div className="flex items-center gap-2 shrink-0">
-          <NotificationBellDropdown
-            notifications={notifications}
-            unreadCount={notifUnreadCount}
-            currentUserUid={currentUserUid}
-            onSelectNotification={handleNotificationSelect}
-            onMarkAllRead={() => void markAllRead()}
-          />
-
-          <button
-            type="button"
-            onClick={() => void handleCopyPublicLink()}
-            className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg bg-cream border border-champagne/50 hover:border-champagne text-xs font-bold text-espresso transition"
-            title={`Copy ${publicUrl}`}
-          >
-            {copiedPublic ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-champagne" />
-                <span>Copied {business.brand}.hvslot.com</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-3.5 h-3.5 text-champagne" />
-                <span>Copy {business.brand}.hvslot.com Link</span>
-              </>
+                <BookOpen className="w-4 h-4 text-champagne" />
+              </button>
             )}
-          </button>
 
-          <a
-            href={publicUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => {
-              if (
-                typeof window !== 'undefined' &&
-                !window.location.hostname.endsWith('.hvslot.com')
-              ) {
-                e.preventDefault();
-                onPreviewBrandPage(business.brand);
-              }
-            }}
-            className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-lg bg-sunburst hover:brightness-95 text-xs font-bold text-espresso transition"
-          >
-            <span>Open Live Public Page</span>
-            <ArrowUpRight className="w-3.5 h-3.5" />
-          </a>
-
-          {isRootAdminMode && onOpenCreateBrandModal && (
             <button
               type="button"
-              onClick={onOpenCreateBrandModal}
-              className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-lg bg-espresso hover:brightness-110 text-sunburst text-xs font-bold transition"
+              onClick={onSignOut}
+              className="w-9 h-9 sm:w-auto sm:px-3 rounded-xl bg-cream border border-champagne/50 text-espresso text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-red-50 hover:border-red-200 hover:text-red-700 transition"
+              title="Sign Out"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Create New Brand</span>
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">Sign Out</span>
             </button>
-          )}
-
-          {isPlatformAdmin && onOpenAdminConsole && (
-            <button
-              type="button"
-              onClick={onOpenAdminConsole}
-              className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-lg bg-white border border-champagne text-xs font-bold text-espresso hover:bg-cream transition"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-champagne" />
-              <span>All Brands (/admin)</span>
-            </button>
-          )}
-
-          {onOpenPortalRoot && (
-            <button
-              type="button"
-              onClick={onOpenPortalRoot}
-              className="hidden xl:inline-flex items-center min-h-[36px] px-2.5 rounded-lg bg-white border border-champagne/40 text-xs font-semibold text-slate hover:text-espresso"
-            >
-              Portal
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onSignOut}
-            aria-label="Sign out"
-            className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-lg bg-white border border-champagne/55 hover:bg-cream text-xs font-bold text-espresso transition"
-          >
-            <LogOut className="w-3.5 h-3.5 text-champagne" />
-            <span>Sign Out</span>
-          </button>
+          </div>
         </div>
-      </header>
 
-      {/* Main Workspace Area: Collapsible Sidebar (>= 1024px) + Scrollable Content */}
-      <div className="flex-1 min-h-0 flex">
-        {/* Desktop Collapsible Left Sidebar */}
-        <aside
-          className={`no-print hidden lg:flex flex-col shrink-0 bg-white border-r border-champagne/30 transition-all duration-200 ${
-            sidebarCollapsed ? 'w-[72px]' : 'w-60'
-          }`}
+        {/* Clean Horizontal Role-Specific Tab Bar (Desktop & Tablet) */}
+        <nav
+          aria-label="Owner console sections"
+          className="border-t border-champagne/20 bg-white overflow-x-auto scrollbar-none"
         >
-          <nav className="flex-1 p-2.5 space-y-1 overflow-y-auto" aria-label="Owner Workspace">
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 flex items-center gap-1 min-w-max">
             {navItems.map((item) => {
               const Icon = item.icon;
-              const isActive = activeTab === item.id;
+              const isActive =
+                activeTab === item.id ||
+                (item.id === 'members' && activeTab === 'reviews') ||
+                (item.id === 'settings' && activeTab === 'team');
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => handleSelectTab(item.id)}
-                  title={sidebarCollapsed ? item.label : undefined}
-                  className={`w-full flex items-center justify-between gap-2.5 px-3 min-h-[42px] rounded-xl text-xs transition ${
+                  onClick={() => onSelectTab(item.id)}
+                  className={`relative px-3.5 py-2.5 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 transition ${
                     isActive
-                      ? 'bg-sunburst/45 border border-champagne/60 font-bold text-espresso'
-                      : 'text-slate hover:bg-cream hover:text-espresso font-medium border border-transparent'
+                      ? 'border-espresso text-espresso bg-cream/60'
+                      : 'border-transparent text-slate hover:text-espresso hover:bg-cream/40'
                   }`}
                 >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon className="w-4 h-4 text-champagne shrink-0" />
-                    {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-                  </span>
-                  {!sidebarCollapsed && item.badge !== undefined && (
-                    <span className="px-1.5 py-0.5 rounded bg-espresso text-sunburst font-bold text-[10px] tabular-nums shrink-0">
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{item.label}</span>
+                  {typeof item.badge === 'number' && item.badge > 0 && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
+                        item.pulse
+                          ? 'bg-red-600 text-white'
+                          : isActive
+                            ? 'bg-espresso text-sunburst'
+                            : 'bg-sunburst/45 text-espresso'
+                      }`}
+                    >
                       {item.badge}
                     </span>
                   )}
                 </button>
               );
             })}
-          </nav>
-
-          {!sidebarCollapsed && (
-            <div className="p-3 border-t border-champagne/25 bg-cream/60 text-[11px] text-slate space-y-1">
-              <div className="font-bold text-espresso">Zero-PII Public Storefront</div>
-              <p className="leading-snug">
-                Guests book on{' '}
-                <span className="font-mono text-espresso">{business.brand}.hvslot.com</span>{' '}
-                without viewing CRM data.
-              </p>
-            </div>
-          )}
-        </aside>
-
-        {/* Scrollable Workspace Content */}
-        <main className="flex-1 min-w-0 lg:overflow-y-auto px-3 sm:px-6 pt-4 sm:pt-5 pb-20 lg:pb-10">
-          <div className="max-w-6xl mx-auto">
-            <NotificationToastBanner
-              notification={latestToast}
-              onOpen={handleNotificationSelect}
-              onDismiss={dismissToast}
-            />
-            {children}
           </div>
-        </main>
-      </div>
+        </nav>
+      </header>
+
+      {/* Live Notification Toast */}
+      {liveToast && (
+        <div className="no-print fixed top-20 right-4 z-50 max-w-sm bg-espresso text-white rounded-2xl border border-champagne shadow-2xl p-3.5 flex items-start gap-3">
+          <div className="w-8 h-8 rounded-xl bg-sunburst text-espresso flex items-center justify-center shrink-0">
+            <Bell className="w-4 h-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold text-sunburst">
+              New Alert · {liveToast.guestName}
+            </div>
+            <div className="text-[11px] text-white/90 line-clamp-2 mt-0.5">
+              {liveToast.summary || liveToast.messagePreview}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const target = liveToast;
+                setLiveToast(null);
+                handleOpenNotifItem(target);
+              }}
+              className="mt-1.5 text-[11px] font-bold text-sunburst underline"
+            >
+              Open now →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content Container */}
+      <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 pt-5 pb-24 lg:pb-12">
+        {children}
+      </main>
+
+      {/* Compact Mobile Bottom Quick-Nav */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-champagne/40 pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="grid grid-cols-5 max-w-xl mx-auto">
+          {mobileQuickTabs.map((tabId) => {
+            const item = navItems.find((n) => n.id === tabId);
+            if (!item) return null;
+            const Icon = item.icon;
+            const isActive =
+              activeTab === item.id ||
+              (item.id === 'members' && activeTab === 'reviews');
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectTab(item.id)}
+                className={`relative py-2 flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold ${
+                  isActive ? 'text-espresso' : 'text-slate'
+                }`}
+              >
+                <span className="relative">
+                  <Icon className={`w-4 h-4 ${isActive ? 'text-espresso' : 'text-slate'}`} />
+                  {typeof item.badge === 'number' && item.badge > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-1 rounded-full bg-red-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                      {item.badge > 9 ? '9+' : item.badge}
+                    </span>
+                  )}
+                </span>
+                <span className="truncate max-w-[64px]">{item.mobileLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 }

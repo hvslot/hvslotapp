@@ -69,23 +69,22 @@ interface PostBookingCrmPanelProps {
 const SERVICE_CARD_STATUSES: BookingStatus[] = [
   'Pending',
   'Confirmed',
-  'Reconfirmed',
-  'Rescheduled',
-  'Partial Show',
+  'In-Service',
   'Completed',
+  'Rescheduled',
   'No-Show',
   'Cancelled',
 ];
 
 const PREORDER_CARD_STATUSES: BookingStatus[] = [
   'Pending',
+  'Stock Verified / Quoted',
   'Confirmed',
-  'In Progress / Packed',
   'Packed / Ready',
-  'Shipped',
+  'Dispatched / Shipped',
   'Completed / Delivered',
-  'Completed',
   'Cancelled',
+  'Unclaimed',
 ];
 
 export function PostBookingCrmPanel({
@@ -120,7 +119,9 @@ export function PostBookingCrmPanel({
   const resolvedBackLabel =
     backLabel || (isService ? 'Back to Bookings' : 'Back to Pre-Orders');
   const canArchive = actorRole !== 'staff';
-  const canDelete = actorRole === 'platform_admin' && Boolean(onDeleteBooking);
+  const canDelete =
+    (actorRole === 'platform_admin' || actorRole === 'primary_owner') &&
+    Boolean(onDeleteBooking);
 
   const baseStatusList = statusOptions
     ? statusOptions
@@ -141,6 +142,18 @@ export function PostBookingCrmPanel({
   const [confirmedWindow, setConfirmedWindow] = useState(
     booking.confirmedTimeWindow || ''
   );
+  const [therapistGenderPref, setTherapistGenderPref] = useState(
+    booking.therapistGenderPref || ''
+  );
+  const [pressurePref, setPressurePref] = useState(booking.pressurePref || '');
+  const [englishReceiptRequested, setEnglishReceiptRequested] = useState(
+    Boolean(booking.englishReceiptRequested)
+  );
+  const [partnerShopNote, setPartnerShopNote] = useState(booking.partnerShopNote || '');
+  const [courierName, setCourierName] = useState(booking.courierName || '');
+  const [trackingNumber, setTrackingNumber] = useState(booking.trackingNumber || '');
+  const [packagingNotes, setPackagingNotes] = useState(booking.packagingNotes || '');
+  const [balanceNote, setBalanceNote] = useState(booking.balanceNote || '');
   const [assignSaved, setAssignSaved] = useState(false);
 
   const [rescheduleDatetime, setRescheduleDatetime] = useState(booking.datetime || '');
@@ -158,10 +171,34 @@ export function PostBookingCrmPanel({
     setAssignedStaff(booking.assignedStaff || '');
     setAssignedStation(booking.assignedStationOrTable || booking.therapistOrRoom || '');
     setConfirmedWindow(booking.confirmedTimeWindow || '');
+    setTherapistGenderPref(booking.therapistGenderPref || '');
+    setPressurePref(booking.pressurePref || '');
+    setEnglishReceiptRequested(Boolean(booking.englishReceiptRequested));
+    setPartnerShopNote(booking.partnerShopNote || '');
+    setCourierName(booking.courierName || '');
+    setTrackingNumber(booking.trackingNumber || '');
+    setPackagingNotes(booking.packagingNotes || '');
+    setBalanceNote(booking.balanceNote || '');
     setRescheduleDatetime(booking.datetime || '');
     setRescheduleReason('');
     setConfirmDeleteOpen(false);
-  }, [booking.code, booking.assignedStaff, booking.assignedStationOrTable, booking.therapistOrRoom, booking.confirmedTimeWindow, booking.datetime, booking.staffNote]);
+  }, [
+    booking.code,
+    booking.assignedStaff,
+    booking.assignedStationOrTable,
+    booking.therapistOrRoom,
+    booking.confirmedTimeWindow,
+    booking.therapistGenderPref,
+    booking.pressurePref,
+    booking.englishReceiptRequested,
+    booking.partnerShopNote,
+    booking.courierName,
+    booking.trackingNumber,
+    booking.packagingNotes,
+    booking.balanceNote,
+    booking.datetime,
+    booking.staffNote,
+  ]);
 
   const channelLabel = formatReconfirmChannelLabel(booking.reconfirmChannel);
   const { dateLabel, timeLabel } = splitBookingDateTime(booking.datetime);
@@ -229,19 +266,49 @@ export function PostBookingCrmPanel({
   };
 
   const handleSaveAssignment = () => {
+    const summaryBits = isService
+      ? [
+          assignedStaff.trim(),
+          assignedStation.trim(),
+          therapistGenderPref.trim() ? `Gender: ${therapistGenderPref.trim()}` : '',
+          pressurePref.trim() ? `Pressure: ${pressurePref.trim()}` : '',
+          englishReceiptRequested ? 'English Receipt' : '',
+        ]
+      : [
+          assignedStaff.trim(),
+          courierName.trim() ? `Courier: ${courierName.trim()}` : '',
+          trackingNumber.trim() ? `Track: ${trackingNumber.trim()}` : '',
+          balanceNote.trim() ? `Balance: ${balanceNote.trim()}` : '',
+        ];
     const entry = createAuditChangeNote({
-      note: `Updated assignment: ${[assignedStaff.trim(), assignedStation.trim(), confirmedWindow.trim()].filter(Boolean).join(' · ') || 'Cleared'}`,
+      note: `Updated ${isService ? 'appointment details' : 'fulfillment & courier details'}: ${summaryBits.filter(Boolean).join(' · ') || 'Cleared'}`,
       action: 'assignment_updated',
       updatedByEmail: actorEmail || actorName || business.businessName,
       updatedByRole: actorRole,
     });
-    onUpdateBookingDetails(booking.code, {
-      assignedStaff: assignedStaff.trim(),
-      assignedStationOrTable: assignedStation.trim(),
-      therapistOrRoom: assignedStation.trim() || undefined,
-      confirmedTimeWindow: confirmedWindow.trim(),
-      changeNotes: [entry, ...(booking.changeNotes || [])],
-    });
+    const patch: Partial<BookingRecord> = isService
+      ? {
+          assignedStaff: assignedStaff.trim(),
+          assignedStationOrTable: assignedStation.trim(),
+          therapistOrRoom: assignedStation.trim() || undefined,
+          confirmedTimeWindow: confirmedWindow.trim(),
+          therapistGenderPref: therapistGenderPref.trim(),
+          pressurePref: pressurePref.trim(),
+          englishReceiptRequested,
+          changeNotes: [entry, ...(booking.changeNotes || [])],
+        }
+      : {
+          assignedStaff: assignedStaff.trim(),
+          assignedStationOrTable: trackingNumber.trim() || assignedStation.trim(),
+          confirmedTimeWindow: confirmedWindow.trim(),
+          partnerShopNote: partnerShopNote.trim(),
+          courierName: courierName.trim(),
+          trackingNumber: trackingNumber.trim(),
+          packagingNotes: packagingNotes.trim(),
+          balanceNote: balanceNote.trim(),
+          changeNotes: [entry, ...(booking.changeNotes || [])],
+        };
+    onUpdateBookingDetails(booking.code, patch);
     setAssignSaved(true);
     setTimeout(() => setAssignSaved(false), 2000);
   };
@@ -654,7 +721,9 @@ export function PostBookingCrmPanel({
               className="px-2.5 min-h-[34px] rounded-lg bg-[#2E1F14] text-sunburst text-[11px] font-bold inline-flex items-center gap-1 hover:opacity-95"
             >
               <Send className="w-3 h-3" />
-              <span>Send WhatsApp</span>
+              <span>
+                {isPreorder ? 'WhatsApp Status Update' : 'WhatsApp Reconfirmation'}
+              </span>
             </a>
             <button
               type="button"
@@ -679,53 +748,138 @@ export function PostBookingCrmPanel({
               className="px-2.5 min-h-[34px] rounded-lg bg-white border border-[#E2C98F] hover:border-[#C89D44] text-[11px] font-bold text-[#2E1F14] inline-flex items-center gap-1"
             >
               <Printer className="w-3 h-3 text-[#C89D44]" />
-              <span>Print / PDF</span>
+              <span>{isPreorder ? 'Print / Packing Slip' : 'Print / Save PDF'}</span>
             </button>
           </div>
         </div>
 
-        {/* Assignment Card (Tailored to Service vs Pre-Order) */}
+        {/* Dedicated Service vs Pre-Order Operations Card */}
         <div className="no-print rounded-xl border border-champagne/40 bg-cream/45 p-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold text-espresso inline-flex items-center gap-1.5">
               <UserCheck className="w-3.5 h-3.5 text-champagne" />
               <span>
                 {isService
-                  ? 'Staff & Room / Table Assignment'
-                  : 'Sales Agent & Dispatch / Tracking Assignment'}
+                  ? 'Therapist, Room & Guest Preferences'
+                  : 'Fulfillment, Courier & Packing Details'}
               </span>
             </span>
             <button
               type="button"
               onClick={handleSaveAssignment}
-              className="text-xs font-bold text-champagne hover:underline"
+              className="h-7 px-2.5 rounded-lg bg-espresso text-sunburst text-[11px] font-bold hover:brightness-110"
             >
-              {assignSaved ? 'Saved ✓' : 'Save Assignment'}
+              {assignSaved ? 'Saved ✓' : 'Save Details'}
             </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <input
-              type="text"
-              value={assignedStaff}
-              onChange={(e) => setAssignedStaff(e.target.value)}
-              placeholder={isService ? 'Therapist / Staff' : 'Sales Agent / Packer'}
-              className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
-            />
-            <input
-              type="text"
-              value={assignedStation}
-              onChange={(e) => setAssignedStation(e.target.value)}
-              placeholder={isService ? 'Room / Suite / Table' : 'Batch / Tracking #'}
-              className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
-            />
-            <input
-              type="text"
-              value={confirmedWindow}
-              onChange={(e) => setConfirmedWindow(e.target.value)}
-              placeholder={isService ? 'Confirmed Arrival Slot' : 'Confirmed Dispatch Window'}
-              className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-champagne"
-            />
-          </div>
+
+          {isService ? (
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  value={assignedStaff}
+                  onChange={(e) => setAssignedStaff(e.target.value)}
+                  placeholder="Therapist / Staff Name"
+                  className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-espresso"
+                />
+                <input
+                  type="text"
+                  value={assignedStation}
+                  onChange={(e) => setAssignedStation(e.target.value)}
+                  placeholder="Room / Treatment Suite"
+                  className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-espresso"
+                />
+                <input
+                  type="text"
+                  value={confirmedWindow}
+                  onChange={(e) => setConfirmedWindow(e.target.value)}
+                  placeholder="Confirmed Arrival Slot"
+                  className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-espresso"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+                <select
+                  value={therapistGenderPref}
+                  onChange={(e) => setTherapistGenderPref(e.target.value)}
+                  className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-espresso"
+                >
+                  <option value="">Therapist Gender: Any</option>
+                  <option value="Female Therapist">Female Therapist</option>
+                  <option value="Male Therapist">Male Therapist</option>
+                  <option value="No Preference">No Preference</option>
+                </select>
+                <select
+                  value={pressurePref}
+                  onChange={(e) => setPressurePref(e.target.value)}
+                  className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-espresso"
+                >
+                  <option value="">Pressure: Standard</option>
+                  <option value="Light / Gentle">Light / Gentle</option>
+                  <option value="Medium">Medium</option>
+                  <option value="Firm / Deep">Firm / Deep</option>
+                </select>
+                <label className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={englishReceiptRequested}
+                    onChange={(e) => setEnglishReceiptRequested(e.target.checked)}
+                    className="accent-espresso"
+                  />
+                  <span className="truncate font-semibold">English itemized receipt</span>
+                </label>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  value={courierName}
+                  onChange={(e) => setCourierName(e.target.value)}
+                  placeholder="Courier (Grab, ViettelPost, DHL…)"
+                  className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-espresso"
+                />
+                <input
+                  type="text"
+                  value={trackingNumber}
+                  onChange={(e) => setTrackingNumber(e.target.value)}
+                  placeholder="Tracking # / Waybill"
+                  className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs font-mono text-espresso focus:outline-none focus:border-espresso"
+                />
+                <input
+                  type="text"
+                  value={assignedStaff}
+                  onChange={(e) => setAssignedStaff(e.target.value)}
+                  placeholder="Packer / Fulfillment Owner"
+                  className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-espresso"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={partnerShopNote}
+                  onChange={(e) => setPartnerShopNote(e.target.value)}
+                  placeholder="Partner Shop / Vendor Sourcing Note"
+                  className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-espresso"
+                />
+                <input
+                  type="text"
+                  value={balanceNote}
+                  onChange={(e) => setBalanceNote(e.target.value)}
+                  placeholder="Balance / VAT & Shipping Fee Note"
+                  className="h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-espresso"
+                />
+              </div>
+              <input
+                type="text"
+                value={packagingNotes}
+                onChange={(e) => setPackagingNotes(e.target.value)}
+                placeholder="Packaging notes (gift box, thermal pack, fragile bubble wrap…)"
+                className="w-full h-9 px-2.5 rounded-lg bg-white border border-champagne/40 text-xs text-espresso focus:outline-none focus:border-espresso"
+              />
+            </div>
+          )}
         </div>
 
         {/* Reschedule & Timestamped Audit Change Notes */}
@@ -873,11 +1027,18 @@ export function PostBookingCrmPanel({
           </div>
 
           <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
-            {[
-              'Received, thank you! See you soon.',
-              'Confirmed—we have reserved your preferred room.',
-              'Your batch is packed and ready for dispatch!',
-            ].map((chip) => (
+            {(isService
+              ? [
+                  'Received, thank you! Your appointment slot is confirmed.',
+                  'We have reserved your preferred therapist & room.',
+                  'See you soon — message us if your arrival time changes.',
+                ]
+              : [
+                  'Stock verified! Ready to confirm your pre-order.',
+                  'Your order is packed and ready for pickup/courier dispatch.',
+                  'Dispatched! Please check your tracking number above.',
+                ]
+            ).map((chip) => (
               <button
                 key={chip}
                 type="button"
@@ -895,7 +1056,7 @@ export function PostBookingCrmPanel({
               value={replyText}
               onChange={(e) => setReplyText(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleReplySubmit()}
-              placeholder="Reply to guest on this HVS-# thread..."
+              placeholder={`Reply to ${isService ? 'guest' : 'buyer'} on this ${booking.code} thread...`}
               className="flex-1 h-10 px-3 rounded-xl bg-cream border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-champagne"
             />
             <button
@@ -908,7 +1069,7 @@ export function PostBookingCrmPanel({
           </div>
         </div>
 
-        {/* Role-Gated Archive / Root Admin Delete Footer */}
+        {/* Role-Gated Archive / Delete Footer */}
         {(canArchive || canDelete) && (
           <div className="no-print pt-3 border-t border-champagne/30 flex flex-wrap items-center justify-between gap-2">
             {canArchive && (
@@ -928,7 +1089,7 @@ export function PostBookingCrmPanel({
                 className="h-9 px-3 rounded-xl bg-white border border-red-300 text-xs font-bold text-red-700 hover:bg-red-50 inline-flex items-center gap-1.5 ml-auto"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete (Root Admin)</span>
+                <span>Delete Record</span>
               </button>
             )}
             {canDelete && confirmDeleteOpen && (

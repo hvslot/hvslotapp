@@ -27,7 +27,7 @@ import {
 } from './vi';
 import { HOMEPAGE_IMAGES } from './media';
 import { getLocalizedPath, resolveHomepageRoute } from './routeMap';
-import { applyMarketingSeo } from './seo';
+import { applyMarketingSeo, type BlogPostingSeoPayload } from './seo';
 import {
   HomepageLayout,
   type HomepageAnnouncementStrip,
@@ -311,19 +311,20 @@ export const HomepageApp: React.FC<HomepageAppProps> = ({ isPreviewHost }) => {
     }
   };
 
+  const featuredShowcases = useMemo(
+    () =>
+      localeOverrides?.featuredShowcases && localeOverrides.featuredShowcases.length > 0
+        ? localeOverrides.featuredShowcases
+        : siteConfig?.featuredShowcases || [],
+    [localeOverrides, siteConfig]
+  );
+
   // Resolve current page metadata for SEO, canonical URLs, OG tags, and BlogPosting JSON-LD
   const seoPayload = useMemo((): {
     meta: PageMeta;
-    blogPost?: {
-      slug: string;
-      headline: string;
-      description: string;
-      coverImageUrl?: string;
-      publishedAt: string;
-      updatedAt?: string;
-      authorName: string;
-      category: string;
-    };
+    keywords?: string;
+    ogImagePath?: string;
+    blogPost?: BlogPostingSeoPayload;
   } => {
     if (pageId === 'news') {
       return {
@@ -344,27 +345,54 @@ export const HomepageApp: React.FC<HomepageAppProps> = ({ isPreviewHost }) => {
 
     if (pageId === 'newsPost' && activePost) {
       const locPost = getLocalizedPostView(activePost, lang);
+      const wordCount = locPost.body
+        .replace(/[#*_`>\-[\]()]/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean).length;
       return {
         meta: {
           title: `${locPost.seoTitle} | HVSlot`,
           description: locPost.seoDescription || locPost.summary || locPost.title,
         },
+        keywords: activePost.focusKeyword || undefined,
         blogPost: {
           slug: activePost.slug,
           headline: locPost.title,
           description: locPost.seoDescription || locPost.summary || locPost.title,
           coverImageUrl: activePost.coverImageUrl || undefined,
+          coverImageAlt: activePost.coverImageAlt || locPost.title,
           publishedAt: activePost.publishedAt,
           updatedAt: activePost.updatedAt,
           authorName: activePost.authorName,
+          authorRole: activePost.authorRole,
+          authorUrl: activePost.authorUrl,
           category: getCategoryLabel(activePost.category, lang),
+          focusKeyword: activePost.focusKeyword,
+          wordCount,
         },
       };
     }
 
     switch (pageId) {
-      case 'home':
-        return { meta: mergedHomeContent.meta };
+      case 'home': {
+        const customTitle =
+          localeOverrides?.seoTitle?.trim() || siteConfig?.seoTitle?.trim() || '';
+        const customDesc =
+          localeOverrides?.seoDescription?.trim() || siteConfig?.seoDescription?.trim() || '';
+        const customOg =
+          localeOverrides?.ogImageUrl?.trim() || siteConfig?.ogImageUrl?.trim() || '';
+        const customKeywords =
+          localeOverrides?.keywords?.trim() || siteConfig?.keywords?.trim() || '';
+        return {
+          meta: {
+            title: customTitle || mergedHomeContent.meta.title,
+            description: customDesc || mergedHomeContent.meta.description,
+          },
+          keywords: customKeywords || undefined,
+          ogImagePath: customOg || HOMEPAGE_IMAGES.hero,
+        };
+      }
       case 'pricing':
         return { meta: pricingContent.meta };
       case 'showcase':
@@ -394,6 +422,8 @@ export const HomepageApp: React.FC<HomepageAppProps> = ({ isPreviewHost }) => {
     pageId,
     lang,
     activePost,
+    localeOverrides,
+    siteConfig,
     mergedHomeContent.meta,
     pricingContent.meta,
     showcaseContent.meta,
@@ -401,25 +431,42 @@ export const HomepageApp: React.FC<HomepageAppProps> = ({ isPreviewHost }) => {
     inquiriesContent.meta,
   ]);
 
+  const homeVisibleFaqs = useMemo(
+    () => mergedFaqContent.items.slice(0, 6),
+    [mergedFaqContent.items]
+  );
+
   useEffect(() => {
     applyMarketingSeo({
       pageId,
       lang,
       meta: seoPayload.meta,
-      ogImagePath: HOMEPAGE_IMAGES.hero,
-      faqItems: pageId === 'faq' ? mergedFaqContent.items : undefined,
+      keywords: seoPayload.keywords,
+      ogImagePath: seoPayload.ogImagePath || HOMEPAGE_IMAGES.hero,
+      faqItems:
+        pageId === 'faq'
+          ? mergedFaqContent.items
+          : pageId === 'home'
+            ? homeVisibleFaqs
+            : undefined,
+      showcases: featuredShowcases,
+      posts: publishedPosts,
       postSlug,
       blogPost: seoPayload.blogPost,
     });
-  }, [pageId, lang, seoPayload, mergedFaqContent.items, postSlug]);
+  }, [
+    pageId,
+    lang,
+    seoPayload,
+    mergedFaqContent.items,
+    homeVisibleFaqs,
+    featuredShowcases,
+    publishedPosts,
+    postSlug,
+  ]);
 
   const preselectedPlanId =
     new URLSearchParams(loc.search).get('plan') || undefined;
-
-  const featuredShowcases =
-    localeOverrides?.featuredShowcases && localeOverrides.featuredShowcases.length > 0
-      ? localeOverrides.featuredShowcases
-      : siteConfig?.featuredShowcases || [];
 
   const renderPage = () => {
     switch (pageId) {
@@ -430,6 +477,7 @@ export const HomepageApp: React.FC<HomepageAppProps> = ({ isPreviewHost }) => {
             lang={lang}
             publishedPosts={publishedPosts}
             featuredShowcases={featuredShowcases}
+            faqItems={homeVisibleFaqs}
             primaryCtaHref={localeOverrides?.primaryCtaLink}
             secondaryCtaHref={localeOverrides?.secondaryCtaLink}
             onNavigate={navigate}

@@ -1,6 +1,84 @@
-import { arrayUnion, doc, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
-import { auth, db, ensureGuestAnonymousAuth } from "./firebaseClient";
+import {
+  arrayUnion,
+  collection,
+  collectionGroup,
+  doc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from "firebase/firestore";
+import { auth, db, ensureGuestAnonymousAuth, isOfflineFirestoreError } from "./firebaseClient";
+import { mapNotificationDoc } from "./chatService";
 import type { BrandNotificationRecord } from "../types/hvslot";
+
+export interface SubscribeNotificationsParams {
+  scope: "brand" | "admin";
+  brandSlug?: string;
+  onData: (
+    all: BrandNotificationRecord[],
+    added: BrandNotificationRecord[]
+  ) => void;
+  onError?: (err: unknown) => void;
+}
+
+export function subscribeToNotifications({
+  scope,
+  brandSlug,
+  onData,
+  onError,
+}: SubscribeNotificationsParams): () => void {
+  const cleanBrand = (brandSlug || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+  if (scope === "brand" && !cleanBrand) {
+    return () => {};
+  }
+
+  const q =
+    scope === "admin"
+      ? query(collectionGroup(db, "notifications"), limit(60))
+      : query(collection(db, "brands", cleanBrand, "notifications"), limit(40));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const mapped = snap.docs
+        .map((docSnap) =>
+          mapNotificationDoc(
+            docSnap.id,
+            docSnap.data() as Record<string, unknown>,
+            scope === "brand" ? cleanBrand : undefined
+          )
+        )
+        .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+
+      const added: BrandNotificationRecord[] = [];
+      snap.docChanges().forEach((change) => {
+        if (change.type !== "added") return;
+        added.push(
+          mapNotificationDoc(
+            change.doc.id,
+            change.doc.data() as Record<string, unknown>,
+            scope === "brand" ? cleanBrand : undefined
+          )
+        );
+      });
+
+      onData(mapped, added);
+    },
+    (err) => {
+      if (!isOfflineFirestoreError(err)) {
+        onError?.(err);
+      }
+    }
+  );
+}
 
 export type BookingAlertMode = "booking" | "preorder" | "inquiry";
 export type BookingEntryChannel = "live_booking_page" | "manual_app_entry";
@@ -349,7 +427,7 @@ export async function dispatchNewBookingAlert(
         bookingDetails: {
           mode: input.mode,
           recordType: input.mode === "preorder" ? "Pre-Order" : "Service",
-          status: "Pending",
+          status: input.mode === "inquiry" ? "Lead" : input.mode === "preorder" ? "New" : "Pending",
           item: cleanItemName,
           datetime:
             [input.date, input.time || input.timeWindow].filter(Boolean).join(" · ") || undefined,
