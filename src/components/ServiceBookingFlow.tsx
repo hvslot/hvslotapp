@@ -239,8 +239,8 @@ export function ServiceBookingFlow({
           channel === 'Email'
             ? 'email'
             : channel === 'Phone'
-              ? 'phone_call'
-              : 'whatsapp_text',
+              ? 'phone'
+              : 'whatsapp',
         mode: 'booking',
         type: 'Service',
         item: `${selectedService.name} (${totals.duration} min)`,

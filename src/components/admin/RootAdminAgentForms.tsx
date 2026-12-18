@@ -60,10 +60,10 @@ const PAYMENT_OPTIONS = [
   'Deposit Arranged',
 ] as const;
 
-const RECONFIRM_OPTIONS: Array<{ value: ReconfirmChannel; label: string; channel: 'WhatsApp' | 'Phone' }> = [
-  { value: 'whatsapp_text', label: 'WhatsApp Text', channel: 'WhatsApp' },
-  { value: 'whatsapp_call', label: 'WhatsApp Call', channel: 'WhatsApp' },
-  { value: 'phone_call', label: 'Phone Call', channel: 'Phone' },
+const RECONFIRM_OPTIONS: Array<{ value: ReconfirmChannel; label: string; channel: 'WhatsApp' | 'Email' | 'Phone' }> = [
+  { value: 'whatsapp', label: 'WhatsApp', channel: 'WhatsApp' },
+  { value: 'email', label: 'Email', channel: 'Email' },
+  { value: 'phone', label: 'Phone', channel: 'Phone' },
 ];
 
 function generateUniqueHvsCode(existingCodes: Set<string>): string {
@@ -110,10 +110,9 @@ function buildBrandCatalogMap(
 }
 
 function formatReconfirmLabel(rc?: ReconfirmChannel): string {
-  if (rc === 'whatsapp_call') return 'WhatsApp Call';
-  if (rc === 'phone_call') return 'Phone Call';
+  if (rc === 'phone' || rc === 'phone_call') return 'Phone';
   if (rc === 'email') return 'Email';
-  return 'WhatsApp Text';
+  return 'WhatsApp';
 }
 
 function buildAgentReceiptText(record: BookingRecord, brandWhatsapp?: string): string {
@@ -426,7 +425,7 @@ export function RootAdminCreateBookingView({
   const [guestName, setGuestName] = useState('');
   const [contact, setContact] = useState('');
   const [guestEmail, setGuestEmail] = useState('');
-  const [reconfirmChannel, setReconfirmChannel] = useState<ReconfirmChannel>('whatsapp_text');
+  const [reconfirmChannel, setReconfirmChannel] = useState<ReconfirmChannel>('whatsapp');
   const [status, setStatus] = useState<BookingStatus>('Confirmed');
   const [assignedStaff, setAssignedStaff] = useState('');
   const [staffNote, setStaffNote] = useState('');
@@ -1100,7 +1099,7 @@ export function RootAdminCreatePreOrderView({
   const [buyerName, setBuyerName] = useState('');
   const [contact, setContact] = useState('');
   const [buyerEmail, setBuyerEmail] = useState('');
-  const [reconfirmChannel, setReconfirmChannel] = useState<ReconfirmChannel>('whatsapp_text');
+  const [reconfirmChannel, setReconfirmChannel] = useState<ReconfirmChannel>('whatsapp');
   const [status, setStatus] = useState<BookingStatus>('Confirmed');
   const [paymentMethod, setPaymentMethod] = useState<string>(PAYMENT_OPTIONS[0]);
   const [salesAgent, setSalesAgent] = useState('Henry Vo');

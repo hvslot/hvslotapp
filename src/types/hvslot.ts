@@ -53,7 +53,30 @@ export type AdaptiveCategoryKey =
   | 'retail_preorder'
   | 'clinic_consulting';
 
-export type ReconfirmChannel = 'whatsapp_text' | 'whatsapp_call' | 'email' | 'phone_call';
+export type ReconfirmChannel =
+  | 'whatsapp'
+  | 'email'
+  | 'phone'
+  | 'whatsapp_text'
+  | 'whatsapp_call'
+  | 'phone_call';
+
+export type PreorderTrackingStatus =
+  | 'new'
+  | 'stock_verified'
+  | 'confirmed'
+  | 'packed'
+  | 'shipped'
+  | 'completed'
+  | 'cancelled'
+  | 'unclaimed';
+
+export interface BookingTrackingEvent {
+  status: string;
+  message: string;
+  timestamp: string;
+  by?: string;
+}
 
 export type ReviewMode = 'builtin' | 'google';
 
@@ -198,8 +221,12 @@ export interface BookingRecord {
   deliveryAddress?: string;
   total: string;
   totalAmount?: string;
+  currency?: string;
   balanceNote?: string;
   status: BookingStatus;
+  trackingStatus?: PreorderTrackingStatus;
+  confirmedDate?: string;
+  confirmedTime?: string;
   noShowNote?: string;
   attendanceReportedAt?: string;
   attendanceReportedBy?: string;
@@ -216,6 +243,12 @@ export interface BookingRecord {
   partnerShopNote?: string;
   courierName?: string;
   trackingNumber?: string;
+  trackingUrl?: string;
+  estimatedDeliveryDate?: string;
+  estimatedDeliveryNote?: string;
+  trackingHistory?: BookingTrackingEvent[];
+  rescheduleNote?: string;
+  guestPublicNote?: string;
   packagingNotes?: string;
   bookedByAgent?: string;
   salesAgent?: string;

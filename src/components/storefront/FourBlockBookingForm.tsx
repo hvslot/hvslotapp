@@ -300,7 +300,7 @@ export function FourBlockBookingForm({
   const [countryCode, setCountryCode] = useState('+84');
   const [phoneInput, setPhoneInput] = useState('');
   const [guestEmail, setGuestEmail] = useState('');
-  const [reconfirmChannel, setReconfirmChannel] = useState<ReconfirmChannel>('whatsapp_text');
+  const [reconfirmChannel, setReconfirmChannel] = useState<ReconfirmChannel>('whatsapp');
 
   // Optional collapsed notes / preferences
   const [detailsExpanded, setDetailsExpanded] = useState(false);
@@ -636,7 +636,7 @@ export function FourBlockBookingForm({
     (activeMode !== 'inquiry' &&
       cartItems.length > 0 &&
       cartItems.every((c) => c.kind === 'product'));
-  const isEmailRequired = !isPreorderOnly && reconfirmChannel === 'email';
+  const isEmailRequired = reconfirmChannel === 'email';
 
   const fallbackWhatsappUrl = buildWhatsAppReconfirmUrl(
     brandDoc.businessInfo.whatsapp || brandDoc.businessInfo.phone || '',
@@ -1581,7 +1581,7 @@ export function FourBlockBookingForm({
             className="min-h-[42px] px-3 rounded-xl bg-white border border-champagne/50 hover:border-champagne text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
           >
             <Phone className="w-3.5 h-3.5 text-champagne shrink-0" />
-            <span className="truncate">{t.booking.channelWaCall}</span>
+            <span className="truncate">{t.booking.channelPhoneCall}</span>
           </a>
 
           <button
@@ -2617,64 +2617,66 @@ export function FourBlockBookingForm({
           </div>
         </div>
 
-        {/* Email Field directly visible ONLY when required or on hybrid stores (Pre-Order & Service-Only booking tuck optional Email cleanly inside the collapsed preferences drawer) */}
-        {!(isServiceOnly && activeMode === 'inquiry') &&
-          !(isServiceOnly && activeMode === 'booking' && !isEmailRequired) &&
-          !(isPreorderOnly && activeMode !== 'inquiry') && (
-            <div className="min-w-0">
-              <label htmlFor="guest-email-input" className="block text-xs font-bold text-espresso mb-1">
-                {t.booking.emailLabel}{' '}
-                {isEmailRequired ? (
-                  <span className="text-champagne">*</span>
-                ) : (
-                  <span className="font-normal text-slate">({t.booking.emailOptionalHint})</span>
-                )}
-              </label>
-              <input
-                id="guest-email-input"
-                type="email"
-                inputMode="email"
-                autoComplete="email"
-                required={isEmailRequired}
-                value={guestEmail}
-                onChange={(e) => setGuestEmail(e.target.value)}
-                placeholder={t.booking.emailPlaceholder}
-                className="w-full min-w-0 max-w-full box-border min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-[16px] text-espresso focus:outline-none focus:border-champagne"
-              />
-            </div>
-          )}
-
-        {/* Inline 3-Pill Preferred Reconfirmation Method */}
+        {/* Inline 3-Option Preferred Confirmation Method: WhatsApp | Email | Phone */}
         <div className="space-y-1.5">
           <div className="text-xs font-bold text-espresso">{t.booking.reconfirmLabel} *</div>
           <div className="grid grid-cols-3 gap-1.5">
-            {(isPreorderOnly || isServiceOnly
-              ? ([
-                  { id: 'whatsapp_text', label: t.booking.channelWaText },
-                  { id: 'whatsapp_call', label: t.booking.channelWaCall },
-                  { id: 'phone_call', label: t.booking.channelPhoneCall },
-                ] as const)
-              : ([
-                  { id: 'whatsapp_text', label: t.booking.channelWaText },
-                  { id: 'email', label: t.booking.channelEmail },
-                  { id: 'phone_call', label: t.booking.channelPhoneCall },
-                ] as const)
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setReconfirmChannel(opt.id)}
-                className={`min-w-0 min-h-[40px] px-2 rounded-xl border text-xs font-bold truncate transition ${
-                  reconfirmChannel === opt.id
-                    ? 'bg-sunburst border-champagne text-espresso shadow-xs'
-                    : 'bg-cream/60 border-champagne/35 text-espresso hover:border-champagne'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+            {(
+              [
+                { id: 'whatsapp', label: t.booking.channelWaText },
+                { id: 'email', label: t.booking.channelEmail },
+                { id: 'phone', label: t.booking.channelPhoneCall },
+              ] as const
+            ).map((opt) => {
+              const isSelected =
+                reconfirmChannel === opt.id ||
+                (opt.id === 'whatsapp' &&
+                  (reconfirmChannel === 'whatsapp_text' || reconfirmChannel === 'whatsapp_call')) ||
+                (opt.id === 'phone' && reconfirmChannel === 'phone_call');
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setReconfirmChannel(opt.id)}
+                  className={`min-w-0 min-h-[40px] px-2 rounded-xl border text-xs font-bold truncate transition ${
+                    isSelected
+                      ? 'bg-sunburst border-champagne text-espresso shadow-xs'
+                      : 'bg-cream/60 border-champagne/35 text-espresso hover:border-champagne'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
         </div>
+
+        {/* Auto-revealed Email Field directly below Confirmation via when Email is selected (or on hybrid stores / inquiry) */}
+        {(isEmailRequired ||
+          (!isPreorderOnly && !isServiceOnly) ||
+          (isPreorderOnly && activeMode === 'inquiry')) && (
+          <div className="min-w-0">
+            <label htmlFor="guest-email-input" className="block text-xs font-bold text-espresso mb-1">
+              {t.booking.emailLabel}{' '}
+              {isEmailRequired ? (
+                <span className="text-champagne">*</span>
+              ) : (
+                <span className="font-normal text-slate">({t.booking.emailOptionalHint})</span>
+              )}
+            </label>
+            <input
+              id="guest-email-input"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              required={isEmailRequired}
+              value={guestEmail}
+              onChange={(e) => setGuestEmail(e.target.value)}
+              placeholder={t.booking.emailPlaceholder}
+              className="w-full min-w-0 max-w-full box-border h-11 px-3 rounded-xl bg-cream border border-champagne/45 text-[16px] text-espresso focus:outline-none focus:border-champagne"
+            />
+          </div>
+        )}
 
         {/* Collapsed Optional Notes (Pre-Order: Email + Packaging/Delivery Notes; Service: Email + Preferences + Notes) */}
         {!(isServiceOnly && activeMode === 'inquiry') &&
@@ -2703,7 +2705,7 @@ export function FourBlockBookingForm({
 
               {detailsExpanded && (
                 <div className="px-3.5 pb-3.5 space-y-2.5 border-t border-champagne/20 pt-2.5">
-                  {(isPreorderOnly || (isServiceOnly && activeMode === 'booking' && !isEmailRequired)) && (
+                  {!isEmailRequired && (isPreorderOnly || (isServiceOnly && activeMode === 'booking')) && (
                     <div className="min-w-0">
                       <label
                         htmlFor="collapsed-optional-email-input"
@@ -2720,7 +2722,7 @@ export function FourBlockBookingForm({
                         value={guestEmail}
                         onChange={(e) => setGuestEmail(e.target.value)}
                         placeholder={t.booking.emailPlaceholder}
-                        className="w-full min-w-0 max-w-full box-border min-h-[42px] px-3 rounded-lg bg-white border border-champagne/40 text-[16px] text-espresso focus:outline-none focus:border-champagne"
+                        className="w-full min-w-0 max-w-full box-border h-11 px-3 rounded-xl bg-white border border-champagne/45 text-[16px] text-espresso focus:outline-none focus:border-champagne"
                       />
                     </div>
                   )}
@@ -2750,44 +2752,53 @@ export function FourBlockBookingForm({
                       )}
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <select
-                          aria-label="Therapist preference"
-                          value={therapistPref}
-                          onChange={(e) => setTherapistPref(e.target.value)}
-                          className="w-full min-w-0 max-w-full box-border min-h-[40px] px-2.5 rounded-lg bg-white border border-champagne/40 text-[16px] sm:text-xs font-semibold text-espresso"
-                        >
-                          <option value="Any Available">{t.formOptions.therapistAny}</option>
-                          <option value="Female Specialist">{t.formOptions.therapistFemale}</option>
-                          <option value="Male Specialist">{t.formOptions.therapistMale}</option>
-                        </select>
+                        <div className="relative min-w-0">
+                          <select
+                            aria-label="Therapist preference"
+                            value={therapistPref}
+                            onChange={(e) => setTherapistPref(e.target.value)}
+                            className="w-full min-w-0 max-w-full box-border h-11 pl-3 pr-9 rounded-xl bg-white border border-champagne/45 text-[16px] font-medium text-espresso appearance-none focus:outline-none focus:border-champagne"
+                          >
+                            <option value="Any Available">{t.formOptions.therapistAny}</option>
+                            <option value="Female Specialist">{t.formOptions.therapistFemale}</option>
+                            <option value="Male Specialist">{t.formOptions.therapistMale}</option>
+                          </select>
+                          <ChevronDown className="pointer-events-none w-4 h-4 text-champagne absolute right-3 top-1/2 -translate-y-1/2" />
+                        </div>
 
                         {isSpaBrand && (
-                          <select
-                            aria-label="Massage pressure"
-                            value={pressurePref}
-                            onChange={(e) => setPressurePref(e.target.value)}
-                            className="w-full min-w-0 max-w-full box-border min-h-[40px] px-2.5 rounded-lg bg-white border border-champagne/40 text-[16px] sm:text-xs font-semibold text-espresso"
-                          >
-                            <option value="Gentle">{t.formOptions.pressureGentle}</option>
-                            <option value="Medium">{t.formOptions.pressureMedium}</option>
-                            <option value="Firm">{t.formOptions.pressureFirm}</option>
-                          </select>
+                          <div className="relative min-w-0">
+                            <select
+                              aria-label="Massage pressure"
+                              value={pressurePref}
+                              onChange={(e) => setPressurePref(e.target.value)}
+                              className="w-full min-w-0 max-w-full box-border h-11 pl-3 pr-9 rounded-xl bg-white border border-champagne/45 text-[16px] font-medium text-espresso appearance-none focus:outline-none focus:border-champagne"
+                            >
+                              <option value="Gentle">{t.formOptions.pressureGentle}</option>
+                              <option value="Medium">{t.formOptions.pressureMedium}</option>
+                              <option value="Firm">{t.formOptions.pressureFirm}</option>
+                            </select>
+                            <ChevronDown className="pointer-events-none w-4 h-4 text-champagne absolute right-3 top-1/2 -translate-y-1/2" />
+                          </div>
                         )}
                       </div>
                     </div>
                   )}
 
                   {isSpaBrand && activeMode === 'booking' && (
-                    <select
-                      aria-label="Receipt preference"
-                      value={receiptLang}
-                      onChange={(e) => setReceiptLang(e.target.value)}
-                      className="w-full min-w-0 max-w-full box-border min-h-[40px] px-2.5 rounded-lg bg-white border border-champagne/40 text-[16px] sm:text-xs font-semibold text-espresso"
-                    >
-                      <option value="English Receipt">{t.formOptions.receiptEnglish}</option>
-                      <option value="Vietnamese VAT Receipt">{t.formOptions.receiptVatVi}</option>
-                      <option value="No Paper Receipt">{t.formOptions.receiptDigital}</option>
-                    </select>
+                    <div className="relative min-w-0">
+                      <select
+                        aria-label="Receipt preference"
+                        value={receiptLang}
+                        onChange={(e) => setReceiptLang(e.target.value)}
+                        className="w-full min-w-0 max-w-full box-border h-11 pl-3 pr-9 rounded-xl bg-white border border-champagne/45 text-[16px] font-medium text-espresso appearance-none focus:outline-none focus:border-champagne"
+                      >
+                        <option value="English Receipt">{t.formOptions.receiptEnglish}</option>
+                        <option value="Vietnamese VAT Receipt">{t.formOptions.receiptVatVi}</option>
+                        <option value="No Paper Receipt">{t.formOptions.receiptDigital}</option>
+                      </select>
+                      <ChevronDown className="pointer-events-none w-4 h-4 text-champagne absolute right-3 top-1/2 -translate-y-1/2" />
+                    </div>
                   )}
 
                   <div className="min-w-0">
@@ -2912,10 +2923,18 @@ export function FourBlockBookingForm({
             ? t.booking.submitting
             : activeMode === 'inquiry'
               ? isPreorderOnly
-                ? 'Submit Cross-Border / Bulk Inquiry'
+                ? 'Submit Pre-Order Inquiry'
                 : t.booking.submitInquiry
               : activeMode === 'preorder'
-                ? t.booking.submitPreorder
+                ? fulfillmentType === 'shipping'
+                  ? lang === 'vi'
+                    ? 'Gửi Đơn Đặt Trước'
+                    : lang === 'ko'
+                      ? '사전 주문 제출'
+                      : lang === 'ja'
+                        ? '事前予約を送信'
+                        : 'Submit Pre-Order'
+                  : t.booking.submitPreorder
                 : t.booking.submitBooking}
         </button>
       </div>

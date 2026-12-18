@@ -283,7 +283,7 @@ export function ManualBookingModal({
   // Tracking, Source & Audit
   const [source, setSource] = useState<BookingSource>('WhatsApp Chat');
   const [sourceCode, setSourceCode] = useState('');
-  const [reconfirmChannel, setReconfirmChannel] = useState<ReconfirmChannel>('whatsapp_text');
+  const [reconfirmChannel, setReconfirmChannel] = useState<ReconfirmChannel>('whatsapp');
   const [preferences, setPreferences] = useState('');
   const [staffNote, setStaffNote] = useState('');
   const [thankYouNote, setThankYouNote] = useState('');
@@ -392,9 +392,11 @@ export function ManualBookingModal({
       setReconfirmChannel(
         editingBooking.reconfirmChannel === 'email' || editingBooking.channel === 'Email'
           ? 'email'
-          : editingBooking.reconfirmChannel === 'phone_call' || editingBooking.channel === 'Phone'
-            ? 'phone_call'
-            : 'whatsapp_text'
+          : editingBooking.reconfirmChannel === 'phone' ||
+              editingBooking.reconfirmChannel === 'phone_call' ||
+              editingBooking.channel === 'Phone'
+            ? 'phone'
+            : 'whatsapp'
       );
       setPreferences(editingBooking.preferences || '');
       setStaffNote(editingBooking.staffNote || '');
@@ -480,7 +482,7 @@ export function ManualBookingModal({
     setBalanceNote(initMode === 'preorder' ? 'COD / Pay upon confirmation' : '');
     setSource('WhatsApp Chat');
     setSourceCode('');
-    setReconfirmChannel('whatsapp_text');
+    setReconfirmChannel('whatsapp');
     setPreferences('');
     setStaffNote('');
     setThankYouNote(
@@ -1834,9 +1836,9 @@ export function ManualBookingModal({
               <div className="grid grid-cols-3 gap-2">
                 {(
                   [
-                    { id: 'whatsapp_text', label: 'WhatsApp' },
+                    { id: 'whatsapp', label: 'WhatsApp' },
                     { id: 'email', label: 'Email' },
-                    { id: 'phone_call', label: 'Phone' },
+                    { id: 'phone', label: 'Phone' },
                   ] as const
                 ).map((opt) => (
                   <button
@@ -1845,7 +1847,10 @@ export function ManualBookingModal({
                     disabled={isStaffEditing}
                     onClick={() => setReconfirmChannel(opt.id)}
                     className={`h-9 rounded-xl border text-xs font-bold transition disabled:opacity-60 ${
-                      reconfirmChannel === opt.id
+                      reconfirmChannel === opt.id ||
+                      (opt.id === 'whatsapp' &&
+                        (reconfirmChannel === 'whatsapp_text' || reconfirmChannel === 'whatsapp_call')) ||
+                      (opt.id === 'phone' && reconfirmChannel === 'phone_call')
                         ? 'bg-sunburst border-champagne text-espresso'
                         : 'bg-cream/60 border-champagne/35 text-espresso hover:border-champagne'
                     }`}

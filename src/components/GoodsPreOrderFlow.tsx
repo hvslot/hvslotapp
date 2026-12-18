@@ -255,8 +255,8 @@ export function GoodsPreOrderFlow({
             confirmChannel === 'Email'
               ? 'email'
               : confirmChannel === 'Phone'
-                ? 'phone_call'
-                : 'whatsapp_text',
+                ? 'phone'
+                : 'whatsapp',
           mode: 'preorder',
           type: 'Pre-Order',
           item: itemSummary,

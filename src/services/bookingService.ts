@@ -5,7 +5,13 @@ import {
   saveBookingToFirebase,
   updateBookingInFirebase,
 } from './hvslotFirestore';
-import type { BookingRecord, ReconfirmChannel } from '../types/hvslot';
+import type {
+  BookingRecord,
+  BookingStatus,
+  BookingTrackingEvent,
+  PreorderTrackingStatus,
+  ReconfirmChannel,
+} from '../types/hvslot';
 
 export {
   fetchBookingByCodeFromFirebase,
@@ -15,18 +21,156 @@ export {
   updateBookingInFirebase,
 };
 
-export function reconfirmChannelToLegacy(
-  channel?: ReconfirmChannel
-): 'WhatsApp' | 'Email' | 'Zalo' | 'Phone' {
-  if (channel === 'email') return 'Email';
-  if (channel === 'phone_call') return 'Phone';
+export function normalizeContactMethod(
+  channel?: ReconfirmChannel | string
+): 'whatsapp' | 'email' | 'phone' {
+  const raw = String(channel || '').trim().toLowerCase();
+  if (raw === 'email') return 'email';
+  if (raw === 'phone' || raw === 'phone_call') return 'phone';
+  return 'whatsapp';
+}
+
+export function formatContactMethod(channel?: ReconfirmChannel | string): string {
+  const normalized = normalizeContactMethod(channel);
+  if (normalized === 'email') return 'Email';
+  if (normalized === 'phone') return 'Phone';
   return 'WhatsApp';
 }
 
-export function formatReconfirmChannelLabel(channel?: ReconfirmChannel): string {
-  if (channel === 'email') return 'Email';
-  if (channel === 'phone_call') return 'Phone';
+export function reconfirmChannelToLegacy(
+  channel?: ReconfirmChannel | string
+): 'WhatsApp' | 'Email' | 'Zalo' | 'Phone' {
+  const raw = String(channel || '').trim().toLowerCase();
+  if (raw === 'zalo') return 'Zalo';
+  if (raw === 'email') return 'Email';
+  if (raw === 'phone' || raw === 'phone_call') return 'Phone';
   return 'WhatsApp';
+}
+
+export function formatReconfirmChannelLabel(channel?: ReconfirmChannel | string): string {
+  return formatContactMethod(channel);
+}
+
+export function sanitizeExternalTrackingUrl(rawUrl?: string): string | undefined {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Reject malformed URLs
+  }
+  return undefined;
+}
+
+export function mapBookingStatusToTrackingStatus(
+  status?: string,
+  explicitTrackingStatus?: string
+): PreorderTrackingStatus {
+  const explicit = String(explicitTrackingStatus || '').trim().toLowerCase();
+  if (
+    explicit === 'new' ||
+    explicit === 'stock_verified' ||
+    explicit === 'confirmed' ||
+    explicit === 'packed' ||
+    explicit === 'shipped' ||
+    explicit === 'completed' ||
+    explicit === 'cancelled' ||
+    explicit === 'unclaimed'
+  ) {
+    return explicit;
+  }
+
+  const normalized = String(status || '').trim().toLowerCase();
+  if (normalized === 'cancelled' || normalized === 'canceled') return 'cancelled';
+  if (normalized === 'unclaimed' || normalized === 'no-show') return 'unclaimed';
+  if (
+    normalized === 'completed' ||
+    normalized === 'completed / delivered' ||
+    normalized === 'delivered' ||
+    normalized === 'picked_up'
+  ) {
+    return 'completed';
+  }
+  if (
+    normalized === 'shipped' ||
+    normalized === 'dispatched / shipped' ||
+    normalized === 'in_transit' ||
+    normalized === 'on_shipping' ||
+    normalized === 'ready_for_pickup'
+  ) {
+    return 'shipped';
+  }
+  if (
+    normalized === 'packed' ||
+    normalized === 'packed / ready' ||
+    normalized === 'in progress / packed' ||
+    normalized === 'preparing'
+  ) {
+    return 'packed';
+  }
+  if (normalized === 'confirmed' || normalized === 'reconfirmed') return 'confirmed';
+  if (
+    normalized === 'stock_verified' ||
+    normalized === 'stock verified / quoted' ||
+    normalized === 'quoted'
+  ) {
+    return 'stock_verified';
+  }
+  return 'new';
+}
+
+export function mapTrackingStatusToBookingStatus(
+  trackingStatus: PreorderTrackingStatus
+): BookingStatus {
+  switch (trackingStatus) {
+    case 'stock_verified':
+      return 'Stock Verified / Quoted';
+    case 'confirmed':
+      return 'Confirmed';
+    case 'packed':
+      return 'Packed / Ready';
+    case 'shipped':
+      return 'Dispatched / Shipped';
+    case 'completed':
+      return 'Completed / Delivered';
+    case 'cancelled':
+      return 'Cancelled';
+    case 'unclaimed':
+      return 'Unclaimed';
+    case 'new':
+    default:
+      return 'Pending';
+  }
+}
+
+export function formatTrackingTotalDisplay(params: {
+  totalAmount?: string;
+  total?: string;
+  estimatedTotal?: number;
+  currency?: string;
+}): string {
+  const direct = String(params.totalAmount || params.total || '').trim();
+  if (direct && direct !== '0' && direct !== '0₫' && direct !== '0 VND') {
+    return direct;
+  }
+  if (
+    typeof params.estimatedTotal === 'number' &&
+    Number.isFinite(params.estimatedTotal) &&
+    params.estimatedTotal > 0
+  ) {
+    const cur = String(params.currency || 'VND').trim().toUpperCase();
+    if (cur === 'USD' || cur === '$') {
+      return `$${params.estimatedTotal.toLocaleString('en-US', {
+        minimumFractionDigits: params.estimatedTotal % 1 === 0 ? 0 : 2,
+        maximumFractionDigits: 2,
+      })}`;
+    }
+    return `${Math.round(params.estimatedTotal).toLocaleString('en-US')} ${cur === 'VND' ? 'VND' : cur}`;
+  }
+  return direct || 'Quoted on confirmation';
 }
 
 export function isServiceBookingRecord(booking: Pick<BookingRecord, 'mode' | 'type'>): boolean {
@@ -397,14 +541,23 @@ export interface VerifiedTrackedOrder {
   code: string;
   refCode: string;
   brandSlug: string;
+  brandName?: string;
   mode: BookingRecord['mode'];
   type: 'Service' | 'Pre-Order';
-  guestName: string;
-  guestFirstName: string;
-  maskedContact: string;
+  guestName?: string;
+  guestFirstName?: string;
+  maskedContact?: string;
   item: string;
+  itemName?: string;
+  servicesSummary?: string;
+  quantityOrGuests?: string;
   items?: BookingRecord['items'];
   datetime: string;
+  date?: string;
+  confirmedDate?: string;
+  time?: string;
+  confirmedTime?: string;
+  timeWindow?: string;
   arrivalDate?: string;
   arrivalTime?: string;
   durationMins?: number;
@@ -415,17 +568,33 @@ export interface VerifiedTrackedOrder {
   therapistOrRoom?: string;
   treatmentPreference?: string;
   fulfillmentMethod?: string;
+  fulfillmentOrVenue?: string;
   unitWeight?: string;
   productRefCode?: string;
   source?: string;
   sourceCode?: string;
   thankYouNote?: string;
   total: string;
+  totalAmount?: string;
+  estimatedTotal?: number;
+  currency?: string;
+  balanceNote?: string;
   status: BookingRecord['status'];
+  trackingStatus: PreorderTrackingStatus;
   reconfirmChannel?: ReconfirmChannel;
   confirmedTimeWindow?: string;
   assignedStaff?: string;
   assignedStationOrTable?: string;
+  courierName?: string;
+  trackingNumber?: string;
+  trackingUrl?: string;
+  estimatedDeliveryDate?: string;
+  estimatedDeliveryNote?: string;
+  trackingHistory: BookingTrackingEvent[];
+  rescheduleNote?: string;
+  guestPublicNote?: string;
+  createdAt?: string;
+  updatedAt?: string;
   messages: BookingRecord['messages'];
   attachments?: BookingRecord['attachments'];
 }
@@ -434,16 +603,46 @@ export type TrackOrderResult =
   | { ok: true; status: number; booking: VerifiedTrackedOrder }
   | { ok: false; status: number; error: string };
 
-function maskContactDigits(raw: string): string {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return '****';
-  if (trimmed.includes('@')) {
-    const [local, domain] = trimmed.split('@');
-    return `${(local || '').slice(0, 2)}***@${domain || '***'}`;
-  }
-  const digits = trimmed.replace(/\D/g, '');
-  if (digits.length >= 4) return `***-${digits.slice(-4)}`;
-  return '****';
+function normalizeTrackingHistory(raw: unknown): BookingTrackingEvent[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((entry): entry is Record<string, any> => Boolean(entry && typeof entry === 'object'))
+    .map((entry) => ({
+      status: String(entry.status || '').trim(),
+      message: String(entry.message || '').trim(),
+      timestamp: String(entry.timestamp || entry.updatedAt || '').trim(),
+      by: entry.by ? String(entry.by).trim() : undefined,
+    }))
+    .filter((entry) => Boolean(entry.message || entry.status))
+    .sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+}
+
+function normalizeTrackedItems(rawItems: unknown): BookingRecord['items'] | undefined {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) return undefined;
+  return rawItems
+    .filter((it): it is Record<string, any> => Boolean(it && typeof it === 'object'))
+    .map((it, idx) => {
+      const qty = Math.max(1, Number(it.quantity ?? it.qty) || 1);
+      const unitPrice = Math.max(0, Number(it.unitPrice ?? it.price) || 0);
+      const lineTotal = Math.max(
+        0,
+        Number(it.lineTotal ?? it.subtotal ?? unitPrice * qty) || unitPrice * qty
+      );
+      return {
+        id: String(it.id || `item-${idx}`),
+        kind: (it.kind === 'service' ? 'service' : 'product') as 'service' | 'product',
+        refCode: String(it.refCode || it.sku || it.productRefCode || '').trim(),
+        name: String(it.name || it.title || it.itemName || '').trim(),
+        variantLabel: String(it.variantLabel || it.variant || it.option || '').trim(),
+        unitPrice,
+        quantity: qty,
+        lineTotal,
+        durationMins: typeof it.durationMins === 'number' ? it.durationMins : undefined,
+        unitWeight: it.unitWeight ? String(it.unitWeight) : undefined,
+        isCustom: Boolean(it.isCustom),
+      };
+    })
+    .filter((it) => Boolean(it.name));
 }
 
 function normalizeServerTrackedOrder(
@@ -452,29 +651,92 @@ function normalizeServerTrackedOrder(
   fallbackRefCode: string
 ): VerifiedTrackedOrder {
   const code = normalizeRefCode(raw.refCode || raw.code || fallbackRefCode);
-  const firstName =
-    String(raw.guestFirstName || raw.firstName || '').trim() ||
-    String(raw.guestName || 'Guest').trim().split(/\s+/)[0] ||
-    'Guest';
-  const guestName = String(raw.guestName || firstName || 'Guest').trim();
   const modeRaw = raw.mode as BookingRecord['mode'] | undefined;
   const typeResolved: 'Service' | 'Pre-Order' =
     raw.type === 'Pre-Order' || modeRaw === 'preorder' ? 'Pre-Order' : 'Service';
+
+  const items = normalizeTrackedItems(raw.items);
+  const servicesSummary = String(raw.servicesSummary || '').trim() || undefined;
+  const itemName = String(raw.itemName || '').trim() || undefined;
+  const resolvedItem =
+    String(raw.item || '').trim() ||
+    servicesSummary ||
+    itemName ||
+    (items && items.length > 0
+      ? items.map((it) => `${it.name}${it.quantity > 1 ? ` × ${it.quantity}` : ''}`).join(', ')
+      : '');
+
+  const resolvedDate =
+    String(raw.confirmedDate || raw.date || raw.arrivalDate || '').trim() || undefined;
+  const resolvedTime =
+    String(
+      raw.confirmedTime ||
+        raw.confirmedTimeWindow ||
+        raw.timeWindow ||
+        raw.time ||
+        raw.arrivalTime ||
+        ''
+    ).trim() || undefined;
+  const rawDatetime = String(raw.datetime || '').trim();
+  const synthesizedDatetime =
+    rawDatetime ||
+    [resolvedDate, resolvedTime].filter(Boolean).join(' · ');
+
+  const estimatedTotalNum =
+    typeof raw.estimatedTotal === 'number' && Number.isFinite(raw.estimatedTotal)
+      ? raw.estimatedTotal
+      : typeof raw.estimatedTotal === 'string' && raw.estimatedTotal.trim()
+        ? Number(raw.estimatedTotal.replace(/[^\d.]/g, '')) || undefined
+        : undefined;
+  const currency = raw.currency ? String(raw.currency).trim() : undefined;
+  const totalAmount = raw.totalAmount ? String(raw.totalAmount).trim() : undefined;
+  const totalDisplay = formatTrackingTotalDisplay({
+    totalAmount,
+    total: raw.total ? String(raw.total) : undefined,
+    estimatedTotal: estimatedTotalNum,
+    currency,
+  });
+
+  const fulfillmentRaw = String(raw.fulfillmentOrVenue || raw.fulfillmentMethod || '').trim() || undefined;
+  const statusVal = (raw.status || 'Pending') as BookingRecord['status'];
+  const trackingStatus = mapBookingStatusToTrackingStatus(statusVal, raw.trackingStatus);
+
+  const normalizeTs = (val: unknown): string | undefined => {
+    if (!val) return undefined;
+    if (typeof val === 'string') return val.trim() || undefined;
+    if (typeof val === 'object' && val !== null) {
+      const obj = val as { toDate?: () => Date; seconds?: number; _seconds?: number };
+      if (typeof obj.toDate === 'function') return obj.toDate().toISOString();
+      const secs = typeof obj.seconds === 'number' ? obj.seconds : obj._seconds;
+      if (typeof secs === 'number') return new Date(secs * 1000).toISOString();
+    }
+    return undefined;
+  };
 
   return {
     code,
     refCode: code,
     brandSlug: String(raw.brandSlug || fallbackBrandSlug).trim().toLowerCase(),
+    brandName: raw.brandName ? String(raw.brandName).trim() : undefined,
     mode: modeRaw || (typeResolved === 'Pre-Order' ? 'preorder' : 'booking'),
     type: typeResolved,
-    guestName,
-    guestFirstName: firstName,
-    maskedContact: String(raw.maskedContact || '****'),
-    item: String(raw.item || ''),
-    items: Array.isArray(raw.items) ? raw.items : undefined,
-    datetime: String(raw.datetime || ''),
-    arrivalDate: raw.arrivalDate ? String(raw.arrivalDate) : undefined,
-    arrivalTime: raw.arrivalTime ? String(raw.arrivalTime) : undefined,
+    // Strictly omit PII (full name, phone, email, address, internal staffNote) from public pass view
+    guestName: undefined,
+    guestFirstName: undefined,
+    maskedContact: undefined,
+    item: resolvedItem,
+    itemName,
+    servicesSummary,
+    quantityOrGuests: raw.quantityOrGuests ? String(raw.quantityOrGuests).trim() : undefined,
+    items,
+    datetime: synthesizedDatetime,
+    date: raw.date ? String(raw.date).trim() : resolvedDate,
+    confirmedDate: raw.confirmedDate ? String(raw.confirmedDate).trim() : undefined,
+    time: raw.time ? String(raw.time).trim() : undefined,
+    confirmedTime: raw.confirmedTime ? String(raw.confirmedTime).trim() : undefined,
+    timeWindow: raw.timeWindow ? String(raw.timeWindow).trim() : undefined,
+    arrivalDate: resolvedDate,
+    arrivalTime: resolvedTime,
     durationMins: typeof raw.durationMins === 'number' ? raw.durationMins : undefined,
     guestCount: typeof raw.guestCount === 'number' ? raw.guestCount : undefined,
     options: raw.options ? String(raw.options) : undefined,
@@ -482,20 +744,42 @@ function normalizeServerTrackedOrder(
     seatingArea: raw.seatingArea ? String(raw.seatingArea) : undefined,
     therapistOrRoom: raw.therapistOrRoom ? String(raw.therapistOrRoom) : undefined,
     treatmentPreference: raw.treatmentPreference ? String(raw.treatmentPreference) : undefined,
-    fulfillmentMethod: raw.fulfillmentMethod ? String(raw.fulfillmentMethod) : undefined,
+    fulfillmentMethod: raw.fulfillmentMethod ? String(raw.fulfillmentMethod).trim() : fulfillmentRaw,
+    fulfillmentOrVenue: fulfillmentRaw,
     unitWeight: raw.unitWeight ? String(raw.unitWeight) : undefined,
-    productRefCode: raw.productRefCode ? String(raw.productRefCode) : undefined,
+    productRefCode: raw.productRefCode || raw.itemRefCode ? String(raw.productRefCode || raw.itemRefCode) : undefined,
     source: raw.source ? String(raw.source) : undefined,
     sourceCode: raw.sourceCode ? String(raw.sourceCode) : undefined,
     thankYouNote: raw.thankYouNote ? String(raw.thankYouNote) : undefined,
-    total: String(raw.total || ''),
-    status: (raw.status || 'Pending') as BookingRecord['status'],
-    reconfirmChannel: raw.reconfirmChannel as ReconfirmChannel | undefined,
-    confirmedTimeWindow: raw.confirmedTimeWindow ? String(raw.confirmedTimeWindow) : undefined,
+    total: totalDisplay,
+    totalAmount,
+    estimatedTotal: estimatedTotalNum,
+    currency,
+    balanceNote: raw.balanceNote ? String(raw.balanceNote).trim() : undefined,
+    status: statusVal,
+    trackingStatus,
+    reconfirmChannel: raw.contactMethod || raw.reconfirmChannel
+      ? normalizeContactMethod(raw.contactMethod || raw.reconfirmChannel)
+      : undefined,
+    confirmedTimeWindow: raw.confirmedTimeWindow ? String(raw.confirmedTimeWindow).trim() : undefined,
     assignedStaff: raw.assignedStaff ? String(raw.assignedStaff) : undefined,
     assignedStationOrTable: raw.assignedStationOrTable
       ? String(raw.assignedStationOrTable)
       : undefined,
+    courierName: raw.courierName ? String(raw.courierName).trim() : undefined,
+    trackingNumber: raw.trackingNumber ? String(raw.trackingNumber).trim() : undefined,
+    trackingUrl: sanitizeExternalTrackingUrl(raw.trackingUrl),
+    estimatedDeliveryDate: raw.estimatedDeliveryDate
+      ? String(raw.estimatedDeliveryDate).trim()
+      : undefined,
+    estimatedDeliveryNote: raw.estimatedDeliveryNote
+      ? String(raw.estimatedDeliveryNote).trim()
+      : undefined,
+    trackingHistory: normalizeTrackingHistory(raw.trackingHistory),
+    rescheduleNote: raw.rescheduleNote ? String(raw.rescheduleNote).trim() : undefined,
+    guestPublicNote: raw.guestPublicNote ? String(raw.guestPublicNote).trim() : undefined,
+    createdAt: normalizeTs(raw.createdAt),
+    updatedAt: normalizeTs(raw.updatedAt),
     messages: Array.isArray(raw.messages) ? raw.messages : [],
     attachments: Array.isArray(raw.attachments) ? raw.attachments : undefined,
   };
@@ -545,46 +829,14 @@ export async function trackOrderByCodeAndPhone(
     const rawContact = localMatch.phone || localMatch.guestContact || localMatch.contact || '';
     const storedDigits = rawContact.replace(/\D/g, '');
     if (storedDigits.length >= 4 && storedDigits.slice(-4) === cleanPhoneLast4) {
-      const firstName = (localMatch.guestName || 'Guest').trim().split(/\s+/)[0] || 'Guest';
       return {
         ok: true,
         status: 200,
-        booking: {
-          code: normalizeRefCode(localMatch.code),
-          refCode: normalizeRefCode(localMatch.refCode || localMatch.code),
-          brandSlug: localMatch.brandSlug,
-          mode: localMatch.mode || (localMatch.type === 'Pre-Order' ? 'preorder' : 'booking'),
-          type: localMatch.type,
-          guestName: firstName,
-          guestFirstName: firstName,
-          maskedContact: maskContactDigits(rawContact),
-          item: localMatch.item,
-          items: localMatch.items,
-          datetime: localMatch.datetime,
-          arrivalDate: localMatch.arrivalDate,
-          arrivalTime: localMatch.arrivalTime,
-          durationMins: localMatch.durationMins,
-          guestCount: localMatch.guestCount,
-          options: localMatch.options,
-          preferences: localMatch.preferences,
-          seatingArea: localMatch.seatingArea,
-          therapistOrRoom: localMatch.therapistOrRoom || localMatch.assignedStationOrTable,
-          treatmentPreference: localMatch.treatmentPreference,
-          fulfillmentMethod: localMatch.fulfillmentMethod,
-          unitWeight: localMatch.unitWeight,
-          productRefCode: localMatch.productRefCode,
-          source: localMatch.source,
-          sourceCode: localMatch.sourceCode,
-          thankYouNote: localMatch.thankYouNote,
-          total: localMatch.total,
-          status: localMatch.status,
-          reconfirmChannel: localMatch.reconfirmChannel,
-          confirmedTimeWindow: localMatch.confirmedTimeWindow,
-          assignedStaff: localMatch.assignedStaff,
-          assignedStationOrTable: localMatch.assignedStationOrTable,
-          messages: localMatch.messages || [],
-          attachments: localMatch.attachments,
-        },
+        booking: normalizeServerTrackedOrder(
+          localMatch as unknown as Record<string, any>,
+          cleanBrandSlug,
+          cleanRefCode
+        ),
       };
     }
     return {

@@ -491,7 +491,7 @@ export async function ensureGuestChatThread(params: {
           guestSessionUid: uid,
           guestName: resolvedName,
           guestContact: resolvedContact,
-          reconfirmChannel: params.reconfirmChannel || 'whatsapp_text',
+          reconfirmChannel: params.reconfirmChannel || 'whatsapp',
           ...(params.bookingCode ? { bookingCode: params.bookingCode.slice(0, 24) } : {}),
           status: 'open',
           unreadForStaff: false,
@@ -530,7 +530,7 @@ export async function ensureGuestChatThread(params: {
         guestSessionUid: uid,
         guestName: resolvedName,
         guestContact: resolvedContact,
-        reconfirmChannel: params.reconfirmChannel || 'whatsapp_text',
+        reconfirmChannel: params.reconfirmChannel || 'whatsapp',
         bookingCode: params.bookingCode,
         status: 'open',
         unreadForStaff: false,
@@ -684,7 +684,7 @@ export async function sendTestEmailAlert(
     itemName: 'Instant Email Alert Verification Test',
     totalAmount: 'Test Only',
     source: 'Direct Web',
-    contactMethod: 'whatsapp_text',
+    contactMethod: 'whatsapp',
     note: 'This confirms instant email alerts route automatically via same-origin /api/notify.',
   };
   try {

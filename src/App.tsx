@@ -1360,7 +1360,7 @@ export default function App() {
         enrichedRecord.contactMethod ||
         enrichedRecord.reconfirmChannel ||
         enrichedRecord.channel ||
-        'whatsapp_text',
+        'whatsapp',
       note: resolvedNote || undefined,
       notes: resolvedNote || undefined,
     }).catch((err) => console.warn('Best-effort notification dispatch skipped:', err));

@@ -14,7 +14,6 @@ import {
   X,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
-import { getLocalizedReconfirmLabel } from '../../i18n/translations';
 import {
   buildTelUrl,
   buildWhatsAppReconfirmUrl,
@@ -41,6 +40,8 @@ import type {
   ReconfirmChannel,
 } from '../../types/hvslot';
 import { FileUploadControl } from '../FileUploadControl';
+import { PreorderTrackingPassCard } from './PreorderTrackingPassCard';
+import { ServiceBookingPassCard } from './ServiceBookingPassCard';
 
 interface GuestChatDrawerProps {
   open: boolean;
@@ -395,6 +396,34 @@ export function GuestChatDrawer({
       } else {
         setVerifiedBooking(null);
         setLookupError(result.error);
+      }
+    } finally {
+      setLookupBusy(false);
+    }
+  };
+
+  const handleRefreshTrackedBooking = async () => {
+    const codeToRefresh = verifiedBooking?.refCode || normalizeRefCode(lookupInput);
+    const digits4 = normalizePhoneLast4(phoneLast4Input);
+    if (!codeToRefresh || digits4.length !== 4 || lookupBusy) return;
+    setLookupBusy(true);
+    try {
+      const result = await trackOrderByCodeAndPhone(
+        brandDoc.brandSlug,
+        codeToRefresh,
+        digits4,
+        {
+          localBookings: bookings,
+          brandName: brandDoc.businessName,
+          isPreorder: isPreorderBookingContext({
+            pageType: brandDoc.pageType,
+            mode: verifiedBooking?.mode,
+            type: verifiedBooking?.type,
+          }),
+        }
+      );
+      if (result.ok) {
+        setVerifiedBooking(result.booking);
       }
     } finally {
       setLookupBusy(false);
@@ -763,69 +792,29 @@ export function GuestChatDrawer({
 
             {activeVerifiedView ? (
               <div className="space-y-4">
-                <div className="bg-white border border-champagne/45 rounded-xl p-4 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-sm font-bold text-espresso">
-                      {activeVerifiedView.code}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cream border border-champagne/40 text-[10px] font-bold text-champagne">
-                        <ShieldCheck className="w-3 h-3" />
-                        <span>{t.chat.verifiedBadge}</span>
-                      </span>
-                      <span className="px-2 py-0.5 rounded bg-sunburst/40 text-espresso text-[11px] font-bold">
-                        {activeVerifiedView.status}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="text-xs text-slate">
-                    {activeVerifiedView.guestFirstName} ·{' '}
-                    <span className="font-mono">
-                      {t.chat.maskedContactLabel}: {activeVerifiedView.maskedContact}
-                    </span>
-                  </div>
-                  <div className="text-sm font-bold text-espresso">{activeVerifiedView.item}</div>
-                  {activeVerifiedView.options && (
-                    <div className="text-xs text-slate">{activeVerifiedView.options}</div>
-                  )}
-                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-champagne/20 text-xs">
-                    <div>
-                      <div className="text-slate">{t.chat.confirmedWindowLabel}</div>
-                      <div className="font-semibold text-espresso">
-                        {activeVerifiedView.confirmedTimeWindow || activeVerifiedView.datetime}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-slate">{t.booking.estimatedTotal}</div>
-                      <div className="font-bold text-espresso tabular-nums">
-                        {activeVerifiedView.total}
-                      </div>
-                    </div>
-                  </div>
-                  {(activeVerifiedView.assignedStaff ||
-                    activeVerifiedView.assignedStationOrTable) && (
-                    <div className="rounded-lg bg-cream px-3 py-2 text-xs text-espresso flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-champagne shrink-0" />
-                      <span>
-                        {[
-                          activeVerifiedView.assignedStaff &&
-                            `${t.chat.assignedStaffLabel}: ${activeVerifiedView.assignedStaff}`,
-                          activeVerifiedView.assignedStationOrTable,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
-                    </div>
-                  )}
-                  {activeVerifiedView.reconfirmChannel && (
-                    <div className="text-[11px] text-slate">
-                      {t.booking.reconfirmLabel}:{' '}
-                      <strong className="text-espresso">
-                        {getLocalizedReconfirmLabel(activeVerifiedView.reconfirmChannel, t)}
-                      </strong>
-                    </div>
-                  )}
-                </div>
+                {isPreorderBookingContext({
+                  pageType: brandDoc.pageType,
+                  mode: activeVerifiedView.mode,
+                  type: activeVerifiedView.type,
+                }) ? (
+                  <PreorderTrackingPassCard
+                    order={activeVerifiedView}
+                    brandName={brandDoc.businessName}
+                    compact
+                    refreshing={lookupBusy}
+                    onRefresh={() => void handleRefreshTrackedBooking()}
+                  />
+                ) : (
+                  <ServiceBookingPassCard
+                    order={activeVerifiedView}
+                    brandName={brandDoc.businessName}
+                    brandWhatsapp={brandDoc.businessInfo?.whatsapp || brandDoc.businessInfo?.phone}
+                    brandPhone={brandDoc.businessInfo?.phone || brandDoc.businessInfo?.whatsapp}
+                    compact
+                    refreshing={lookupBusy}
+                    onRefresh={() => void handleRefreshTrackedBooking()}
+                  />
+                )}
 
                 {/* Guest File Upload */}
                 <div className="bg-white border border-champagne/35 rounded-xl p-3.5">

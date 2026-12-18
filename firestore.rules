@@ -241,7 +241,7 @@ service cloud.firestore {
         && (!('contact' in data) || (data.contact is string && data.contact.size() <= 80))
         && (!('preferredLang' in data) || data.preferredLang in ['en', 'vi', 'ko', 'ja'])
         && (!('preferredChannel' in data) || data.preferredChannel in [
-          'whatsapp_text', 'whatsapp_call', 'email', 'phone_call',
+          'whatsapp', 'phone', 'whatsapp_text', 'whatsapp_call', 'email', 'phone_call',
           'WhatsApp', 'Email', 'Zalo', 'Phone'
         ])
         && (!('brandSlugs' in data) || (
@@ -355,7 +355,7 @@ service cloud.firestore {
         && data.guestSessionUid is string && data.guestSessionUid.size() >= 1 && data.guestSessionUid.size() <= 128
         && data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 100
         && (!('guestContact' in data) || (data.guestContact is string && data.guestContact.size() <= 80))
-        && (!('reconfirmChannel' in data) || data.reconfirmChannel in ['whatsapp_text', 'whatsapp_call', 'email', 'phone_call'])
+        && (!('reconfirmChannel' in data) || data.reconfirmChannel in ['whatsapp', 'email', 'phone', 'whatsapp_text', 'whatsapp_call', 'phone_call'])
         && (!('bookingCode' in data) || (data.bookingCode is string && data.bookingCode.size() <= 24))
         && data.status in ['open', 'resolved']
         && data.unreadForStaff is bool
@@ -473,11 +473,11 @@ service cloud.firestore {
           'firstName', 'lastName', 'guestName', 'contact', 'phone', 'guestContact', 'countryCode', 'email', 'guestEmail', 'countryGroup',
           'channel', 'contactMethod', 'reconfirmChannel', 'entryChannel', 'source', 'sourceCode', 'mode',
           'type', 'item', 'itemName', 'servicesSummary', 'quantityOrGuests', 'items', 'estimatedTotal', 'productRefCode', 'itemRefCode', 'options',
-          'guestCount', 'preferences', 'datetime', 'date', 'time', 'timeWindow', 'arrivalDate', 'arrivalTime',
+          'guestCount', 'preferences', 'datetime', 'date', 'confirmedDate', 'time', 'confirmedTime', 'timeWindow', 'arrivalDate', 'arrivalTime',
           'durationMins', 'seatingArea', 'therapistOrRoom', 'treatmentPreference',
           'therapistGenderPref', 'pressurePref', 'englishReceiptRequested',
-          'fulfillmentMethod', 'fulfillmentOrVenue', 'paymentMethod', 'unitWeight', 'address', 'deliveryAddress', 'total', 'totalAmount', 'balanceNote',
-          'partnerShopNote', 'courierName', 'trackingNumber', 'packagingNotes',
+          'fulfillmentMethod', 'fulfillmentOrVenue', 'paymentMethod', 'unitWeight', 'address', 'deliveryAddress', 'total', 'totalAmount', 'currency', 'balanceNote',
+          'partnerShopNote', 'courierName', 'trackingNumber', 'trackingUrl', 'estimatedDeliveryDate', 'estimatedDeliveryNote', 'trackingStatus', 'trackingHistory', 'rescheduleNote', 'guestPublicNote', 'packagingNotes',
           'status', 'noShowNote', 'attendanceReportedAt', 'attendanceReportedBy', 'visits',
           'staffNote', 'note', 'notes', 'assignedStaff', 'assignedStationOrTable', 'confirmedTimeWindow',
           'bookedByAgent', 'salesAgent',
@@ -498,14 +498,24 @@ service cloud.firestore {
         && data.item is string && data.item.size() >= 1 && data.item.size() <= 400
         && (!('items' in data) || (data.items is list && data.items.size() <= 30 && (data.items.size() == 0 || data.items[0] is map)))
         && (!('estimatedTotal' in data) || (data.estimatedTotal is number && data.estimatedTotal >= 0))
+        && (!('currency' in data) || (data.currency is string && data.currency.size() <= 16))
         && (!('guestCount' in data) || (data.guestCount is number && data.guestCount >= 1 && data.guestCount <= 50))
         && (!('durationMins' in data) || (data.durationMins is number && data.durationMins >= 0 && data.durationMins <= 1440))
+        && (!('confirmedDate' in data) || (data.confirmedDate is string && data.confirmedDate.size() <= 40))
+        && (!('confirmedTime' in data) || (data.confirmedTime is string && data.confirmedTime.size() <= 40))
         && (!('therapistGenderPref' in data) || (data.therapistGenderPref is string && data.therapistGenderPref.size() <= 40))
         && (!('pressurePref' in data) || (data.pressurePref is string && data.pressurePref.size() <= 40))
         && (!('englishReceiptRequested' in data) || data.englishReceiptRequested is bool)
-        && (!('partnerShopNote' in data) || (data.partnerShopNote is string && data.partnerShopNote.size() <= 200))
+        && (!('partnerShopNote' in data) || (data.partnerShopNote is string && data.partnerShopNote.size() <= 240))
         && (!('courierName' in data) || (data.courierName is string && data.courierName.size() <= 120))
         && (!('trackingNumber' in data) || (data.trackingNumber is string && data.trackingNumber.size() <= 120))
+        && (!('trackingUrl' in data) || (data.trackingUrl is string && data.trackingUrl.size() <= 500 && (data.trackingUrl == '' || data.trackingUrl.matches('^https?://.*'))))
+        && (!('estimatedDeliveryDate' in data) || (data.estimatedDeliveryDate is string && data.estimatedDeliveryDate.size() <= 40))
+        && (!('estimatedDeliveryNote' in data) || (data.estimatedDeliveryNote is string && data.estimatedDeliveryNote.size() <= 200))
+        && (!('trackingStatus' in data) || data.trackingStatus in ['new', 'stock_verified', 'confirmed', 'packed', 'shipped', 'completed', 'cancelled', 'unclaimed'])
+        && (!('trackingHistory' in data) || (data.trackingHistory is list && data.trackingHistory.size() <= 40 && (data.trackingHistory.size() == 0 || data.trackingHistory[0] is map)))
+        && (!('rescheduleNote' in data) || (data.rescheduleNote is string && data.rescheduleNote.size() <= 300))
+        && (!('guestPublicNote' in data) || (data.guestPublicNote is string && data.guestPublicNote.size() <= 400))
         && (!('packagingNotes' in data) || (data.packagingNotes is string && data.packagingNotes.size() <= 300))
         && data.datetime is string && data.datetime.size() <= 80
         && data.total is string && data.total.size() <= 60
@@ -1448,11 +1458,11 @@ service cloud.firestore {
               'firstName', 'lastName', 'guestName', 'contact', 'phone', 'guestContact', 'countryCode', 'email', 'guestEmail', 'countryGroup',
               'channel', 'contactMethod', 'reconfirmChannel', 'entryChannel', 'source', 'sourceCode', 'mode', 'type',
               'item', 'itemName', 'servicesSummary', 'quantityOrGuests', 'items', 'estimatedTotal', 'productRefCode', 'itemRefCode', 'options',
-              'guestCount', 'preferences', 'datetime', 'date', 'time', 'timeWindow', 'arrivalDate', 'arrivalTime',
+              'guestCount', 'preferences', 'datetime', 'date', 'confirmedDate', 'time', 'confirmedTime', 'timeWindow', 'arrivalDate', 'arrivalTime',
               'durationMins', 'seatingArea', 'therapistOrRoom', 'treatmentPreference',
               'therapistGenderPref', 'pressurePref', 'englishReceiptRequested',
-              'fulfillmentMethod', 'fulfillmentOrVenue', 'paymentMethod', 'unitWeight', 'address', 'deliveryAddress', 'total', 'totalAmount', 'balanceNote',
-              'partnerShopNote', 'courierName', 'trackingNumber', 'packagingNotes',
+              'fulfillmentMethod', 'fulfillmentOrVenue', 'paymentMethod', 'unitWeight', 'address', 'deliveryAddress', 'total', 'totalAmount', 'currency', 'balanceNote',
+              'partnerShopNote', 'courierName', 'trackingNumber', 'trackingUrl', 'estimatedDeliveryDate', 'estimatedDeliveryNote', 'trackingStatus', 'trackingHistory', 'rescheduleNote', 'guestPublicNote', 'packagingNotes',
               'status', 'noShowNote', 'attendanceReportedAt', 'attendanceReportedBy', 'visits',
               'staffNote', 'note', 'notes', 'assignedStaff', 'assignedStationOrTable', 'confirmedTimeWindow',
               'bookedByAgent', 'salesAgent',
@@ -1466,12 +1476,14 @@ service cloud.firestore {
             isSignedIn()
             && isBrandTeamMember(existing().brandSlug)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'noShowNote', 'attendanceReportedAt', 'attendanceReportedBy',
+              'status', 'trackingStatus', 'noShowNote', 'attendanceReportedAt', 'attendanceReportedBy',
               'staffNote', 'unreadForStaff', 'messages',
-              'datetime', 'arrivalDate', 'arrivalTime', 'assignedStaff',
+              'datetime', 'date', 'confirmedDate', 'time', 'confirmedTime', 'timeWindow', 'arrivalDate', 'arrivalTime', 'assignedStaff',
               'assignedStationOrTable', 'therapistOrRoom', 'confirmedTimeWindow',
               'therapistGenderPref', 'pressurePref', 'englishReceiptRequested',
-              'partnerShopNote', 'courierName', 'trackingNumber', 'packagingNotes', 'balanceNote',
+              'partnerShopNote', 'courierName', 'trackingNumber', 'trackingUrl',
+              'estimatedDeliveryDate', 'estimatedDeliveryNote', 'trackingHistory',
+              'rescheduleNote', 'guestPublicNote', 'packagingNotes', 'balanceNote',
               'changeNotes', 'updatedAt'
             ])
           )

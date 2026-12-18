@@ -379,12 +379,12 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
       channelPhoneCall: 'Phone',
       addressLabel: 'Delivery Street, Ward & City',
       addressPlaceholder: 'House #, street, ward, district/city',
-      addNoteToggle: '+ Add note or special preference',
-      hideNoteToggle: '− Hide note & guest count',
+      addNoteToggle: '+ Add email, preference or note',
+      hideNoteToggle: '− Hide email, preference or note',
       guestCountLabel: 'Guests / Qty',
-      notesPlaceholder: 'Therapist preference, allergies, cut thickness, or shipping notes...',
+      notesPlaceholder: 'Therapist preference, pressure focus areas, allergies, or arrival notes...',
       submitBooking: 'Reserve Slot · 0₫ Deposit',
-      submitPreorder: 'Place COD Pre-Order',
+      submitPreorder: 'Submit Pre-Order (Zero Deposit)',
       submitInquiry: 'Send Direct Inquiry',
       submitting: 'Confirming...',
       errMissingContact: 'Please enter your name and WhatsApp / phone number.',
@@ -677,12 +677,12 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
       channelPhoneCall: 'Điện thoại',
       addressLabel: 'Địa Chỉ Nhận Hàng',
       addressPlaceholder: 'Số nhà, đường, phường/xã, quận/huyện, thành phố',
-      addNoteToggle: '+ Thêm ghi chú hoặc yêu cầu riêng',
-      hideNoteToggle: '− Ẩn ghi chú & số khách',
+      addNoteToggle: '+ Thêm email, yêu cầu hoặc ghi chú',
+      hideNoteToggle: '− Ẩn email, yêu cầu hoặc ghi chú',
       guestCountLabel: 'Số khách / SL',
-      notesPlaceholder: 'Yêu cầu nhân viên, dị ứng, độ dày cắt thịt hoặc ghi chú giao hàng...',
+      notesPlaceholder: 'Yêu cầu kỹ thuật viên, vùng tập trung lực ấn, dị ứng hoặc ghi chú giờ đến...',
       submitBooking: 'Xác Nhận Đặt Lịch · 0₫ Cọc',
-      submitPreorder: 'Xác Nhận Đặt Trước COD',
+      submitPreorder: 'Gửi Đặt Trước (Không Cần Cọc)',
       submitInquiry: 'Gửi Yêu Cầu Tư Vấn',
       submitting: 'Đang gửi...',
       errMissingContact: 'Vui lòng nhập họ tên và số WhatsApp / điện thoại.',
@@ -972,12 +972,12 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
       channelPhoneCall: '전화',
       addressLabel: '배송지 주소',
       addressPlaceholder: '상세 주소, 구/군, 도시',
-      addNoteToggle: '+ 요청사항 또는 메모 추가',
-      hideNoteToggle: '− 요청사항 닫기',
+      addNoteToggle: '+ 이메일, 선호사항 또는 메모 추가',
+      hideNoteToggle: '− 이메일, 선호사항 및 메모 닫기',
       guestCountLabel: '인원 / 수량',
-      notesPlaceholder: '테라피스트 요청, 알레르기, 포장 또는 배송 메모...',
+      notesPlaceholder: '테라피스트 선호, 집중 마사지 부위, 알레르기 또는 도착 메모...',
       submitBooking: '무보증금 예약 확정',
-      submitPreorder: 'COD 사전 주문 확정',
+      submitPreorder: '사전 주문 제출 (예약금 0원)',
       submitInquiry: '직접 문의 보내기',
       submitting: '전송 중...',
       errMissingContact: '성함과 WhatsApp / 전화번호를 입력해 주세요.',
@@ -1265,12 +1265,12 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
       channelPhoneCall: '電話',
       addressLabel: 'お届け先住所',
       addressPlaceholder: '番地・通り名・区・都市',
-      addNoteToggle: '+ 要望・メモを追加する',
-      hideNoteToggle: '− メモを閉じる',
+      addNoteToggle: '+ メール・ご要望・メモを追加する',
+      hideNoteToggle: '− メール・ご要望・メモを閉じる',
       guestCountLabel: '人数 / 数量',
-      notesPlaceholder: 'セラピスト希望、アレルギー、配送に関するご要望など...',
+      notesPlaceholder: 'セラピストのご希望、重点ケア部位、アレルギーやご到着時のメモなど...',
       submitBooking: '前払い0円で予約する',
-      submitPreorder: '代金引換で注文する',
+      submitPreorder: '事前予約を送信（デポジット不要）',
       submitInquiry: '相談を送信する',
       submitting: '送信中...',
       errMissingContact: 'お名前とWhatsApp・電話番号をご入力ください。',
@@ -1615,16 +1615,17 @@ export function getLocalizedUpdateText(
 }
 
 export function getLocalizedReconfirmLabel(
-  channel: ReconfirmChannel | undefined,
+  channel: ReconfirmChannel | string | undefined,
   t: StorefrontCopy
 ): string {
-  switch (channel) {
-    case 'whatsapp_call':
-      return t.booking.channelWaCall;
+  switch (String(channel || '').toLowerCase()) {
     case 'email':
       return t.booking.channelEmail;
+    case 'phone':
     case 'phone_call':
       return t.booking.channelPhoneCall;
+    case 'whatsapp':
+    case 'whatsapp_call':
     case 'whatsapp_text':
     default:
       return t.booking.channelWaText;

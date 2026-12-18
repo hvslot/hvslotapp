@@ -735,12 +735,24 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
     const cleanOwnerUid = resolvedOwnerUid ? resolvedOwnerUid.trim().slice(0, 128) || undefined : undefined;
 
     const cleanEmail = String(record.email || record.guestEmail || '').trim().slice(0, 160);
-    const allowedContactMethods = new Set(['whatsapp_text', 'whatsapp_call', 'email', 'phone_call']);
+    const allowedContactMethods = new Set([
+      'whatsapp',
+      'email',
+      'phone',
+      'whatsapp_text',
+      'whatsapp_call',
+      'phone_call',
+    ]);
     const rawContactMethod = record.contactMethod || record.reconfirmChannel;
-    const cleanContactMethod =
-      rawContactMethod && allowedContactMethods.has(rawContactMethod)
-        ? rawContactMethod
-        : undefined;
+    const normalizedContactMethod =
+      rawContactMethod === 'email'
+        ? 'email'
+        : rawContactMethod === 'phone' || rawContactMethod === 'phone_call'
+          ? 'phone'
+          : rawContactMethod && allowedContactMethods.has(rawContactMethod)
+            ? 'whatsapp'
+            : undefined;
+    const cleanContactMethod = normalizedContactMethod;
     const allowedChannels = new Set(['WhatsApp', 'Email', 'Zalo', 'Phone']);
     const cleanChannel =
       record.channel && allowedChannels.has(record.channel) ? record.channel : undefined;
@@ -872,8 +884,12 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
       deliveryAddress: cleanDeliveryAddress,
       total: cleanTotal,
       totalAmount: cleanTotal,
+      currency: record.currency ? String(record.currency).trim().slice(0, 16) : undefined,
       balanceNote: record.balanceNote !== undefined ? String(record.balanceNote).trim().slice(0, 200) : undefined,
       status: normalizeBookingStatus(record.status),
+      trackingStatus: record.trackingStatus ? String(record.trackingStatus).trim().slice(0, 32) : undefined,
+      confirmedDate: record.confirmedDate ? String(record.confirmedDate).trim().slice(0, 40) : undefined,
+      confirmedTime: record.confirmedTime ? String(record.confirmedTime).trim().slice(0, 40) : undefined,
       noShowNote: record.noShowNote !== undefined ? String(record.noShowNote).trim().slice(0, 400) : undefined,
       attendanceReportedAt: record.attendanceReportedAt ? String(record.attendanceReportedAt).slice(0, 64) : undefined,
       attendanceReportedBy: record.attendanceReportedBy ? String(record.attendanceReportedBy).slice(0, 160) : undefined,
@@ -889,6 +905,32 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
         : undefined,
       confirmedTimeWindow: record.confirmedTimeWindow
         ? String(record.confirmedTimeWindow).slice(0, 100)
+        : undefined,
+      trackingUrl:
+        record.trackingUrl && /^https?:\/\//i.test(record.trackingUrl.trim())
+          ? record.trackingUrl.trim().slice(0, 500)
+          : undefined,
+      estimatedDeliveryDate: record.estimatedDeliveryDate
+        ? String(record.estimatedDeliveryDate).trim().slice(0, 40)
+        : undefined,
+      estimatedDeliveryNote: record.estimatedDeliveryNote
+        ? String(record.estimatedDeliveryNote).trim().slice(0, 200)
+        : undefined,
+      trackingHistory: Array.isArray(record.trackingHistory)
+        ? record.trackingHistory.slice(0, 40).map((ev) =>
+            omitUndefined({
+              status: String(ev.status || '').slice(0, 40),
+              message: String(ev.message || '').slice(0, 300),
+              timestamp: String(ev.timestamp || '').slice(0, 64),
+              by: ev.by ? String(ev.by).slice(0, 120) : undefined,
+            })
+          )
+        : undefined,
+      rescheduleNote: record.rescheduleNote
+        ? String(record.rescheduleNote).trim().slice(0, 300)
+        : undefined,
+      guestPublicNote: record.guestPublicNote
+        ? String(record.guestPublicNote).trim().slice(0, 400)
         : undefined,
       bookedByAgent: record.bookedByAgent
         ? String(record.bookedByAgent).trim().slice(0, 120)
@@ -946,7 +988,16 @@ export async function updateBookingInFirebase(
     if (patch.guestEmail !== undefined) cleanPatch.guestEmail = String(patch.guestEmail).slice(0, 160);
     if (patch.countryGroup !== undefined) cleanPatch.countryGroup = String(patch.countryGroup).slice(0, 60);
     if (patch.channel !== undefined) cleanPatch.channel = patch.channel;
-    if (patch.reconfirmChannel !== undefined) cleanPatch.reconfirmChannel = patch.reconfirmChannel;
+    if (patch.reconfirmChannel !== undefined) {
+      const normalizedRc =
+        patch.reconfirmChannel === 'email'
+          ? 'email'
+          : patch.reconfirmChannel === 'phone' || patch.reconfirmChannel === 'phone_call'
+            ? 'phone'
+            : 'whatsapp';
+      cleanPatch.reconfirmChannel = normalizedRc;
+      cleanPatch.contactMethod = normalizedRc;
+    }
     if (patch.source !== undefined) cleanPatch.source = patch.source;
     if (patch.sourceCode !== undefined) cleanPatch.sourceCode = String(patch.sourceCode).slice(0, 64);
     if (patch.mode !== undefined) cleanPatch.mode = patch.mode;
@@ -963,6 +1014,11 @@ export async function updateBookingInFirebase(
     }
     if (patch.preferences !== undefined) cleanPatch.preferences = String(patch.preferences).slice(0, 400);
     if (patch.datetime !== undefined) cleanPatch.datetime = String(patch.datetime).slice(0, 80);
+    if (patch.date !== undefined) cleanPatch.date = String(patch.date).slice(0, 40);
+    if (patch.confirmedDate !== undefined) cleanPatch.confirmedDate = String(patch.confirmedDate).slice(0, 40);
+    if (patch.time !== undefined) cleanPatch.time = String(patch.time).slice(0, 40);
+    if (patch.confirmedTime !== undefined) cleanPatch.confirmedTime = String(patch.confirmedTime).slice(0, 40);
+    if (patch.timeWindow !== undefined) cleanPatch.timeWindow = String(patch.timeWindow).slice(0, 100);
     if (patch.arrivalDate !== undefined) cleanPatch.arrivalDate = String(patch.arrivalDate).slice(0, 24);
     if (patch.arrivalTime !== undefined) cleanPatch.arrivalTime = String(patch.arrivalTime).slice(0, 24);
     if (patch.durationMins !== undefined && Number.isFinite(patch.durationMins)) {
@@ -981,9 +1037,17 @@ export async function updateBookingInFirebase(
     }
     if (patch.unitWeight !== undefined) cleanPatch.unitWeight = String(patch.unitWeight).slice(0, 60);
     if (patch.address !== undefined) cleanPatch.address = String(patch.address).slice(0, 240);
-    if (patch.total !== undefined) cleanPatch.total = String(patch.total).slice(0, 40);
+    if (patch.total !== undefined) {
+      const nextTotal = String(patch.total).slice(0, 60);
+      cleanPatch.total = nextTotal;
+      cleanPatch.totalAmount = nextTotal;
+    }
+    if (patch.currency !== undefined) cleanPatch.currency = String(patch.currency).trim().slice(0, 16);
     if (patch.balanceNote !== undefined) cleanPatch.balanceNote = String(patch.balanceNote).trim().slice(0, 160);
     if (patch.status !== undefined) cleanPatch.status = normalizeBookingStatus(patch.status);
+    if (patch.trackingStatus !== undefined) {
+      cleanPatch.trackingStatus = String(patch.trackingStatus).trim().slice(0, 32);
+    }
     if (patch.noShowNote !== undefined) cleanPatch.noShowNote = String(patch.noShowNote).trim().slice(0, 400);
     if (patch.attendanceReportedAt !== undefined) {
       cleanPatch.attendanceReportedAt = String(patch.attendanceReportedAt).slice(0, 64);
@@ -1016,10 +1080,38 @@ export async function updateBookingInFirebase(
       cleanPatch.partnerShopNote = String(patch.partnerShopNote).slice(0, 240);
     }
     if (patch.courierName !== undefined) {
-      cleanPatch.courierName = String(patch.courierName).slice(0, 100);
+      cleanPatch.courierName = String(patch.courierName).slice(0, 120);
     }
     if (patch.trackingNumber !== undefined) {
-      cleanPatch.trackingNumber = String(patch.trackingNumber).slice(0, 100);
+      cleanPatch.trackingNumber = String(patch.trackingNumber).slice(0, 120);
+    }
+    if (patch.trackingUrl !== undefined) {
+      const cleanUrl = String(patch.trackingUrl).trim().slice(0, 500);
+      cleanPatch.trackingUrl = !cleanUrl || /^https?:\/\//i.test(cleanUrl) ? cleanUrl : '';
+    }
+    if (patch.estimatedDeliveryDate !== undefined) {
+      cleanPatch.estimatedDeliveryDate = String(patch.estimatedDeliveryDate).trim().slice(0, 40);
+    }
+    if (patch.estimatedDeliveryNote !== undefined) {
+      cleanPatch.estimatedDeliveryNote = String(patch.estimatedDeliveryNote).trim().slice(0, 200);
+    }
+    if (patch.trackingHistory !== undefined) {
+      cleanPatch.trackingHistory = Array.isArray(patch.trackingHistory)
+        ? patch.trackingHistory.slice(0, 40).map((ev) =>
+            omitUndefined({
+              status: String(ev.status || '').slice(0, 40),
+              message: String(ev.message || '').slice(0, 300),
+              timestamp: String(ev.timestamp || '').slice(0, 64),
+              by: ev.by ? String(ev.by).slice(0, 120) : undefined,
+            })
+          )
+        : [];
+    }
+    if (patch.rescheduleNote !== undefined) {
+      cleanPatch.rescheduleNote = String(patch.rescheduleNote).trim().slice(0, 300);
+    }
+    if (patch.guestPublicNote !== undefined) {
+      cleanPatch.guestPublicNote = String(patch.guestPublicNote).trim().slice(0, 400);
     }
     if (patch.packagingNotes !== undefined) {
       cleanPatch.packagingNotes = String(patch.packagingNotes).slice(0, 300);

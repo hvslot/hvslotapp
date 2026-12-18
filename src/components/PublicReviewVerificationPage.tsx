@@ -1,27 +1,20 @@
 import { useState } from 'react';
 import {
   ArrowLeft,
-  CalendarClock,
-  CheckCircle2,
   ExternalLink,
   KeyRound,
   Lock,
   MessageCircle,
   Send,
   ShieldCheck,
-  Sparkles,
   Star,
-  Users,
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 import {
   buildDefaultThankYouNote,
-  formatVndAmount,
   isPreorderBookingContext,
-  isServiceBookingRecord,
   normalizePhoneLast4,
   normalizeRefCode,
-  splitBookingDateTime,
   trackOrderByCodeAndPhone,
   type VerifiedTrackedOrder,
 } from '../services/bookingService';
@@ -32,6 +25,8 @@ import type {
   LangCode,
   ReviewMode,
 } from '../types/hvslot';
+import { PreorderTrackingPassCard } from './storefront/PreorderTrackingPassCard';
+import { ServiceBookingPassCard } from './storefront/ServiceBookingPassCard';
 
 type VerifiedBookingPayload = VerifiedTrackedOrder;
 
@@ -122,7 +117,7 @@ const PASS_COPY: Record<
     reviewThanksBody: (brand, code) => `Your feedback for ${brand} (${code}) has been received.`,
     alsoShareGoogle: 'Also Share on Google Maps',
     displayNameLabel: 'Display Name',
-    displayNamePlaceholder: 'Your first name',
+    displayNamePlaceholder: 'Your first name or nickname (optional)',
     yourReviewLabel: 'Your Review',
     reviewPlaceholder: (brand) => `How was your experience with ${brand}?`,
     submitReviewBtn: 'Submit Verified Review',
@@ -170,7 +165,7 @@ const PASS_COPY: Record<
     reviewThanksBody: (brand, code) => `Phản hồi của bạn dành cho ${brand} (${code}) đã được ghi nhận.`,
     alsoShareGoogle: 'Chia sẻ thêm trên Google Maps',
     displayNameLabel: 'Tên hiển thị',
-    displayNamePlaceholder: 'Tên của bạn',
+    displayNamePlaceholder: 'Tên hoặc biệt danh của bạn (tùy chọn)',
     yourReviewLabel: 'Đánh giá của bạn',
     reviewPlaceholder: (brand) => `Trải nghiệm của bạn với ${brand} như thế nào?`,
     submitReviewBtn: 'Gửi Đánh Giá Đã Xác Minh',
@@ -218,7 +213,7 @@ const PASS_COPY: Record<
     reviewThanksBody: (brand, code) => `${brand} (${code})에 대한 후기가 정상 접수되었습니다.`,
     alsoShareGoogle: 'Google 지도에 함께 공유하기',
     displayNameLabel: '표시 이름',
-    displayNamePlaceholder: '이름을 입력하세요',
+    displayNamePlaceholder: '이름 또는 닉네임 (선택 사항)',
     yourReviewLabel: '후기 내용',
     reviewPlaceholder: (brand) => `${brand} 이용 경험은 어떠셨나요?`,
     submitReviewBtn: '인증 후기 등록',
@@ -266,7 +261,7 @@ const PASS_COPY: Record<
     reviewThanksBody: (brand, code) => `${brand}（${code}）へのご感想を受け付けました。`,
     alsoShareGoogle: 'Googleマップにも投稿する',
     displayNameLabel: '表示名',
-    displayNamePlaceholder: 'お名前',
+    displayNamePlaceholder: 'お名前またはニックネーム（任意）',
     yourReviewLabel: 'レビュー内容',
     reviewPlaceholder: (brand) => `${brand}での体験はいかがでしたか？`,
     submitReviewBtn: '認証レビューを送信',
@@ -310,7 +305,9 @@ export function PublicReviewVerificationPage({
   const brandSlug = brandDoc.brandSlug.trim().toLowerCase();
 
   const [phoneLast4, setPhoneLast4] = useState('');
+  const [verifiedPhoneLast4, setVerifiedPhoneLast4] = useState('');
   const [verifying, setVerifying] = useState(false);
+  const [refreshingStatus, setRefreshingStatus] = useState(false);
   const [verifyError, setVerifyError] = useState('');
   const [verifiedBooking, setVerifiedBooking] = useState<VerifiedBookingPayload | null>(null);
 
@@ -318,7 +315,7 @@ export function PublicReviewVerificationPage({
   const [messageDraft, setMessageDraft] = useState('');
   const [localMessages, setLocalMessages] = useState<BookingRecord['messages']>([]);
 
-  // Verified Review form
+  // Verified Review form (never pre-fill with "Guest")
   const [stars, setStars] = useState(5);
   const [reviewText, setReviewText] = useState('');
   const [reviewerName, setReviewerName] = useState('');
@@ -355,14 +352,37 @@ export function PublicReviewVerificationPage({
       });
 
       if (result.ok) {
+        setVerifiedPhoneLast4(digits);
         setVerifiedBooking(result.booking);
         setLocalMessages(result.booking.messages || []);
-        setReviewerName(result.booking.guestName || result.booking.guestFirstName || '');
       } else {
         setVerifyError(result.error);
       }
     } finally {
       setVerifying(false);
+    }
+  };
+
+  const handleRefreshStatus = async () => {
+    if (!verifiedBooking || !verifiedPhoneLast4 || refreshingStatus) return;
+    setRefreshingStatus(true);
+    try {
+      const result = await trackOrderByCodeAndPhone(
+        brandSlug,
+        verifiedBooking.refCode || normalizedCode,
+        verifiedPhoneLast4,
+        {
+          localBookings,
+          brandName: brandDoc.businessName,
+          isPreorder,
+        }
+      );
+      if (result.ok) {
+        setVerifiedBooking(result.booking);
+        setLocalMessages(result.booking.messages || []);
+      }
+    } finally {
+      setRefreshingStatus(false);
     }
   };
 
@@ -384,13 +404,14 @@ export function PublicReviewVerificationPage({
   const handleReviewSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!verifiedBooking || !reviewText.trim()) return;
+    const orderIsPreorder = verifiedBooking.mode === 'preorder' || isPreorder;
     onSubmitReview({
       brandSlug,
-      author: reviewerName.trim() || verifiedBooking.guestName || 'Verified Guest',
+      author: reviewerName.trim() || (orderIsPreorder ? 'Verified Buyer' : 'Verified Guest'),
       rating: stars,
       comment: reviewText.trim(),
       ref: verifiedBooking.code,
-      type: verifiedBooking.mode === 'preorder' || isPreorder ? 'Pre-Order' : 'Service',
+      type: orderIsPreorder ? 'Pre-Order' : 'Service',
     });
     setReviewSubmitted(true);
     setReviewText('');
@@ -522,143 +543,22 @@ export function PublicReviewVerificationPage({
           <div className="space-y-4">
             {/* Verified Details Card */}
             <section className="bg-white rounded-3xl border-2 border-[#C89D44] p-5 space-y-4 shadow-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2C98F]/60 pb-3">
-                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>
-                    {copy.identityVerified} ({verifiedBooking.maskedContact})
-                  </span>
-                </div>
-                <span className="px-2.5 py-1 rounded-lg bg-[#F6EBD2] border border-[#C89D44] text-xs font-extrabold uppercase text-[#2E1F14]">
-                  {verifiedBooking.status === 'lead' ? copy.quoteLabel : verifiedBooking.status}
-                </span>
-              </div>
-
-              {/* Schedule & Guest / Buyer */}
-              {(() => {
-                const { dateLabel, timeLabel } = splitBookingDateTime(verifiedBooking.datetime);
-                const isService =
-                  !isPreorder &&
-                  isServiceBookingRecord({
-                    mode: verifiedBooking.mode,
-                    item: verifiedBooking.item,
-                  } as BookingRecord);
-                return (
-                  <>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#FAF8F5] rounded-2xl p-3.5 border border-[#E2C98F]/60 text-xs">
-                      <div className="space-y-1">
-                        <div className="text-[10px] font-bold uppercase text-slate">
-                          {isService ? copy.guestLabel : copy.buyerLabel}
-                        </div>
-                        <div className="font-extrabold text-sm text-[#2E1F14]">
-                          {verifiedBooking.guestName}
-                        </div>
-                        <div className="text-slate">{verifiedBooking.maskedContact}</div>
-                      </div>
-                      <div className="space-y-1 sm:text-right">
-                        <div className="text-[10px] font-bold uppercase text-slate inline-flex items-center gap-1">
-                          <CalendarClock className="w-3 h-3 text-[#C89D44]" />
-                          <span>
-                            {isService ? copy.arrivalScheduleLabel : copy.deliveryPickupLabel}
-                          </span>
-                        </div>
-                        <div className="font-extrabold text-sm text-[#2E1F14] tabular-nums">
-                          {verifiedBooking.arrivalDate || dateLabel} ·{' '}
-                          {verifiedBooking.arrivalTime || timeLabel}
-                        </div>
-                        {isService && (
-                          <div className="text-[#C89D44] font-semibold inline-flex items-center gap-1.5">
-                            {verifiedBooking.guestCount && verifiedBooking.guestCount > 0 ? (
-                              <span className="inline-flex items-center gap-1">
-                                <Users className="w-3 h-3" />
-                                {verifiedBooking.guestCount}
-                              </span>
-                            ) : null}
-                            {verifiedBooking.durationMins ? (
-                              <span>· {verifiedBooking.durationMins} min</span>
-                            ) : null}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Items Breakdown */}
-                    <div className="space-y-2">
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate inline-flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5 text-[#C89D44]" />
-                        <span>
-                          {isService ? copy.reservedServicesLabel : copy.preorderItemsLabel}
-                        </span>
-                      </div>
-
-                      {verifiedBooking.items && verifiedBooking.items.length > 0 ? (
-                        <div className="rounded-2xl border border-[#E2C98F] divide-y divide-[#E2C98F]/40 text-xs overflow-hidden">
-                          {verifiedBooking.items.map((row, idx) => (
-                            <div
-                              key={`${row.id}-${idx}`}
-                              className="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-white"
-                            >
-                              <div>
-                                <span className="font-bold text-[#2E1F14]">{row.name}</span>
-                                <span className="font-bold text-[#C89D44]"> × {row.quantity}</span>
-                              </div>
-                              <span className="font-bold text-[#2E1F14] tabular-nums">
-                                {formatVndAmount(row.lineTotal || row.unitPrice * row.quantity)}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="rounded-xl bg-[#FAF8F5] border border-[#E2C98F] px-3.5 py-2.5 text-xs font-bold text-[#2E1F14]">
-                          {verifiedBooking.item}
-                        </div>
-                      )}
-
-                      <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#F6EBD2]/75 border border-[#C89D44]/60">
-                        <span className="text-xs font-bold text-[#2E1F14]">
-                          {isService ? copy.estimatedTotalService : copy.estimatedTotalPreorder}
-                        </span>
-                        <span className="text-base font-extrabold text-[#2E1F14] tabular-nums">
-                          {verifiedBooking.total}
-                        </span>
-                      </div>
-                    </div>
-                  </>
-                );
-              })()}
-
-              {(verifiedBooking.therapistOrRoom ||
-                verifiedBooking.seatingArea ||
-                verifiedBooking.treatmentPreference ||
-                verifiedBooking.preferences) && (
-                <div className="rounded-2xl bg-[#FAF8F5] border border-[#E2C98F]/60 p-3 text-xs space-y-1">
-                  {!isPreorder && verifiedBooking.therapistOrRoom && (
-                    <div>
-                      <span className="text-slate">{copy.roomSpecialistLabel}</span>{' '}
-                      <strong className="text-[#2E1F14]">{verifiedBooking.therapistOrRoom}</strong>
-                    </div>
-                  )}
-                  {!isPreorder && verifiedBooking.seatingArea && (
-                    <div>
-                      <span className="text-slate">{copy.seatingAreaLabel}</span>{' '}
-                      <strong className="text-[#2E1F14]">{verifiedBooking.seatingArea}</strong>
-                    </div>
-                  )}
-                  {verifiedBooking.treatmentPreference && (
-                    <div>
-                      <span className="text-slate">{copy.preferenceLabel}</span>{' '}
-                      <strong className="text-[#2E1F14]">
-                        {verifiedBooking.treatmentPreference}
-                      </strong>
-                    </div>
-                  )}
-                  {verifiedBooking.preferences && (
-                    <div>
-                      <span className="text-slate">{copy.specialRequestsLabel}</span>{' '}
-                      <span className="text-[#2E1F14]">{verifiedBooking.preferences}</span>
-                    </div>
-                  )}
-                </div>
+              {isPreorder ? (
+                <PreorderTrackingPassCard
+                  order={verifiedBooking}
+                  brandName={brandDoc.businessName}
+                  refreshing={refreshingStatus}
+                  onRefresh={() => void handleRefreshStatus()}
+                />
+              ) : (
+                <ServiceBookingPassCard
+                  order={verifiedBooking}
+                  brandName={brandDoc.businessName}
+                  brandWhatsapp={brandDoc.businessInfo?.whatsapp || brandDoc.businessInfo?.phone}
+                  brandPhone={brandDoc.businessInfo?.phone || brandDoc.businessInfo?.whatsapp}
+                  refreshing={refreshingStatus}
+                  onRefresh={() => void handleRefreshStatus()}
+                />
               )}
             </section>
 

@@ -36,6 +36,9 @@ import {
   formatVndAmount,
   isPreorderBookingContext,
   isServiceBookingRecord,
+  mapBookingStatusToTrackingStatus,
+  mapTrackingStatusToBookingStatus,
+  sanitizeExternalTrackingUrl,
   splitBookingDateTime,
 } from '../../services/bookingService';
 import type {
@@ -43,6 +46,7 @@ import type {
   BookingStatus,
   BrandTeamRole,
   BusinessProfile,
+  PreorderTrackingStatus,
 } from '../../types/hvslot';
 
 interface PostBookingCrmPanelProps {
@@ -152,6 +156,23 @@ export function PostBookingCrmPanel({
   const [partnerShopNote, setPartnerShopNote] = useState(booking.partnerShopNote || '');
   const [courierName, setCourierName] = useState(booking.courierName || '');
   const [trackingNumber, setTrackingNumber] = useState(booking.trackingNumber || '');
+  const [trackingUrl, setTrackingUrl] = useState(booking.trackingUrl || '');
+  const [trackingStatus, setTrackingStatus] = useState<PreorderTrackingStatus>(() =>
+    mapBookingStatusToTrackingStatus(booking.status, booking.trackingStatus)
+  );
+  const [estimatedDeliveryDate, setEstimatedDeliveryDate] = useState(
+    booking.estimatedDeliveryDate || ''
+  );
+  const [estimatedDeliveryNote, setEstimatedDeliveryNote] = useState(
+    booking.estimatedDeliveryNote || ''
+  );
+  const [publicUpdateMessage, setPublicUpdateMessage] = useState('');
+  const [trackingSaved, setTrackingSaved] = useState(false);
+
+  const [rescheduleNote, setRescheduleNote] = useState(booking.rescheduleNote || '');
+  const [guestPublicNote, setGuestPublicNote] = useState(booking.guestPublicNote || '');
+  const [guestNotesSaved, setGuestNotesSaved] = useState(false);
+
   const [packagingNotes, setPackagingNotes] = useState(booking.packagingNotes || '');
   const [balanceNote, setBalanceNote] = useState(booking.balanceNote || '');
   const [assignSaved, setAssignSaved] = useState(false);
@@ -177,6 +198,13 @@ export function PostBookingCrmPanel({
     setPartnerShopNote(booking.partnerShopNote || '');
     setCourierName(booking.courierName || '');
     setTrackingNumber(booking.trackingNumber || '');
+    setTrackingUrl(booking.trackingUrl || '');
+    setTrackingStatus(mapBookingStatusToTrackingStatus(booking.status, booking.trackingStatus));
+    setEstimatedDeliveryDate(booking.estimatedDeliveryDate || '');
+    setEstimatedDeliveryNote(booking.estimatedDeliveryNote || '');
+    setPublicUpdateMessage('');
+    setRescheduleNote(booking.rescheduleNote || '');
+    setGuestPublicNote(booking.guestPublicNote || '');
     setPackagingNotes(booking.packagingNotes || '');
     setBalanceNote(booking.balanceNote || '');
     setRescheduleDatetime(booking.datetime || '');
@@ -184,6 +212,8 @@ export function PostBookingCrmPanel({
     setConfirmDeleteOpen(false);
   }, [
     booking.code,
+    booking.status,
+    booking.trackingStatus,
     booking.assignedStaff,
     booking.assignedStationOrTable,
     booking.therapistOrRoom,
@@ -194,6 +224,11 @@ export function PostBookingCrmPanel({
     booking.partnerShopNote,
     booking.courierName,
     booking.trackingNumber,
+    booking.trackingUrl,
+    booking.estimatedDeliveryDate,
+    booking.estimatedDeliveryNote,
+    booking.rescheduleNote,
+    booking.guestPublicNote,
     booking.packagingNotes,
     booking.balanceNote,
     booking.datetime,
@@ -212,13 +247,15 @@ export function PostBookingCrmPanel({
     pageType: business.brandDocument?.pageType,
   });
 
+  const isPhoneChannel =
+    booking.reconfirmChannel === 'phone' || booking.reconfirmChannel === 'phone_call';
   const reconfirmMessage = `Hello ${booking.guestName}, ${business.businessName} received your ${
     isService ? 'service booking' : 'pre-order'
   } ${booking.code} (${booking.item}) for ${booking.datetime}. Reply YES to reconfirm!`;
   const reconfirmActionHref =
     booking.reconfirmChannel === 'email' && booking.guestEmail
       ? `mailto:${booking.guestEmail}?subject=${encodeURIComponent(`${business.businessName} · Confirmation ${booking.code}`)}&body=${encodeURIComponent(reconfirmMessage)}`
-      : booking.reconfirmChannel === 'phone_call'
+      : isPhoneChannel
         ? buildTelUrl(booking.contact)
         : buildWhatsAppReconfirmUrl(booking.contact, reconfirmMessage);
 
@@ -313,11 +350,81 @@ export function PostBookingCrmPanel({
     setTimeout(() => setAssignSaved(false), 2000);
   };
 
+  const handlePushPreorderTrackingUpdate = () => {
+    const mappedStatus = mapTrackingStatusToBookingStatus(trackingStatus);
+    const cleanUrl = sanitizeExternalTrackingUrl(trackingUrl) || '';
+    const defaultMessageByStatus: Record<PreorderTrackingStatus, string> = {
+      new: 'Order received and queued for review.',
+      stock_verified: 'Stock verified and ready for confirmation.',
+      confirmed: 'Pre-order confirmed by our team.',
+      packed: 'Order is packed and preparing for handoff.',
+      shipped: courierName.trim()
+        ? `Dispatched via ${courierName.trim()}${trackingNumber.trim() ? ` (${trackingNumber.trim()})` : ''}.`
+        : 'Order dispatched / ready for pickup.',
+      completed: 'Order delivered / picked up. Thank you!',
+      cancelled: 'Order cancelled.',
+      unclaimed: 'Order marked unclaimed.',
+    };
+    const updateMsg = publicUpdateMessage.trim() || defaultMessageByStatus[trackingStatus];
+    const nowIso = new Date().toISOString();
+    const nextHistory = [
+      {
+        status: trackingStatus,
+        message: updateMsg,
+        timestamp: nowIso,
+        by: actorName || business.businessName,
+      },
+      ...(booking.trackingHistory || []),
+    ].slice(0, 40);
+    const auditEntry = createAuditChangeNote({
+      note: `Pushed public tracking update (${trackingStatus}): ${updateMsg}`,
+      action: 'tracking_pushed',
+      updatedByEmail: actorEmail || actorName || business.businessName,
+      updatedByRole: actorRole,
+    });
+    onUpdateBookingDetails(booking.code, {
+      status: mappedStatus,
+      trackingStatus,
+      estimatedDeliveryDate: estimatedDeliveryDate.trim(),
+      estimatedDeliveryNote: estimatedDeliveryNote.trim(),
+      courierName: courierName.trim(),
+      trackingNumber: trackingNumber.trim(),
+      trackingUrl: cleanUrl,
+      guestPublicNote: guestPublicNote.trim(),
+      trackingHistory: nextHistory,
+      changeNotes: [auditEntry, ...(booking.changeNotes || [])],
+    });
+    setPublicUpdateMessage('');
+    setTrackingSaved(true);
+    setTimeout(() => setTrackingSaved(false), 2200);
+  };
+
+  const handleSaveServiceGuestUpdates = () => {
+    const auditEntry = createAuditChangeNote({
+      note: `Updated guest-facing booking notes${rescheduleNote.trim() ? ` (Reschedule: ${rescheduleNote.trim()})` : ''}`,
+      action: 'guest_note_updated',
+      updatedByEmail: actorEmail || actorName || business.businessName,
+      updatedByRole: actorRole,
+    });
+    onUpdateBookingDetails(booking.code, {
+      rescheduleNote: rescheduleNote.trim(),
+      guestPublicNote: guestPublicNote.trim(),
+      changeNotes: [auditEntry, ...(booking.changeNotes || [])],
+    });
+    setGuestNotesSaved(true);
+    setTimeout(() => setGuestNotesSaved(false), 2200);
+  };
+
   const handleRescheduleSave = () => {
     const cleanDt = rescheduleDatetime.trim();
     if (!cleanDt) return;
+    const oldSlot = `${displayDate}${displayTime && displayTime !== 'Flexible Time' ? ` ${displayTime}` : ''}`.trim();
+    const { dateLabel: nextDate, timeLabel: nextTime } = splitBookingDateTime(cleanDt);
+    const autoSuggestedReschedule = isService
+      ? `Moved from ${oldSlot || booking.datetime || 'original slot'} to ${cleanDt}`
+      : '';
     const noteText =
-      rescheduleReason.trim() || `Rescheduled time window to ${cleanDt}`;
+      rescheduleReason.trim() || autoSuggestedReschedule || `Rescheduled time window to ${cleanDt}`;
     const newEntry = createAuditChangeNote({
       note: noteText,
       action: 'rescheduled',
@@ -325,8 +432,21 @@ export function PostBookingCrmPanel({
       updatedByRole: actorRole,
     });
     const nextNotes = [newEntry, ...(booking.changeNotes || [])];
+    const nextReschedulePublicNote = isService
+      ? rescheduleNote.trim() || autoSuggestedReschedule
+      : undefined;
+    if (isService && nextReschedulePublicNote) {
+      setRescheduleNote(nextReschedulePublicNote);
+    }
     onUpdateBookingDetails(booking.code, {
       datetime: cleanDt,
+      confirmedDate: nextDate !== 'Flexible Date' ? nextDate : undefined,
+      confirmedTime: nextTime !== 'Flexible Time' && nextTime !== 'Window TBD' ? nextTime : undefined,
+      arrivalDate: nextDate !== 'Flexible Date' ? nextDate : booking.arrivalDate,
+      arrivalTime: nextTime !== 'Flexible Time' && nextTime !== 'Window TBD' ? nextTime : booking.arrivalTime,
+      ...(isService && nextReschedulePublicNote
+        ? { status: 'Rescheduled' as BookingStatus, rescheduleNote: nextReschedulePublicNote }
+        : {}),
       changeNotes: nextNotes,
     });
     setRescheduleReason('');
@@ -497,7 +617,7 @@ export function PostBookingCrmPanel({
           <a
             href={reconfirmActionHref}
             target={
-              booking.reconfirmChannel === 'phone_call' || booking.reconfirmChannel === 'email'
+              isPhoneChannel || booking.reconfirmChannel === 'email'
                 ? undefined
                 : '_blank'
             }
@@ -507,7 +627,7 @@ export function PostBookingCrmPanel({
           >
             {booking.reconfirmChannel === 'email' ? (
               <Mail className="w-3.5 h-3.5 shrink-0" />
-            ) : booking.reconfirmChannel === 'phone_call' ? (
+            ) : isPhoneChannel ? (
               <Phone className="w-3.5 h-3.5 shrink-0" />
             ) : (
               <MessageCircle className="w-3.5 h-3.5 shrink-0" />
@@ -941,6 +1061,172 @@ export function PostBookingCrmPanel({
             </div>
           )}
         </div>
+
+        {/* Guest-Facing Tracking & Pass Updates (Strictly Separate from Internal Staff Note) */}
+        {isService ? (
+          <div className="no-print rounded-xl border-2 border-[#E2C98F] bg-[#FAF3DE]/40 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-[#2E1F14]">
+                  Guest-Visible Booking Pass Updates
+                </div>
+                <div className="text-[11px] text-slate">
+                  Shown to the guest on their verified ?code={booking.code} pass (no internal staff notes).
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleSaveServiceGuestUpdates}
+                className="h-8 px-3 rounded-lg bg-espresso text-sunburst text-[11px] font-bold hover:brightness-110 shrink-0"
+              >
+                {guestNotesSaved ? 'Saved ✓' : 'Save Guest Updates'}
+              </button>
+            </div>
+            <div className="space-y-2">
+              <div>
+                <label className="block text-[11px] font-bold text-[#4A3525] mb-1">
+                  Reschedule Note (Visible to Guest)
+                </label>
+                <input
+                  type="text"
+                  value={rescheduleNote}
+                  onChange={(e) => setRescheduleNote(e.target.value)}
+                  placeholder="e.g., Moved from 2026-12-20 14:00 to 2026-12-21 16:00 per your request"
+                  className="w-full h-9 px-2.5 rounded-lg bg-white border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-espresso"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#4A3525] mb-1">
+                  Reminder / Status Update for Guest (Visible to Guest)
+                </label>
+                <textarea
+                  rows={2}
+                  value={guestPublicNote}
+                  onChange={(e) => setGuestPublicNote(e.target.value)}
+                  placeholder="e.g., Preferred therapist confirmed — please arrive 10 mins early for herbal tea."
+                  className="w-full p-2 rounded-lg bg-white border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-espresso"
+                />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="no-print rounded-xl border-2 border-[#E2C98F] bg-[#FAF3DE]/40 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-[#2E1F14]">
+                  Public Customer Tracking Updates
+                </div>
+                <div className="text-[11px] text-slate">
+                  Visible to buyer on ?code={booking.code} &amp; Track tab (separate from Internal Staff Note).
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handlePushPreorderTrackingUpdate}
+                className="h-8 px-3 rounded-lg bg-espresso text-sunburst text-[11px] font-bold hover:brightness-110 shrink-0"
+              >
+                {trackingSaved ? 'Pushed ✓' : 'Save & Push Status Update'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] font-bold text-[#4A3525] mb-1">
+                  Tracking Step
+                </label>
+                <select
+                  value={trackingStatus}
+                  onChange={(e) => setTrackingStatus(e.target.value as PreorderTrackingStatus)}
+                  className="w-full h-9 px-2.5 rounded-lg bg-white border border-champagne/45 text-xs font-semibold text-espresso focus:outline-none focus:border-espresso"
+                >
+                  <option value="new">1. Order Received (new)</option>
+                  <option value="stock_verified">2. Stock Verified (stock_verified)</option>
+                  <option value="confirmed">3. Confirmed (confirmed)</option>
+                  <option value="packed">4. Being Packed / Preparing (packed)</option>
+                  <option value="shipped">5. On Shipping / Ready for Pickup (shipped)</option>
+                  <option value="completed">6. Delivered / Picked Up (completed)</option>
+                  <option value="cancelled">Cancelled (cancelled)</option>
+                  <option value="unclaimed">Unclaimed (unclaimed)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#4A3525] mb-1">
+                  Estimated Receiving Date
+                </label>
+                <input
+                  type="date"
+                  value={estimatedDeliveryDate}
+                  onChange={(e) => setEstimatedDeliveryDate(e.target.value)}
+                  className="w-full h-9 px-2.5 rounded-lg bg-white border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-espresso"
+                />
+              </div>
+            </div>
+
+            <input
+              type="text"
+              value={estimatedDeliveryNote}
+              onChange={(e) => setEstimatedDeliveryNote(e.target.value)}
+              placeholder="Delivery / ETA Note (e.g., Estimated 2–3 business days via ViettelPost)"
+              className="w-full h-9 px-2.5 rounded-lg bg-white border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-espresso"
+            />
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                type="text"
+                value={courierName}
+                onChange={(e) => setCourierName(e.target.value)}
+                placeholder="Courier Name (ViettelPost, GHTK, Grab…)"
+                className="h-9 px-2.5 rounded-lg bg-white border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-espresso"
+              />
+              <input
+                type="text"
+                value={trackingNumber}
+                onChange={(e) => setTrackingNumber(e.target.value)}
+                placeholder="Waybill / Tracking Number"
+                className="h-9 px-2.5 rounded-lg bg-white border border-champagne/45 text-xs font-mono text-espresso focus:outline-none focus:border-espresso"
+              />
+              <input
+                type="url"
+                value={trackingUrl}
+                onChange={(e) => setTrackingUrl(e.target.value)}
+                placeholder="Courier Tracking URL (https://…)"
+                className="h-9 px-2.5 rounded-lg bg-white border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-espresso"
+              />
+            </div>
+
+            <input
+              type="text"
+              value={publicUpdateMessage}
+              onChange={(e) => setPublicUpdateMessage(e.target.value)}
+              placeholder="Add Public Update Note to timeline (optional — auto-fills from step if empty)"
+              className="w-full h-9 px-2.5 rounded-lg bg-white border border-champagne/45 text-xs text-espresso focus:outline-none focus:border-espresso"
+            />
+
+            {booking.trackingHistory && booking.trackingHistory.length > 0 && (
+              <div className="space-y-1 pt-1">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#9A7426]">
+                  Latest Public Updates ({booking.trackingHistory.length})
+                </div>
+                {booking.trackingHistory.slice(0, 3).map((ev, idx) => (
+                  <div
+                    key={`${ev.timestamp}-${idx}`}
+                    className="rounded-lg bg-white border border-champagne/30 px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 truncate">
+                      <strong className="text-espresso capitalize">
+                        {ev.status.replace(/_/g, ' ')}:
+                      </strong>{' '}
+                      <span className="text-slate">{ev.message}</span>
+                    </div>
+                    <span className="font-mono text-[10px] text-slate shrink-0">
+                      {ev.timestamp ? ev.timestamp.slice(0, 10) : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Private Staff Note */}
         <div className="no-print rounded-xl border border-champagne/40 bg-cream p-3 space-y-1.5">

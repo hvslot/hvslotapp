@@ -286,7 +286,12 @@ export async function dispatchNewBookingAlert(
         actorUid: cleanActorUid,
         guestName: cleanGuestName,
         guestContact: cleanGuestContact,
-        contactMethod: (input.contactMethod || "whatsapp_text").trim().slice(0, 40),
+        contactMethod: (() => {
+          const raw = (input.contactMethod || "whatsapp").trim().toLowerCase();
+          if (raw === "email") return "email";
+          if (raw === "phone" || raw === "phone_call") return "phone";
+          return "whatsapp";
+        })(),
         summary: summaryText,
         messagePreview: summaryText,
         targetUrl,
@@ -330,7 +335,12 @@ export async function dispatchNewBookingAlert(
       totalAmount: resolvedTotal,
       totalCost: resolvedTotal,
       balanceNote: input.balanceNote || "",
-      contactMethod: input.contactMethod || "whatsapp_text",
+      contactMethod: (() => {
+        const raw = (input.contactMethod || "whatsapp").trim().toLowerCase();
+        if (raw === "email") return "email";
+        if (raw === "phone" || raw === "phone_call") return "phone";
+        return "whatsapp";
+      })(),
       note: input.note || input.notes || "",
     };
 

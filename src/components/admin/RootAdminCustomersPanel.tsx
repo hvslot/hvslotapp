@@ -56,20 +56,21 @@ function formatPreferredChannel(
   channel?: string
 ): string {
   switch (reconfirmChannel) {
+    case 'whatsapp':
     case 'whatsapp_text':
-      return 'WhatsApp Text';
     case 'whatsapp_call':
-      return 'WhatsApp Call';
+      return 'WhatsApp';
+    case 'phone':
     case 'phone_call':
-      return 'Phone Call';
+      return 'Phone';
     case 'email':
       return 'Email';
     default:
-      if (channel === 'WhatsApp') return 'WhatsApp Text';
-      if (channel === 'Phone') return 'Phone Call';
+      if (channel === 'WhatsApp') return 'WhatsApp';
+      if (channel === 'Phone') return 'Phone';
       if (channel === 'Zalo') return 'Zalo';
       if (channel === 'Email') return 'Email';
-      return 'WhatsApp Text';
+      return 'WhatsApp';
   }
 }
 
