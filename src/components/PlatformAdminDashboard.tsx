@@ -114,6 +114,7 @@ import {
 } from './admin/RootAdminOwnersPanel';
 import { RootAdminPlatformCmsPanel } from './admin/RootAdminPlatformCmsPanel';
 import { RootAdminVerdictsCmsPanel } from './admin/RootAdminVerdictsCmsPanel';
+import { RootAdminDriveWorkspacePanel } from './admin/RootAdminDriveWorkspacePanel';
 import { AdminTimeScheduleCard } from './workspace/AdminTimeScheduleCard';
 import { BookingDetailsCardModal } from './workspace/BookingDetailsCardModal';
 import { BookingRulesEditorCard } from './workspace/BookingRulesEditorCard';
@@ -137,7 +138,8 @@ type RootAdminSectionId =
   | 'admin_create_booking'
   | 'admin_create_preorder'
   | 'admin_platform_cms'
-  | 'admin_verdicts_cms';
+  | 'admin_verdicts_cms'
+  | 'admin_drive_workspace';
 
 interface PlatformAdminDashboardProps {
   adminEmail: string;
@@ -895,6 +897,12 @@ export function PlatformAdminDashboard({
             shortLabel: 'Verdicts CMS',
             icon: FileText,
           },
+          {
+            id: 'admin_drive_workspace' as RootAdminSectionId,
+            label: 'Google Drive Workspace & Backup',
+            shortLabel: 'Drive Backup',
+            icon: FolderOpen,
+          },
         ]
       : []),
   ];
@@ -1250,6 +1258,20 @@ export function PlatformAdminDashboard({
             <RootAdminVerdictsCmsPanel
               adminEmail={adminEmail}
               brandDocuments={brandDocuments || {}}
+            />
+          )}
+
+          {/* SECTION 8: GOOGLE DRIVE WORKSPACE & FULL DATABASE BACKUP (PRIMARY ADMIN ONLY) */}
+          {adminSection === 'admin_drive_workspace' && isRootAdmin(adminEmail) && (
+            <RootAdminDriveWorkspacePanel
+              adminEmail={adminEmail}
+              businesses={businesses}
+              brandDocuments={brandDocuments || {}}
+              bookings={bookings}
+              guests={guests}
+              customers={customers || []}
+              followUps={followUps}
+              reviews={reviews}
             />
           )}
 
