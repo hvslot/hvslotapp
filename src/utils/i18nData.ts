@@ -65,11 +65,12 @@ export function getRosieBookingRules(): BrandBookingRules {
       'Please inform your therapist of pregnancy, allergies, recent injuries, or sensitive pressure areas before starting your session.',
     customRules: [
       'All listed VND prices include therapist tips, herbal welcome tea, and cold-pressed coconut oil — zero hard-selling.',
-      'Open daily 09:00 AM – 02:00 AM (last booking slot 01:00 AM) for late-night flight recovery near My Khe Beach.',
+      'Open daily 9:00 AM – 2:00 AM (last booking slot 01:30 AM GMT+7) for late-night flight recovery near My Khe Beach.',
+      'Free reschedule or cancel up to 2 hours before arrival.',
       'Enclosed private suites are reserved for both solo guests and couples.',
     ],
     thankYouNote:
-      'Thank you for choosing Rosie Wellness Spa Da Nang! Show your HVS booking code at reception — warm ginger tea & your private room will be ready.',
+      'Thank you for choosing Rosie Wellness Spa Da Nang! Your request is received with code HVS — our front desk will confirm room & therapist availability shortly via your chosen channel.',
     i18n: {
       vi: {
         therapistAssignmentRule:
@@ -78,11 +79,12 @@ export function getRosieBookingRules(): BrandBookingRules {
           'Vui lòng thông báo trước cho kỹ thuật viên nếu bạn đang mang thai, dị ứng, có chấn thương gần đây hoặc vùng nhạy cảm.',
         customRules: [
           'Tất cả giá niêm yết (VNĐ) đã bao gồm tiền tip, trà thảo mộc chào đón và dầu dừa ép lạnh — không chèo kéo.',
-          'Mở cửa hàng ngày 09:00 – 02:00 sáng (nhận lịch cuối lúc 01:00) phục vụ khách bay đêm gần biển Mỹ Khê.',
+          'Mở cửa hàng ngày 09:00 – 02:00 sáng (khung giờ cuối lúc 01:30 sáng) phục vụ khách bay đêm gần biển Mỹ Khê.',
+          'Đổi lịch hoặc hủy miễn phí trước giờ hẹn ít nhất 2 giờ.',
           'Phòng riêng kín đáo dành cho cả khách đi một mình và cặp đôi.',
         ],
         thankYouNote:
-          'Cảm ơn bạn đã chọn Rosie Wellness Spa Đà Nẵng! Vui lòng xuất trình mã đặt lịch HVS tại quầy lễ tân — trà gừng ấm và phòng riêng luôn sẵn sàng đón bạn.',
+          'Cảm ơn bạn đã chọn Rosie Wellness Spa Đà Nẵng! Yêu cầu của bạn đã được tiếp nhận — lễ tân sẽ sớm xác nhận phòng và kỹ thuật viên qua kênh bạn đã chọn.',
       },
       ko: {
         therapistAssignmentRule:
@@ -91,11 +93,12 @@ export function getRosieBookingRules(): BrandBookingRules {
           '임신 중이시거나 알레르기, 최근 부상, 민감한 부위가 있으신 경우 시술 전 테라피스트에게 꼭 말씀해 주세요.',
         customRules: [
           '표시된 모든 VND 요금에는 테라피스트 팁, 허브 웰컴 티, 냉압착 코코넛 오일이 포함되어 있으며 추가 강매가 전혀 없습니다.',
-          '미케 비치 인근에서 매일 오전 09:00 ~ 새벽 02:00(마지막 예약 01:00)까지 심야 항공편 회복 케어를 운영합니다.',
+          '미케 비치 인근에서 매일 오전 9:00 ~ 새벽 2:00(마지막 예약 01:30)까지 심야 항공편 회복 케어를 운영합니다.',
+          '방문 2시간 전까지 무료 일정 변경 및 취소가 가능합니다.',
           '1인 고객과 커플 모두를 위한 독립 프라이빗 룸을 제공합니다.',
         ],
         thankYouNote:
-          '다낭 로지 웰니스 스파를 선택해 주셔서 감사합니다! 리셉션에서 HVS 예약 코드를 보여 주시면 따뜻한 생강차와 프라이빗 룸으로 안내해 드립니다.',
+          '다낭 로지 웰니스 스파를 선택해 주셔서 감사합니다! 예약 요청이 접수되었으며, 룸 및 테라피스트 확인 후 선택하신 채널로 곧 안내해 드립니다.',
       },
       ja: {
         therapistAssignmentRule:
@@ -104,11 +107,12 @@ export function getRosieBookingRules(): BrandBookingRules {
           '妊娠中の方、アレルギー、最近のケガ、または圧を控えたい部位がある場合は、施術前に必ずセラピストへお知らせください。',
         customRules: [
           '表示のVND料金にはチップ、ウェルカムハーブティー、コールドプレスココナッツオイルがすべて含まれており、強引な勧誘は一切ありません。',
-          'ミーケービーチ近くにて毎日09:00〜深夜02:00（最終受付01:00）まで、深夜便到着後のリフレッシュにも対応しております。',
+          'ミーケービーチ近くにて毎日9:00〜翌2:00（最終受付枠01:30）まで、深夜便到着後のリフレッシュにも対応しております。',
+          'ご来店2時間前まで無料で変更・キャンセルが可能です。',
           'お一人様・カップル様ともに完全個室のプライベート空間をご用意しております。',
         ],
         thankYouNote:
-          'ダナン・ロージーウェルネススパをご予約いただきありがとうございます。受付にてHVS予約コードをご提示ください。温かいジンジャーティーと個室をご用意してお待ちしております。',
+          'ダナン・ロージーウェルネススパへご予約いただきありがとうございます。リクエストを受け付けました。空き状況を確認のうえ、ご希望の連絡方法にてご案内いたします。',
       },
     },
   };
@@ -307,7 +311,7 @@ export function formatBookingRulesCopy(
     rules.depositPolicyMode === 'deposit_required'
       ? 'Deposit Notice: Our concierge will reach out via your chosen WhatsApp or phone channel to confirm your reservation deposit.'
       : `Group Booking Notice (${n}+ guests): Because your party is ${n} or more guests, our team will contact you via WhatsApp or Phone to confirm private suite allocation & group deposit details.`;
-  const cancellationDetail = `Free cancellation or rescheduling up to ${cancelHrs} hours before your scheduled arrival via WhatsApp or phone.`;
+  const cancellationDetail = `Free reschedule or cancel up to ${cancelHrs} hours before arrival.`;
   const lateArrivalDetail = `We hold your reserved slot for ${graceMins} minutes past arrival time. Unnotified no-shows may be logged within ${noShowHrs} hours.`;
 
   return {

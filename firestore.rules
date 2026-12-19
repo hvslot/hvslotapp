@@ -279,7 +279,7 @@ service cloud.firestore {
         && data.category is string && data.category.size() <= 60
         && (!('pageType' in data) || data.pageType in ['booking', 'service', 'preorder', 'hybrid'])
         && (!('templateId' in data) || data.templateId in [
-          'default', 'rosiewellnessspa', 'henryvoselects',
+          'default', 'rosiewellnessspa', 'henryvoselection', 'henryvoselects',
           'spa-default', 'preorder-default', 'spa-wellness', 'product-preorder'
         ])
         && (!('status' in data) || data.status in ['active', 'pending_setup'])

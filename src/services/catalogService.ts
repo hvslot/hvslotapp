@@ -1,5 +1,10 @@
 import { sanitizeBrandSlug } from '../utils/resolveBrand';
 import { getDefaultBookingRules, getRosieBookingRules } from '../utils/i18nData';
+import {
+  buildRosieTop10Faqs,
+  ROSIE_BEAUTY_ADDON_SERVICES,
+  ROSIE_OFFICIAL_CONTACT,
+} from '../templates/rosiewellnessspa/rosieData';
 import rosieHeroImg from '../assets/images/rosie_spa_hero_1797164821647.jpg';
 import rosieHeadSpaImg from '../assets/images/rosie_head_spa_1797164822005.jpg';
 import henryCoffeeImg from '../assets/images/henry_coffee_bag_1797164820947.jpg';
@@ -31,6 +36,7 @@ export function getBrandModeCapabilities(
 ): BrandModeCapabilities {
   const isPreorderBrand =
     brandDoc?.pageType === 'preorder' ||
+    brandDoc?.templateId === 'henryvoselection' ||
     brandDoc?.templateId === 'henryvoselects' ||
     brandDoc?.templateId === 'preorder-default' ||
     brandDoc?.templateId === 'product-preorder' ||
@@ -105,8 +111,11 @@ export const HENRY_COFFEE_IMAGE = henryCoffeeImg;
 export const HENRY_RIBEYE_IMAGE = henryRibeyeImg;
 export const HENRY_PANTRY_IMAGE = henryPantryImg;
 
+const ROSIE_RULES_SEED = getRosieBookingRules();
+
 export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
   brandSlug: 'rosiewellnessspa',
+  ownerEmail: ROSIE_OFFICIAL_CONTACT.email,
   businessName: 'Rosie Wellness Spa',
   category: 'Spa & Wellness',
   pageType: 'booking',
@@ -115,7 +124,13 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
   subdomainStatus: 'active',
   enabledModes: ['booking', 'inquiry'],
   themeTokens: { ...HVSLOT_THEME_TOKENS },
-  bookingRules: getRosieBookingRules(),
+  bookingRules: ROSIE_RULES_SEED,
+  notificationSettings: {
+    soundEnabled: true,
+    desktopEnabled: true,
+    webhookEmail: ROSIE_OFFICIAL_CONTACT.email,
+    notifyEmails: [ROSIE_OFFICIAL_CONTACT.email],
+  },
   schedulingConfig: {
     timezone: 'Asia/Ho_Chi_Minh',
     weeklyHours: {
@@ -129,7 +144,7 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
     },
     closedDates: [],
     slotIntervalMinutes: 30,
-    lastBookingBufferMinutes: 60,
+    lastBookingBufferMinutes: 30,
     serviceMinLeadMinutes: 30,
     preorderLeadTimes: {
       pickupMinHours: 2,
@@ -143,45 +158,86 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
   },
   businessInfo: {
     tagline:
-      'Coastal recovery & botanical bodywork steps from My Khe Beach — enclosed private rooms until 02:00 AM.',
-    location: '01 An Thuong 4 Street, Ngu Hanh Son, Da Nang',
+      'Coastal recovery & botanical bodywork 3–5 min walk from My Khe Beach — enclosed private rooms open daily 9:00 AM – 2:00 AM.',
+    tagline_vi:
+      'Chăm sóc phục hồi & trị liệu thảo mộc cách biển Mỹ Khê 3–5 phút đi bộ — phòng riêng kín đáo mở cửa 9:00 sáng – 2:00 sáng.',
+    location: ROSIE_OFFICIAL_CONTACT.addressEn,
     city: 'Da Nang',
-    districtOrArea: 'Steps from My Khe Beach · An Thuong Quarter',
-    hours: '09:00 AM – 02:00 AM Daily',
-    highlightBadge: 'Late-Night Flight Recovery Open Until 02:00 AM',
-    whatsapp: '+84 826 66 22 33',
-    zalo: '+84 826 66 22 33',
-    phone: '+84 826 66 22 33',
-    email: 'hello@rosiewellnessspa.com',
+    neighborhoodArea: 'My An Ward, Ngu Hanh Son District',
+    country: 'VN',
+    districtOrArea: ROSIE_OFFICIAL_CONTACT.walkHintEn,
+    hours: ROSIE_OFFICIAL_CONTACT.hoursEn,
+    hours_vi: ROSIE_OFFICIAL_CONTACT.hoursVi,
+    highlightBadge: 'Open Daily 9:00 AM – 2:00 AM · Late-Night Flight Recovery',
+    whatsapp: ROSIE_OFFICIAL_CONTACT.phoneDisplay,
+    zalo: ROSIE_OFFICIAL_CONTACT.phoneDisplay,
+    kakaoId: ROSIE_OFFICIAL_CONTACT.kakaoId,
+    lineId: ROSIE_OFFICIAL_CONTACT.lineId,
+    phone: ROSIE_OFFICIAL_CONTACT.phoneDisplay,
+    email: ROSIE_OFFICIAL_CONTACT.email,
+    website: ROSIE_OFFICIAL_CONTACT.liveUrl,
+    googleMapsUrl: ROSIE_OFFICIAL_CONTACT.googleMapsUrl,
+    googleRating: ROSIE_OFFICIAL_CONTACT.defaultRating,
+    googleReviewCount: ROSIE_OFFICIAL_CONTACT.defaultReviewCount,
+    schemaType: 'DaySpa',
+    priceRange: '150,000₫ – 1,590,000₫',
+    sameAs: [ROSIE_OFFICIAL_CONTACT.googleMapsUrl],
     seoTitle: 'Rosie Wellness Spa Da Nang — Late-Night Massage & Herbal Head Spa | HVSlot',
     seoDescription:
-      'Book private wellness massages, herbal head spa, and late-night flight recovery at Rosie Wellness Spa, 01 An Thuong 4, Da Nang. Zero deposit for groups under 5; tips included.',
+      'Book private wellness massages, herbal head spa, and late-night flight recovery at Rosie Wellness Spa, 01 An Thuong 4 Street, Da Nang. Open daily 9:00 AM – 2:00 AM; zero deposit under 5 guests.',
     keywords:
-      'Rosie Wellness Spa, Da Nang massage, My Khe Beach spa, herbal head spa Da Nang, late night spa Da Nang, zero deposit massage',
+      'Rosie Wellness Spa, Da Nang massage, My Khe Beach spa, 01 An Thuong 4 Da Nang, herbal head spa Da Nang, late night spa Da Nang, zero deposit massage',
     trustPillars: [
-      'Enclosed Private Rooms',
-      'Cold-Pressed Coconut Oil & Natural Scrubs',
-      'Tips Included (Zero Hard-Selling)',
       'Zero Deposit for Groups Under 5',
+      'Enclosed Private Rooms (Solo & Couples)',
+      'Tips, Herbal Tea & Coconut Oil Included',
+      'Free Reschedule or Cancel Up to 2h Before',
     ],
-    faqs: [
-      {
-        q: 'Do you accept late-night walk-ins or post-flight bookings?',
-        a: 'Yes! We are open daily from 09:00 AM until 02:00 AM (last booking slot 01:00 AM) specifically for late-night flight recovery near My Khe Beach.',
+    faqs: buildRosieTop10Faqs(ROSIE_RULES_SEED, 'en'),
+    faqs_i18n: {
+      en: buildRosieTop10Faqs(ROSIE_RULES_SEED, 'en'),
+      vi: buildRosieTop10Faqs(ROSIE_RULES_SEED, 'vi'),
+      ko: buildRosieTop10Faqs(ROSIE_RULES_SEED, 'ko'),
+      ja: buildRosieTop10Faqs(ROSIE_RULES_SEED, 'ja'),
+    },
+    i18n: {
+      vi: {
+        tagline:
+          'Chăm sóc phục hồi & trị liệu thảo mộc cách biển Mỹ Khê 3–5 phút đi bộ — phòng riêng kín đáo mở cửa hàng ngày 09:00 – 02:00 sáng.',
+        hours: ROSIE_OFFICIAL_CONTACT.hoursVi,
+        highlightBadge: 'Mở cửa hàng ngày 09:00 – 02:00 sáng · Phục hồi sau chuyến bay đêm',
+        trustPillars: [
+          '0₫ Đặt cọc cho nhóm dưới 5 khách',
+          'Phòng riêng kín đáo (Khách lẻ & Cặp đôi)',
+          'Giá đã gồm Tip, Trà thảo mộc & Dầu dừa',
+          'Đổi/hủy miễn phí trước giờ hẹn 2 giờ',
+        ],
       },
-      {
-        q: 'Is any upfront deposit or credit card required?',
-        a: 'Zero upfront deposit is required for individuals and groups under 5 guests. Pay directly at the spa after your treatment.',
+      ko: {
+        tagline:
+          '미케 비치에서 도보 3~5분 거리의 프라이빗 웰니스 스파 — 매일 오전 9:00 ~ 새벽 2:00 운영.',
+        hours: ROSIE_OFFICIAL_CONTACT.hoursKo,
+        highlightBadge: '매일 오전 9:00 – 새벽 2:00 · 심야 항공편 회복 케어',
+        trustPillars: [
+          '5인 미만 보증금 0₫ (현장 결제)',
+          '1인 및 커플용 독립 프라이빗 룸',
+          '팁·허브티·코코넛 오일 포함 (추가 강매 없음)',
+          '방문 2시간 전까지 무료 변경 및 취소',
+        ],
       },
-      {
-        q: 'Are therapist tips or hidden charges added at checkout?',
-        a: 'Never. All listed VND prices already include tips, herbal welcome tea, and cold-pressed coconut oil with zero hard-selling.',
+      ja: {
+        tagline:
+          'ミーケービーチから徒歩3〜5分の完全個室ウェルネススパ — 毎日9:00〜翌2:00まで営業。',
+        hours: ROSIE_OFFICIAL_CONTACT.hoursJa,
+        highlightBadge: '毎日 9:00 – 翌 2:00 営業・深夜便到着後のリフレッシュに最適',
+        trustPillars: [
+          '5名様未満はデポジット不要（現地払い）',
+          'お一人様・カップル対応の完全個室',
+          'チップ・ハーブティー・ココナッツオイル込み',
+          'ご来店2時間前まで変更・キャンセル無料',
+        ],
       },
-      {
-        q: 'Do you offer enclosed private rooms for couples or solo guests?',
-        a: 'Yes, all treatments take place in quiet, enclosed private rooms with gentle lighting and customizable room temperature.',
-      },
-    ],
+    },
   },
   services: [
     // 1. Signature Spa Packages
@@ -205,9 +261,15 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
       id: 'rosie-pampering-pkg',
       refCode: 'RWS-S02',
       category: 'Signature Spa Packages',
-      name: 'Pampering Package (150 min)',
-      description: 'Option 1: Head Spa & Facial 75 min + Body 75 min. Option 2: Natural Body Scrub 50 min + Body 100 min.',
-      highlights: ['Two customizable 150-min rituals', 'Cold-pressed coconut oil & herbal steam', 'Zero deposit for groups under 5'],
+      name: 'Pampering Package (150 min — Option 1 or Option 2)',
+      subtitle: 'Choose Option 1 (Head Spa & Facial + Body) or Option 2 (Body Scrub + Body) — both 150 mins | 990,000 VND',
+      description:
+        'Two distinct 150-minute rituals at 990,000 VND each. Option 1: Head Spa & Facial (75 min) + Body Massage (75 min). Option 2: Natural Body Scrub (50 min) + Body Massage (100 min).',
+      highlights: [
+        'Option 1 (150m · 990k): Head Spa & Facial 75m + Body Massage 75m',
+        'Option 2 (150m · 990k): Natural Body Scrub 50m + Body Massage 100m',
+        'Private suite · Cold-pressed coconut oil & tips included',
+      ],
       durationMins: 150,
       priceVnd: 990000,
       badge: 'Most Popular',
@@ -215,8 +277,16 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
       imageUrl: ROSIE_HEAD_SPA_IMAGE,
       featured: true,
       variants: [
-        { label: '150 min (Option 1)', durationMins: 150, priceVnd: 990000 },
-        { label: '150 min (Option 2)', durationMins: 150, priceVnd: 990000 },
+        {
+          label: 'Option 1: Head Spa & Facial 75m + Body 75m (150 min)',
+          durationMins: 150,
+          priceVnd: 990000,
+        },
+        {
+          label: 'Option 2: Natural Body Scrub 50m + Body 100m (150 min)',
+          durationMins: 150,
+          priceVnd: 990000,
+        },
       ],
       isActive: true,
     },
@@ -409,6 +479,7 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
       ],
       isActive: true,
     },
+    ...ROSIE_BEAUTY_ADDON_SERVICES,
   ],
   products: [],
   media: {
@@ -416,14 +487,15 @@ export const ROSIE_SEED_BRAND_DOC: BrandDocument = {
     galleryUrls: [ROSIE_HERO_IMAGE, ROSIE_HEAD_SPA_IMAGE],
   },
   reviewMode: 'builtin',
-  googleMapsReviewUrl: 'https://search.google.com/local/writereview?placeid=HVSLOT_ROSIE',
+  googleMapsReviewUrl: ROSIE_OFFICIAL_CONTACT.googleMapsUrl,
 };
 
 export const HENRY_SEED_BRAND_DOC: BrandDocument = {
-  brandSlug: 'henryvoselects',
-  businessName: 'HenryVoSelects',
+  brandSlug: 'henryvoselection',
+  businessName: 'HenryVoSelection',
   category: 'Physical Goods / Pre-Order',
-  templateId: 'henryvoselects',
+  pageType: 'preorder',
+  templateId: 'henryvoselection',
   status: 'active',
   subdomainStatus: 'active',
   enabledModes: ['preorder', 'inquiry'],
@@ -442,11 +514,11 @@ export const HENRY_SEED_BRAND_DOC: BrandDocument = {
     email: 'sales@henryvoselects.com',
     website: 'https://henryvoselects.com',
     contactPageUrl: 'https://henryvoselects.com/contact',
-    seoTitle: 'HenryVoSelects — Pre-Order Curated Coffee, Cold-Chain Cuts & Pantry | HVSlot',
+    seoTitle: 'HenryVoSelection — Pre-Order Curated Coffee, Cold-Chain Cuts & Pantry | HVSlot',
     seoDescription:
-      'Pre-order curated specialty coffee, cold-chain cuts, and artisanal pantry boxes personally verified by HenryVoSelects. Vietnam COD pickup or direct cross-border inquiry.',
+      'Pre-order curated specialty coffee, cold-chain cuts, and artisanal pantry boxes personally verified by HenryVoSelection. Vietnam COD pickup or direct cross-border inquiry.',
     keywords:
-      'HenryVoSelects, Da Lat Arabica coffee, Vietnam COD pre-order, cold-chain ribeye HCMC, curated gift box Vietnam',
+      'HenryVoSelection, Da Lat Arabica coffee, Vietnam COD pre-order, cold-chain ribeye HCMC, curated gift box Vietnam',
     trustPillars: [
       'Personally Verified by Henry Vo',
       'Direct Partner Shop Allocation',
@@ -470,8 +542,8 @@ export const HENRY_SEED_BRAND_DOC: BrandDocument = {
         a: 'Yes! Switch to the "Product / Global Inquiry" tab or contact +84 899 945 679 / sales@henryvoselects.com (or henryvoselects.com/contact) with the Product Ref Code (e.g., HVS-P01) for international freight quotes.',
       },
       {
-        q: 'Does HenryVoSelects offer in-person spa or table service bookings?',
-        a: 'No — HenryVoSelects specializes strictly in curated physical goods pre-orders and partner-sourced merchandise.',
+        q: 'Does HenryVoSelection offer in-person spa or table service bookings?',
+        a: 'No — HenryVoSelection specializes strictly in curated physical goods pre-orders and partner-sourced merchandise.',
       },
     ],
   },
@@ -524,7 +596,7 @@ export const HENRY_SEED_BRAND_DOC: BrandDocument = {
       id: 'hvs-pantry-box',
       refCode: 'HVS-P03',
       category: 'Curated Gift & Pantry Boxes',
-      partnerOrigin: 'HenryVoSelects Artisan Collective · HCMC',
+      partnerOrigin: 'HenryVoSelection Artisan Collective · HCMC',
       name: 'Artisanal Pastry & Pantry Box',
       description:
         'Morning-baked flaky croissants, nut financiers, and seasonal preserves curated in a ribbon presentation box.',
@@ -552,7 +624,7 @@ export const HENRY_SEED_BRAND_DOC: BrandDocument = {
 
 export const SEED_BRAND_DOCUMENTS: Record<string, BrandDocument> = {
   rosiewellnessspa: ROSIE_SEED_BRAND_DOC,
-  henryvoselects: HENRY_SEED_BRAND_DOC,
+  henryvoselection: HENRY_SEED_BRAND_DOC,
 };
 
 export const SEED_UPDATES: BrandUpdatePost[] = [
@@ -594,7 +666,7 @@ export const SEED_UPDATES: BrandUpdatePost[] = [
   },
   {
     id: 'henry_december_roast',
-    brandSlug: 'henryvoselects',
+    brandSlug: 'henryvoselection',
     title: 'December Cau Dat Arabica Roast Allocation Open (Ref: HVS-P01)',
     summary:
       'Fresh Tuesday & Friday highland roast batches ready for Vietnam COD or direct cross-border quote.',
@@ -612,7 +684,7 @@ export const SEED_UPDATES: BrandUpdatePost[] = [
   },
   {
     id: 'henry_cross_border_guide',
-    brandSlug: 'henryvoselects',
+    brandSlug: 'henryvoselection',
     title: 'Cross-Border Curated Sourcing & Corporate Gift Boxes',
     summary:
       'Ordering outside Vietnam or requesting custom multi-item partner shipments? Submit an inquiry directly with Henry.',

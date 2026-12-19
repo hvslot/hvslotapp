@@ -141,7 +141,7 @@ export function resolveEffectiveBrandDocument(
   brandSlug: string,
   signedInBusiness?: BusinessProfile | null
 ): BrandDocument {
-  const cleanSlug = sanitizeBrandSlug(brandSlug, true) || 'henryvoselects';
+  const cleanSlug = sanitizeBrandSlug(brandSlug, true) || 'henryvoselection';
   const storedDoc = hvDb.brandDocuments?.[cleanSlug];
   const biz =
     (signedInBusiness && signedInBusiness.brand === cleanSlug ? signedInBusiness : null) ||

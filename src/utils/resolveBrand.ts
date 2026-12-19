@@ -121,7 +121,7 @@ export interface ResolvedBrandRoute {
  * Single source of truth for resolving host + path across:
  * 1) Independent Personal Verdict Site: https://henryvoselects.com (bare apex only)
  *    (or ?previewHost=henryvoselects.com) -> mode: 'verdict-site'
- * 2) Public Brand Storefronts: https://[brand].hvslot.com (including henryvoselects.hvslot.com)
+ * 2) Public Brand Storefronts: https://[brand].hvslot.com (including henryvoselection.hvslot.com)
  *    or mapped custom domains (or ?previewHost=[brand].hvslot.com / ?brand=[brand])
  *    including QR review/details links: https://[brand].hvslot.com/reviews/hvs-xxxxxx
  * 3) Primary Admin Console: https://app.hvslot.com/admin (or ?previewHost=app.hvslot.com&previewPath=/admin)
@@ -149,7 +149,7 @@ export function resolveBrand(searchOverride?: string): ResolvedBrandRoute {
   const effectivePath = previewHost || previewPath ? previewPath || '/' : window.location.pathname;
   const reviewRefCode = extractReviewRefCodeFromPath(effectivePath);
 
-  // 0. Bare-apex personal verdict site: henryvoselects.com (distinct from henryvoselects.hvslot.com)
+  // 0. Bare-apex personal verdict site: henryvoselects.com (distinct from henryvoselection.hvslot.com)
   if (effectiveHost === VERDICT_SITE_HOST) {
     return {
       brandSlug: null,

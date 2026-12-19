@@ -16,18 +16,22 @@ export const RootRouter: React.FC = () => {
     return () => window.removeEventListener('popstate', sync);
   }, []);
 
-  const switchPreviewView = (target: 'home' | 'app' | 'verdict') => {
+  const switchPreviewView = (target: 'home' | 'app' | 'admin' | 'verdict') => {
     if (typeof window === 'undefined' || !resolved.isPreviewHost) return;
-    const params = new URLSearchParams();
+    let nextPath = '/';
+    let nextSearch = '';
     if (target === 'verdict') {
-      params.set('previewHost', VERDICT_SITE_HOST);
+      nextSearch = `?previewHost=${encodeURIComponent(VERDICT_SITE_HOST)}`;
+    } else if (target === 'admin') {
+      nextPath = '/admin';
+      nextSearch = '?view=app';
     } else {
-      params.set('view', target);
+      nextSearch = `?view=${target}`;
     }
-    const nextPath = '/';
-    const nextUrl = `${nextPath}?${params.toString()}`;
+    const nextUrl = `${nextPath}${nextSearch}`;
     window.history.pushState({}, '', nextUrl);
-    setResolved(resolveView(window.location.hostname, `?${params.toString()}`, nextPath));
+    setResolved(resolveView(window.location.hostname, nextSearch, nextPath));
+    window.dispatchEvent(new PopStateEvent('popstate'));
     window.scrollTo({ top: 0 });
   };
 
@@ -60,18 +64,32 @@ export const RootRouter: React.FC = () => {
                 : 'text-cream/80 hover:text-white'
             }`}
           >
-            Home (?view=home)
+            Home
           </button>
           <button
             type="button"
             onClick={() => switchPreviewView('app')}
             className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
-              resolved.view === 'app' || resolved.view === 'storefront'
+              (resolved.view === 'app' || resolved.view === 'storefront') &&
+              (typeof window === 'undefined' || !window.location.pathname.startsWith('/admin'))
                 ? 'bg-sunburst text-espresso-dark font-semibold'
                 : 'text-cream/80 hover:text-white'
             }`}
           >
-            App (?view=app)
+            App
+          </button>
+          <button
+            type="button"
+            onClick={() => switchPreviewView('admin')}
+            className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+              resolved.view === 'app' &&
+              typeof window !== 'undefined' &&
+              window.location.pathname.startsWith('/admin')
+                ? 'bg-sunburst text-espresso-dark font-semibold'
+                : 'text-cream/80 hover:text-white'
+            }`}
+          >
+            Admin
           </button>
           <button
             type="button"
@@ -82,7 +100,7 @@ export const RootRouter: React.FC = () => {
                 : 'text-cream/80 hover:text-white'
             }`}
           >
-            Verdicts (henryvoselects.com)
+            Verdicts
           </button>
         </div>
       )}

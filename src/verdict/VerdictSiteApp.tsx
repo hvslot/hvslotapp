@@ -1,20 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
-  Check,
   CheckCircle2,
   Clock,
   ExternalLink,
   Globe,
   Info,
+  Lightbulb,
   Mail,
   MapPin,
   Menu,
   MessageCircle,
-  Minus,
   Search,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import type {
@@ -22,6 +23,7 @@ import type {
   VerdictCategory,
   VerdictDisclosureType,
   VerdictLanguage,
+  VerdictLocalPriceCheck,
   VerdictPost,
 } from '../types/hvslot';
 import {
@@ -46,6 +48,11 @@ interface VerdictSiteAppProps {
   isPreviewHost: boolean;
 }
 
+const AUTHOR_BIO_EN =
+  'Henry Vo — Independent Local Sales Agent in Vietnam (Area strength: Da Nang & Central Vietnam)';
+const AUTHOR_BIO_VI =
+  'Henry Vo — Đại lý bán hàng độc lập tại Việt Nam (Thế mạnh khu vực: Đà Nẵng & Miền Trung)';
+
 const CATEGORY_META: Record<
   VerdictCategory,
   { en: string; vi: string; shortEn: string; shortVi: string }
@@ -56,17 +63,11 @@ const CATEGORY_META: Record<
     shortEn: 'Physical',
     shortVi: 'Sản phẩm',
   },
-  service: {
-    en: 'Local Service',
-    vi: 'Dịch vụ thực tế',
-    shortEn: 'Service',
-    shortVi: 'Dịch vụ',
-  },
   digital: {
-    en: 'Digital Tool',
-    vi: 'Công cụ số',
+    en: 'Digital Product',
+    vi: 'Sản phẩm số',
     shortEn: 'Digital',
-    shortVi: 'Công cụ số',
+    shortVi: 'Sản phẩm số',
   },
   lease: {
     en: 'Commercial Lease',
@@ -79,6 +80,18 @@ const CATEGORY_META: Record<
     vi: 'BĐS thương mại',
     shortEn: 'Property',
     shortVi: 'BĐS thương mại',
+  },
+  general: {
+    en: 'General Blog / Local Guide',
+    vi: 'Blog & Cẩm nang địa phương',
+    shortEn: 'Local Guide',
+    shortVi: 'Cẩm nang',
+  },
+  service: {
+    en: 'Local Service',
+    vi: 'Dịch vụ thực tế',
+    shortEn: 'Service',
+    shortVi: 'Dịch vụ',
   },
 };
 
@@ -100,6 +113,32 @@ const BADGE_STYLE: Record<
     en: 'Skip It',
     vi: 'Nên bỏ qua',
     className: 'border-[#E5C6C1] bg-[#FAF0EE] text-[#843528]',
+  },
+};
+
+const LOCAL_PRICE_CHECK_STYLE: Record<
+  VerdictLocalPriceCheck,
+  { en: string; vi: string; className: string }
+> = {
+  'Good Deal for Da Nang': {
+    en: 'Good Deal for Da Nang',
+    vi: 'Giá tốt tại Đà Nẵng',
+    className: 'border-[#C6DACB] bg-[#F3F8F4] text-[#225130]',
+  },
+  Fair: {
+    en: 'Fair Price',
+    vi: 'Giá hợp lý',
+    className: 'border-[#E2CFA3] bg-[#FBF6EA] text-[#6B4E1B]',
+  },
+  'Slightly High': {
+    en: 'Slightly High',
+    vi: 'Hơi cao',
+    className: 'border-[#E5C6C1] bg-[#FCF2F0] text-[#843528]',
+  },
+  'Not Applicable': {
+    en: 'Not Applicable',
+    vi: 'Không áp dụng',
+    className: 'border-[#DED9D0] bg-[#F7F5F1] text-[#6E737B]',
   },
 };
 
@@ -330,8 +369,8 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
           ? 'Henry Vo Selects — Đánh Giá Cá Nhân Độc Lập bởi Henry Vo'
           : 'Henry Vo Selects — Personal Verdicts by Henry Vo',
         description: viRoute
-          ? 'Các bài đánh giá độc lập do chính Henry Vo (Đà Nẵng, Việt Nam) tự sử dụng, kiểm chứng và viết lại — đọc miễn phí, không áp lực bán hàng.'
-          : 'Single-author personal verdicts by Henry Vo (Da Nang, Vietnam) on products, services, and spaces personally used, tested, or inspected. Free to read, zero sales pressure.',
+          ? 'Các bài đánh giá độc lập do chính Henry Vo — Đại lý bán hàng độc lập tại Việt Nam (Đà Nẵng & Miền Trung) tự sử dụng, kiểm chứng và viết lại. Đọc miễn phí, không tường phí, không tài trợ.'
+          : 'Single-author personal verdicts by Henry Vo — Independent Local Sales Agent in Vietnam (Area strength: Da Nang & Central Vietnam). Free to read, no paywalls, unsponsored.',
         pageKind: 'hub',
       },
       about: {
@@ -339,25 +378,25 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
           ? 'Về Henry Vo & Nguyên Tắc Đánh Giá — Henry Vo Selects'
           : 'About Henry Vo & Editorial Rules — Henry Vo Selects',
         description: viRoute
-          ? 'Henry Vo — Đà Nẵng, Việt Nam. Cách tôi trải nghiệm thực tế và công khai minh bạch mọi liên kết.'
-          : 'Henry Vo — Da Nang, Vietnam. How every verdict is tested firsthand and disclosed transparently.',
+          ? `${AUTHOR_BIO_VI}. Cách tôi trải nghiệm thực tế và công khai minh bạch mọi liên kết.`
+          : `${AUTHOR_BIO_EN}. How every verdict is verified firsthand and disclosed transparently.`,
         pageKind: 'about',
       },
       blog_index: {
         title: viRoute
-          ? 'Lưu Trữ Các Số Đánh Giá — Henry Vo Selects'
-          : 'Verdict Issues Archive — Henry Vo Selects',
+          ? 'Lưu Trữ Tất Cả Bài Đánh Giá — Henry Vo Selects'
+          : 'All Verdicts Archive — Henry Vo Selects',
         description: viRoute
-          ? 'Toàn bộ các số đánh giá theo trình tự thời gian với kết luận ngắn gọn, thông số thực tế và ưu/nhược điểm rõ ràng.'
-          : 'Complete archive of personal verdict issues with summary cards, facts & specs, and honest trade-offs.',
+          ? 'Toàn bộ các bài đánh giá cá nhân theo trình tự thời gian với kết luận nhanh, bảng sự thật và kinh nghiệm thực tế.'
+          : 'Complete archive of personal verdicts with decision cards, cold facts, lived experience, and practical playbooks.',
         pageKind: 'collection',
       },
       product: {
         title: viRoute
-          ? 'Đánh Giá Sản Phẩm & Công Cụ Số — Henry Vo Selects'
-          : 'Product & Digital Verdicts — Henry Vo Selects',
+          ? 'Đánh Giá Sản Phẩm Vật Lý & Sản Phẩm Số — Henry Vo Selects'
+          : 'Physical & Digital Product Verdicts — Henry Vo Selects',
         description: viRoute
-          ? 'Các sản phẩm vật lý và công cụ số do Henry Vo trực tiếp dùng thử.'
+          ? 'Các sản phẩm vật lý và sản phẩm số do Henry Vo trực tiếp dùng thử.'
           : 'Physical and digital products personally used and tested by Henry Vo.',
         pageKind: 'collection',
       },
@@ -431,7 +470,8 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
         p.title.toLowerCase().includes(q) ||
         p.itemName.toLowerCase().includes(q) ||
         p.verdictHeadline.toLowerCase().includes(q) ||
-        p.summary.toLowerCase().includes(q) ||
+        (p.summary || '').toLowerCase().includes(q) ||
+        (p.checkedPill || '').toLowerCase().includes(q) ||
         (p.refCode || '').toLowerCase().includes(q)
     );
   }, [postsForLanguage, route.page, categoryFilter, searchTerm]);
@@ -458,7 +498,7 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
     const prefix = isVi ? '/vi' : '';
     return [
       {
-        label: isVi ? 'Các số' : 'Issues',
+        label: isVi ? 'Đánh giá' : 'Verdicts',
         path: `${prefix}/blog`,
         active: route.page === 'blog_index' || route.page === 'blog_post',
       },
@@ -532,17 +572,19 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
     return `mailto:henry@henryvoselects.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   }, [contactName, contactEmail, contactTopic, contactMessage]);
 
-  // Single-column newsletter issue card
-  const renderIssueEntry = (post: VerdictPost) => {
+  // Single-column verdict entry card (zero-repeat: badge + optional price check + checked pill + 1-line takeaway)
+  const renderVerdictEntry = (post: VerdictPost) => {
     const postPath = post.language === 'vi' ? `/vi/blog/${post.slug}` : `/blog/${post.slug}`;
-    const catLabel =
-      post.language === 'vi'
-        ? CATEGORY_META[post.category].vi
-        : CATEGORY_META[post.category].en;
+    const catMeta = CATEGORY_META[post.category] || CATEGORY_META.physical;
+    const catLabel = post.language === 'vi' ? catMeta.vi : catMeta.en;
     const dateLabel = formatEditorialDate(post.publishedAt, post.language);
     const readMins = estimateVerdictReadingTimeMins(post);
     const badge = post.verdictBadge || 'Worth It';
     const badgeMeta = BADGE_STYLE[badge] || BADGE_STYLE['Worth It'];
+    const priceMeta =
+      post.localPriceCheck && post.localPriceCheck !== 'Not Applicable'
+        ? LOCAL_PRICE_CHECK_STYLE[post.localPriceCheck]
+        : null;
 
     return (
       <article
@@ -566,11 +608,20 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
             </span>
           </div>
 
-          <span
-            className={`inline-flex items-center px-2.5 py-0.5 rounded border text-[11px] font-sans font-semibold ${badgeMeta.className}`}
-          >
-            {post.language === 'vi' ? badgeMeta.vi : badgeMeta.en}
-          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={`inline-flex items-center px-2.5 py-0.5 rounded border text-[11px] font-sans font-semibold ${badgeMeta.className}`}
+            >
+              {post.language === 'vi' ? badgeMeta.vi : badgeMeta.en}
+            </span>
+            {priceMeta && (
+              <span
+                className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-sans font-medium ${priceMeta.className}`}
+              >
+                {post.language === 'vi' ? priceMeta.vi : priceMeta.en}
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="mt-3 flex flex-col sm:flex-row gap-5 items-start">
@@ -585,12 +636,17 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
               </h2>
             </a>
 
+            {post.checkedPill && (
+              <div className="mt-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border border-[#DFD5C3] bg-white text-[11px] font-mono text-[#4A3525]">
+                  <ShieldCheck className="w-3 h-3 text-[#C89D44] shrink-0" />
+                  <span>{post.checkedPill}</span>
+                </span>
+              </div>
+            )}
+
             <p className="mt-2.5 text-[15px] font-medium text-[#4A3525] border-l-2 border-[#C89D44] pl-3.5 leading-relaxed">
               {post.verdictHeadline}
-            </p>
-
-            <p className="mt-2.5 text-sm text-[#6E737B] leading-relaxed line-clamp-3">
-              {post.summary}
             </p>
 
             <div className="mt-4 flex items-center justify-between gap-3">
@@ -600,7 +656,7 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                 onClick={(e) => handleLinkClick(e, postPath)}
                 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-[#4A3525] group-hover:text-[#9A7222] shrink-0"
               >
-                <span>{post.language === 'vi' ? 'Đọc bài' : 'Read verdict'}</span>
+                <span>{post.language === 'vi' ? 'Đọc đánh giá' : 'Read verdict'}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </a>
             </div>
@@ -713,16 +769,16 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
           route.page === 'commercial_lease' ||
           route.page === 'commercial_property') && (
           <div className="max-w-[800px] mx-auto px-4 sm:px-6 py-10 sm:py-14">
-            {/* Editorial Newsletter Masthead Intro */}
+            {/* Editorial Masthead Intro */}
             <header className="pb-8 border-b border-[#E6DFD3]">
               <p className="text-[11px] font-mono uppercase tracking-[0.2em] text-[#9A7222]">
                 {route.page === 'hub'
                   ? isVi
-                    ? 'Tạp chí đánh giá cá nhân · Miễn phí đọc'
-                    : 'Personal Verdicts · Free to Read · Zero Sales Pressure'
+                    ? 'Đọc miễn phí · Không tường phí · Không tài trợ'
+                    : 'Free to read · No paywalls · Unsponsored'
                   : route.page === 'product'
                     ? isVi
-                      ? 'Chuyên mục · Sản phẩm vật lý & Công cụ số'
+                      ? 'Chuyên mục · Sản phẩm vật lý & Sản phẩm số'
                       : 'Section · Physical & Digital Products'
                     : route.page === 'commercial_lease'
                       ? isVi
@@ -733,8 +789,8 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                           ? 'Chuyên mục · Bất động sản thương mại'
                           : 'Section · Commercial Property'
                         : isVi
-                          ? 'Lưu trữ · Tất cả các số'
-                          : 'Archive · All Verdict Issues'}
+                          ? 'Lưu trữ · Tất cả bài đánh giá'
+                          : 'Archive · All Verdicts'}
               </p>
 
               <h1 className="mt-3 font-serif text-3xl sm:text-[2.6rem] font-semibold tracking-tight text-[#2E1F14] leading-[1.16]">
@@ -744,34 +800,32 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                     : 'Honest verdicts on things I personally used, tested, or inspected.'
                   : route.page === 'product'
                     ? isVi
-                      ? 'Sản phẩm & Công cụ số'
-                      : 'Product & Digital Verdicts'
+                      ? 'Sản phẩm vật lý & Sản phẩm số'
+                      : 'Physical & Digital Product Verdicts'
                     : route.page === 'commercial_lease'
                       ? isVi
                         ? 'Ghi chép Thuê mặt bằng'
-                        : 'Commercial Lease Notes'
+                        : 'Commercial Lease Verdicts'
                       : route.page === 'commercial_property'
                         ? isVi
                           ? 'Đánh giá BĐS thương mại'
-                          : 'Commercial Property Notes'
+                          : 'Commercial Property Verdicts'
                         : isVi
-                          ? 'Toàn bộ các số đánh giá'
-                          : 'All Verdict Issues'}
+                          ? 'Toàn bộ bài đánh giá'
+                          : 'All Verdicts'}
               </h1>
 
               <p className="mt-4 text-[16px] text-[#5B544E] leading-[1.7]">
                 {isVi
-                  ? 'Viết độc lập bởi Henry Vo tại Đà Nẵng. Không tường phí, không bài quảng cáo trả tiền. Mỗi số trình bày gọn gàng: Kết luận nhanh, Bảng thông số, Ghi chép sử dụng và Điểm hay / Điểm chưa hay.'
-                  : 'Written solely by Henry Vo in Da Nang, Vietnam. No paywalls and no paid placements. Every issue follows the same calm format: a pinned verdict summary, compact facts & specs, firsthand usage notes, and honest trade-offs.'}
+                  ? 'Viết độc lập bởi Henry Vo. Không chấm điểm sao, không bài trả tiền, không áp lực bán hàng. Mỗi bài đánh giá theo cấu trúc 6 phần không lặp lại: Kết luận nhanh, Bảng sự thật, Góc nhìn thực địa và Lưu ý trước khi chi tiền.'
+                  : 'Written solely by Henry Vo. Zero star ratings, zero paid placements, and zero sales pressure. Every verdict follows a concise 6-block "One Fact, One Home" format: Decision Card, Cold Facts, Lived Experience, and Real Friction & Playbook.'}
               </p>
 
               {/* Author Byline Strip */}
               <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#6E737B]">
                 <span className="inline-flex items-center gap-1.5 font-medium text-[#4A3525]">
-                  <MapPin className="w-3.5 h-3.5 text-[#C89D44]" />
-                  <span>
-                    {isVi ? 'Henry Vo — Đà Nẵng, Việt Nam' : 'Henry Vo — Da Nang, Vietnam'}
-                  </span>
+                  <MapPin className="w-3.5 h-3.5 text-[#C89D44] shrink-0" />
+                  <span>{isVi ? AUTHOR_BIO_VI : AUTHOR_BIO_EN}</span>
                 </span>
                 <a
                   href={buildVerdictHref(isVi ? '/vi/about' : '/about', isPreviewHost)}
@@ -798,10 +852,11 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                     [
                       { id: 'all', label: isVi ? 'Tất cả' : 'All' },
                       { id: 'physical', label: isVi ? 'Sản phẩm' : 'Physical' },
-                      { id: 'service', label: isVi ? 'Dịch vụ' : 'Service' },
-                      { id: 'digital', label: isVi ? 'Công cụ số' : 'Digital' },
+                      { id: 'digital', label: isVi ? 'Sản phẩm số' : 'Digital' },
                       { id: 'lease', label: isVi ? 'Thuê MB' : 'Lease' },
                       { id: 'property', label: isVi ? 'BĐS TM' : 'Property' },
+                      { id: 'general', label: isVi ? 'Cẩm nang' : 'Local Guide' },
+                      { id: 'service', label: isVi ? 'Dịch vụ' : 'Service' },
                     ] as const
                   ).map((tab) => (
                     <button
@@ -825,7 +880,7 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                   className="text-xs font-medium text-[#6E737B] hover:text-[#2E1F14] inline-flex items-center gap-1"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>{isVi ? 'Xem tất cả các số' : 'All issues'}</span>
+                  <span>{isVi ? 'Xem tất cả bài đánh giá' : 'All verdicts'}</span>
                 </a>
               )}
 
@@ -835,13 +890,13 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                   type="search"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder={isVi ? 'Lọc theo tên hoặc mã...' : 'Filter issues...'}
+                  placeholder={isVi ? 'Lọc bài đánh giá...' : 'Filter verdicts...'}
                   className="w-full rounded-lg border border-[#DDD5C7] bg-white pl-8 pr-3 py-1.5 text-xs text-[#2E1F14] focus:border-[#C89D44] focus:outline-none"
                 />
               </div>
             </div>
 
-            {/* Single-Column Issue Feed */}
+            {/* Single-Column Verdicts Feed */}
             <section className="mt-4">
               {loadingPosts ? (
                 <div className="space-y-6 py-4">
@@ -856,8 +911,8 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                 <div className="my-8 rounded-xl border border-[#E6DFD3] bg-white p-10 text-center">
                   <p className="font-serif text-xl text-[#2E1F14]">
                     {isVi
-                      ? 'Chưa có số đánh giá nào trong mục này.'
-                      : 'No published issues in this section yet.'}
+                      ? 'Chưa có bài đánh giá nào trong mục này.'
+                      : 'No published verdicts in this section yet.'}
                   </p>
                   <p className="mt-2 text-sm text-[#6E737B]">
                     {isVi
@@ -866,13 +921,13 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                   </p>
                 </div>
               ) : (
-                <div>{filteredListPosts.map((post) => renderIssueEntry(post))}</div>
+                <div>{filteredListPosts.map((post) => renderVerdictEntry(post))}</div>
               )}
             </section>
           </div>
         )}
 
-        {/* 2. SINGLE VERDICT ISSUE PAGE — 7 MODULAR BLOCKS (max-w-[800px]) */}
+        {/* 2. SINGLE VERDICT PAGE — 6-BLOCK ZERO-REPEAT LAYOUT (max-w-[800px]) */}
         {route.page === 'blog_post' && (
           <article className="max-w-[800px] mx-auto px-4 sm:px-6 py-10 sm:py-14">
             <a
@@ -881,7 +936,7 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
               className="inline-flex items-center gap-1.5 text-xs font-mono uppercase tracking-[0.14em] text-[#6E737B] hover:text-[#2E1F14] mb-7"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>{isVi ? 'Tất cả các số' : 'All Issues'}</span>
+              <span>{isVi ? 'Tất cả bài đánh giá' : 'All Verdicts'}</span>
             </a>
 
             {loadingPosts || loadingDirectPost ? (
@@ -893,19 +948,19 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
             ) : !currentPost ? (
               <div className="rounded-xl border border-[#E6DFD3] bg-white p-10 text-center">
                 <h1 className="font-serif text-2xl font-semibold text-[#2E1F14]">
-                  {isVi ? 'Không tìm thấy số đánh giá này' : 'Issue not found'}
+                  {isVi ? 'Không tìm thấy bài đánh giá này' : 'Verdict not found'}
                 </h1>
                 <p className="mt-2 text-sm text-[#6E737B]">
                   {isVi
                     ? 'Bài viết có thể đang ở bản nháp hoặc đường dẫn đã thay đổi.'
-                    : 'This issue may still be a draft or the URL has changed.'}
+                    : 'This verdict may still be a draft or the URL has changed.'}
                 </p>
                 <a
                   href={buildVerdictHref(isVi ? '/vi/blog' : '/blog', isPreviewHost)}
                   onClick={(e) => handleLinkClick(e, isVi ? '/vi/blog' : '/blog')}
                   className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#4A3525] text-white text-sm font-medium"
                 >
-                  {isVi ? 'Xem các số đã xuất bản' : 'Browse Published Issues'}
+                  {isVi ? 'Xem các bài đã xuất bản' : 'Browse Published Verdicts'}
                 </a>
               </div>
             ) : (
@@ -915,9 +970,14 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                 const readMins = estimateVerdictReadingTimeMins(currentPost);
                 const badge: VerdictBadge = currentPost.verdictBadge || 'Worth It';
                 const badgeMeta = BADGE_STYLE[badge] || BADGE_STYLE['Worth It'];
-                const catLabel = postVi
-                  ? CATEGORY_META[currentPost.category].vi
-                  : CATEGORY_META[currentPost.category].en;
+                const priceCheckMeta =
+                  currentPost.localPriceCheck &&
+                  currentPost.localPriceCheck !== 'Not Applicable'
+                    ? LOCAL_PRICE_CHECK_STYLE[currentPost.localPriceCheck]
+                    : null;
+                const catMeta =
+                  CATEGORY_META[currentPost.category] || CATEGORY_META.physical;
+                const catLabel = postVi ? catMeta.vi : catMeta.en;
                 const disclosureCopy = getInlineDisclosureCopy(
                   currentPost.disclosureType,
                   postLang
@@ -926,16 +986,32 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                   currentPost.category === 'physical' || currentPost.category === 'digital';
                 const showActionBlock = Boolean(currentPost.actionLinkEnabled);
                 const effectiveActionType =
-                  currentPost.actionLinkType === 'preorder' && isCuratedProduct
-                    ? 'preorder'
-                    : 'inquiry';
+                  currentPost.actionLinkType === 'preorder'
+                    ? isCuratedProduct
+                      ? 'preorder'
+                      : 'whatsapp'
+                    : currentPost.actionLinkType === 'whatsapp'
+                      ? 'whatsapp'
+                      : 'inquiry';
+                const rawLinkedSlug = (currentPost.linkedBrandSlug || '').trim().toLowerCase();
+                const normalizedLinkedSlug =
+                  rawLinkedSlug === 'henryvoselects' ? 'henryvoselection' : rawLinkedSlug;
                 const effectiveBrandSlug =
-                  currentPost.linkedBrandSlug ||
-                  (effectiveActionType === 'preorder' ? 'henryvoselects' : '');
+                  normalizedLinkedSlug ||
+                  (effectiveActionType === 'preorder' ? 'henryvoselection' : '');
+                const whatsappActionHref = `https://wa.me/84899945679?text=${encodeURIComponent(
+                  postVi
+                    ? `Chào Henry, tôi đang xem bài đánh giá "${currentPost.title}" trên henryvoselects.com và muốn hỏi thêm.`
+                    : `Hi Henry, I'm reading your verdict "${currentPost.title}" on henryvoselects.com and have a quick question.`
+                )}`;
+                const hasBlock5 =
+                  currentPost.cons.length > 0 ||
+                  Boolean(currentPost.beforeYouSpendTip?.trim()) ||
+                  (currentPost.usageSteps && currentPost.usageSteps.length > 0);
 
                 return (
                   <>
-                    {/* BLOCK 1: ISSUE HEADER & TITLE */}
+                    {/* BLOCK 1: VERDICT HEADER & FRESHNESS */}
                     <header className="pb-8 border-b border-[#E6DFD3]">
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs font-mono text-[#6E737B]">
                         {currentPost.refCode && (
@@ -961,19 +1037,25 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                         {currentPost.title}
                       </h1>
 
-                      {/* Clean Single-Author Byline */}
+                      {/* Compact Checked / Tested Freshness Pill directly under title */}
+                      {currentPost.checkedPill && (
+                        <div className="mt-3.5">
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md border border-[#DFD5C3] bg-white text-xs font-mono text-[#4A3525]">
+                            <ShieldCheck className="w-3.5 h-3.5 text-[#C89D44] shrink-0" />
+                            <span>{currentPost.checkedPill}</span>
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Single-Author Byline */}
                       <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-xs text-[#6E737B]">
-                        <div className="flex items-center gap-2">
-                          <span className="w-7 h-7 rounded-full bg-[#4A3525] text-[#F4C430] font-serif font-semibold text-xs flex items-center justify-center">
+                        <div className="flex items-center gap-2.5">
+                          <span className="w-7 h-7 rounded-full bg-[#4A3525] text-[#F4C430] font-serif font-semibold text-xs flex items-center justify-center shrink-0">
                             HV
                           </span>
-                          <div>
-                            <span className="font-semibold text-[#2E1F14]">Henry Vo</span>
-                            <span>
-                              {' '}
-                              — {postVi ? 'Đà Nẵng, Việt Nam' : 'Da Nang, Vietnam'}
-                            </span>
-                          </div>
+                          <span className="text-[#4A3525] font-medium">
+                            {postVi ? AUTHOR_BIO_VI : AUTHOR_BIO_EN}
+                          </span>
                         </div>
                         <span className="text-[11px] font-mono text-[#6E737B]">
                           {currentPost.itemName}
@@ -991,7 +1073,7 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                       )}
                     </header>
 
-                    {/* BLOCK 2: PINNED "THE HENRY VO VERDICT" BOX + VERDICT BADGE */}
+                    {/* BLOCK 2: DECISION CARD ("THE HENRY VO VERDICT") — ZERO REPEAT */}
                     <section
                       className="mt-8 rounded-xl border border-[#DFD5C3] bg-white p-6 sm:p-7 shadow-[0_8px_28px_-22px_rgba(74,53,37,0.35)]"
                       aria-label="The Henry Vo Verdict"
@@ -1000,19 +1082,24 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                         <span className="text-[11px] font-mono uppercase tracking-[0.18em] text-[#9A7222] font-semibold">
                           {postVi ? 'Kết Luận Của Henry Vo' : 'The Henry Vo Verdict'}
                         </span>
-                        <span
-                          className={`inline-flex items-center px-3 py-1 rounded-md border text-xs font-semibold ${badgeMeta.className}`}
-                        >
-                          {postVi ? badgeMeta.vi : badgeMeta.en}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`inline-flex items-center px-3 py-1 rounded-md border text-xs font-semibold ${badgeMeta.className}`}
+                          >
+                            {postVi ? badgeMeta.vi : badgeMeta.en}
+                          </span>
+                          {priceCheckMeta && (
+                            <span
+                              className={`inline-flex items-center px-2.5 py-1 rounded-md border text-xs font-medium ${priceCheckMeta.className}`}
+                            >
+                              {postVi ? priceCheckMeta.vi : priceCheckMeta.en}
+                            </span>
+                          )}
+                        </div>
                       </div>
 
-                      <p className="mt-3 font-serif text-xl sm:text-2xl font-semibold text-[#2E1F14] leading-snug">
+                      <p className="mt-3.5 font-serif text-xl sm:text-2xl font-semibold text-[#2E1F14] leading-snug">
                         {currentPost.verdictHeadline}
-                      </p>
-
-                      <p className="mt-3 text-[15.5px] text-[#4E4640] leading-[1.75]">
-                        {currentPost.summary}
                       </p>
 
                       {(currentPost.whoItsFor || currentPost.whoShouldSkip) && (
@@ -1041,11 +1128,11 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                       )}
                     </section>
 
-                    {/* BLOCK 3: COMPACT FACTS & SPECS TABLE */}
+                    {/* BLOCK 3: COLD FACTS TABLE (STATED ONCE) */}
                     {currentPost.specs && currentPost.specs.length > 0 && (
-                      <section className="mt-9" aria-label="Facts and Specs">
+                      <section className="mt-9" aria-label="Cold Facts Table">
                         <h2 className="text-xs font-mono uppercase tracking-[0.18em] text-[#6E737B] font-semibold mb-3">
-                          {postVi ? 'Thông tin & Thông số thực tế' : 'Facts & Specs'}
+                          {postVi ? 'Thông tin & Sự thật thực tế' : 'Cold Facts'}
                         </h2>
                         <div className="rounded-xl border border-[#E6DFD3] bg-white overflow-hidden">
                           <dl className="divide-y divide-[#EFECE6]">
@@ -1067,96 +1154,111 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                       </section>
                     )}
 
-                    {/* BLOCK 4: USAGE GUIDE / PERSONAL NOTES (Rich Text + Numbered Steps) */}
-                    <section className="mt-10" aria-label="Usage Guide and Personal Notes">
-                      <h2 className="text-xs font-mono uppercase tracking-[0.18em] text-[#6E737B] font-semibold mb-2">
-                        {postVi
-                          ? 'Ghi chép cá nhân & Cách dùng thực tế'
-                          : 'Personal Notes & Usage Guide'}
-                      </h2>
+                    {/* BLOCK 4: HENRY'S LOCAL EYE (LIVED EXPERIENCE ONLY) */}
+                    {(currentPost.bodyMarkdown?.trim() ||
+                      (currentPost.galleryUrls && currentPost.galleryUrls.length > 0)) && (
+                      <section className="mt-10" aria-label="Henry's Local Eye">
+                        <h2 className="text-xs font-mono uppercase tracking-[0.18em] text-[#6E737B] font-semibold mb-2">
+                          {postVi
+                            ? 'Góc nhìn thực địa của Henry'
+                            : "Henry's Local Eye"}
+                        </h2>
 
-                      <MarkdownArticle markdown={currentPost.bodyMarkdown} />
+                        {currentPost.bodyMarkdown?.trim() && (
+                          <MarkdownArticle markdown={currentPost.bodyMarkdown} />
+                        )}
 
-                      {currentPost.usageSteps && currentPost.usageSteps.length > 0 && (
-                        <div className="mt-8 rounded-xl border border-[#E6DFD3] bg-white p-6">
-                          <h3 className="font-serif text-lg font-semibold text-[#2E1F14] mb-4">
-                            {postVi
-                              ? 'Cách tôi sử dụng / kiểm tra thực tế'
-                              : 'How I Use / Inspect It (Step-by-Step)'}
-                          </h3>
-                          <ol className="space-y-3.5">
-                            {currentPost.usageSteps.map((step, idx) => (
-                              <li key={idx} className="flex items-start gap-3.5 text-[15px] text-[#3C332C] leading-relaxed">
-                                <span className="w-6 h-6 rounded-full bg-[#FAF6EC] border border-[#DFC994] text-[#4A3525] font-mono text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5">
-                                  {idx + 1}
-                                </span>
-                                <span>{step}</span>
-                              </li>
+                        {currentPost.galleryUrls && currentPost.galleryUrls.length > 0 && (
+                          <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            {currentPost.galleryUrls.map((url, idx) => (
+                              <img
+                                key={`${url}-${idx}`}
+                                src={url}
+                                alt={`${currentPost.itemName} detail ${idx + 1}`}
+                                className="w-full aspect-[4/3] object-cover rounded-xl border border-[#E6DFD3] bg-white"
+                                loading="lazy"
+                              />
                             ))}
-                          </ol>
-                        </div>
-                      )}
-
-                      {currentPost.galleryUrls && currentPost.galleryUrls.length > 0 && (
-                        <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          {currentPost.galleryUrls.map((url, idx) => (
-                            <img
-                              key={`${url}-${idx}`}
-                              src={url}
-                              alt={`${currentPost.itemName} detail ${idx + 1}`}
-                              className="w-full aspect-[4/3] object-cover rounded-xl border border-[#E6DFD3] bg-white"
-                              loading="lazy"
-                            />
-                          ))}
-                        </div>
-                      )}
-                    </section>
-
-                    {/* BLOCK 5: PROS & CONS 2-COLUMN GRID ("The Good / The Not-So-Good") */}
-                    {(currentPost.pros.length > 0 || currentPost.cons.length > 0) && (
-                      <section
-                        className="mt-11 grid grid-cols-1 sm:grid-cols-2 gap-4"
-                        aria-label="The Good and The Not-So-Good"
-                      >
-                        <div className="rounded-xl border border-[#D4E2D6] bg-white p-5 sm:p-6">
-                          <h2 className="text-xs font-mono uppercase tracking-[0.16em] text-[#225130] font-semibold mb-4">
-                            {postVi ? 'Điểm hay (The Good)' : 'The Good'}
-                          </h2>
-                          <ul className="space-y-2.5">
-                            {currentPost.pros.map((pro, idx) => (
-                              <li
-                                key={idx}
-                                className="flex items-start gap-2.5 text-[14.5px] text-[#2E1F14] leading-relaxed"
-                              >
-                                <Check className="w-4 h-4 text-[#225130] shrink-0 mt-0.5" />
-                                <span>{pro}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-
-                        <div className="rounded-xl border border-[#E7D4D0] bg-white p-5 sm:p-6">
-                          <h2 className="text-xs font-mono uppercase tracking-[0.16em] text-[#843528] font-semibold mb-4">
-                            {postVi ? 'Điểm chưa hay (The Not-So-Good)' : 'The Not-So-Good'}
-                          </h2>
-                          <ul className="space-y-2.5">
-                            {currentPost.cons.map((con, idx) => (
-                              <li
-                                key={idx}
-                                className="flex items-start gap-2.5 text-[14.5px] text-[#2E1F14] leading-relaxed"
-                              >
-                                <Minus className="w-4 h-4 text-[#843528] shrink-0 mt-0.5" />
-                                <span>{con}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
+                          </div>
+                        )}
                       </section>
                     )}
 
-                    {/* BLOCK 6: TOGGLEABLE SINGLE ACTION LINK (Pre-order or Direct Inquiry) */}
-                    {showActionBlock && (
-                      <section className="mt-11 space-y-3" aria-label="Optional Action Link">
+                    {/* BLOCK 5: REAL FRICTION & PLAYBOOK ("BEFORE YOU GO") */}
+                    {hasBlock5 && (
+                      <section
+                        className="mt-11 space-y-5"
+                        aria-label="Before You Go — Real Friction and Playbook"
+                      >
+                        <h2 className="text-xs font-mono uppercase tracking-[0.18em] text-[#6E737B] font-semibold">
+                          {postVi
+                            ? 'Trước khi quyết định · Điểm cần lưu ý & Cách làm đúng'
+                            : 'Before You Go · Real Friction & Playbook'}
+                        </h2>
+
+                        {currentPost.cons.length > 0 && (
+                          <div className="rounded-xl border border-[#E7D4D0] bg-white p-5 sm:p-6">
+                            <h3 className="text-xs font-mono uppercase tracking-[0.16em] text-[#843528] font-semibold mb-3.5">
+                              {postVi
+                                ? 'Điểm bất tiện & Cần lưu ý thực tế'
+                                : 'Real Friction / Watch-Outs'}
+                            </h3>
+                            <ul className="space-y-2.5">
+                              {currentPost.cons.map((con, idx) => (
+                                <li
+                                  key={idx}
+                                  className="flex items-start gap-2.5 text-[14.5px] text-[#2E1F14] leading-relaxed"
+                                >
+                                  <AlertTriangle className="w-4 h-4 text-[#843528] shrink-0 mt-0.5" />
+                                  <span>{con}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {currentPost.beforeYouSpendTip && (
+                          <div className="rounded-xl border border-[#DFC994] bg-[#FFFDF7] px-5 py-4 flex items-start gap-3">
+                            <Lightbulb className="w-4 h-4 text-[#C89D44] shrink-0 mt-0.5" />
+                            <div>
+                              <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#9A7222] font-semibold">
+                                {postVi ? 'Trước khi chi tiền' : 'Before You Spend a Dong'}
+                              </div>
+                              <p className="mt-1 text-sm font-medium text-[#2E1F14] leading-relaxed">
+                                {currentPost.beforeYouSpendTip}
+                              </p>
+                            </div>
+                          </div>
+                        )}
+
+                        {currentPost.usageSteps && currentPost.usageSteps.length > 0 && (
+                          <div className="rounded-xl border border-[#E6DFD3] bg-white p-5 sm:p-6">
+                            <h3 className="font-serif text-lg font-semibold text-[#2E1F14] mb-4">
+                              {postVi
+                                ? 'Cách làm đúng / Kinh nghiệm thực tế'
+                                : 'How to Do It Right / Playbook'}
+                            </h3>
+                            <ol className="space-y-3.5">
+                              {currentPost.usageSteps.map((step, idx) => (
+                                <li
+                                  key={idx}
+                                  className="flex items-start gap-3.5 text-[15px] text-[#3C332C] leading-relaxed"
+                                >
+                                  <span className="w-6 h-6 rounded-full bg-[#FAF6EC] border border-[#DFC994] text-[#4A3525] font-mono text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5">
+                                    {idx + 1}
+                                  </span>
+                                  <span>{step}</span>
+                                </li>
+                              ))}
+                            </ol>
+                          </div>
+                        )}
+                      </section>
+                    )}
+
+                    {/* BLOCK 6: NEXT STEP, DISCLOSURE & READER COMMENTS */}
+                    {(showActionBlock || disclosureCopy) && (
+                      <section className="mt-11 space-y-3" aria-label="Disclosure and Next Step">
                         {disclosureCopy && (
                           <p className="flex items-start gap-2 rounded-lg border border-[#E6DFD3] bg-white px-4 py-3 text-xs text-[#6E737B] leading-relaxed">
                             <Info className="w-4 h-4 text-[#C89D44] shrink-0 mt-0.5" />
@@ -1164,93 +1266,108 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                           </p>
                         )}
 
-                        {effectiveBrandSlug ? (
-                          <LiveStorefrontSyncCard
-                            linkedBrandSlug={effectiveBrandSlug}
-                            linkedItemRefCode={currentPost.linkedItemRefCode}
-                            actionLinkType={effectiveActionType}
-                            actionLinkLabel={currentPost.actionLinkLabel}
-                            language={postLang}
-                          />
-                        ) : currentPost.externalUrl ? (
-                          <div className="rounded-xl border border-[#E6DFD3] bg-white px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                            <div>
-                              <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#6E737B]">
-                                {postVi ? 'Liên kết tham khảo' : 'Direct Reference'}
+                        {showActionBlock && (
+                          effectiveActionType === 'whatsapp' ? (
+                            <div className="rounded-xl border border-[#E6DFD3] bg-white px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                              <div>
+                                <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#6E737B]">
+                                  {postVi
+                                    ? 'Hỏi trực tiếp Henry Vo · +848.999.45679'
+                                    : 'Direct WhatsApp · +848.999.45679'}
+                                </div>
+                                <div className="mt-0.5 font-serif text-base font-semibold text-[#2E1F14]">
+                                  {currentPost.itemName}
+                                </div>
                               </div>
-                              <div className="mt-0.5 font-serif text-base font-semibold text-[#2E1F14]">
-                                {currentPost.itemName}
-                              </div>
+                              <a
+                                href={whatsappActionHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg border border-[#4A3525] bg-[#4A3525] text-white text-sm font-medium hover:bg-[#3A291C] transition-colors shrink-0"
+                              >
+                                <MessageCircle className="w-4 h-4 text-[#F4C430]" />
+                                <span>
+                                  {currentPost.actionLinkLabel ||
+                                    (postVi ? 'Nhắn Henry qua WhatsApp' : 'Ask Henry on WhatsApp')}
+                                </span>
+                              </a>
                             </div>
-                            <a
-                              href={currentPost.externalUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg border border-[#4A3525] text-[#4A3525] text-sm font-medium hover:bg-[#4A3525] hover:text-white transition-colors shrink-0"
-                            >
-                              <span>
-                                {currentPost.actionLinkLabel ||
-                                  (postVi ? 'Liên hệ / Xem thêm' : 'Direct Inquiry')}
-                              </span>
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
-                          </div>
-                        ) : (
-                          <div className="rounded-xl border border-[#E6DFD3] bg-white px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                            <div>
-                              <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#6E737B]">
-                                {postVi ? 'Trao đổi riêng với Henry' : 'Direct Inquiry'}
+                          ) : effectiveBrandSlug ? (
+                            <LiveStorefrontSyncCard
+                              linkedBrandSlug={effectiveBrandSlug}
+                              linkedItemRefCode={currentPost.linkedItemRefCode}
+                              actionLinkType={effectiveActionType}
+                              actionLinkLabel={currentPost.actionLinkLabel}
+                              language={postLang}
+                            />
+                          ) : currentPost.externalUrl ? (
+                            <div className="rounded-xl border border-[#E6DFD3] bg-white px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                              <div>
+                                <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#6E737B]">
+                                  {postVi ? 'Liên kết tham khảo' : 'Direct Reference'}
+                                </div>
+                                <div className="mt-0.5 font-serif text-base font-semibold text-[#2E1F14]">
+                                  {currentPost.itemName}
+                                </div>
                               </div>
-                              <div className="mt-0.5 text-sm text-[#3C332C]">
-                                {postVi
-                                  ? 'Cần thêm chi tiết thực tế về mục này?'
-                                  : 'Need specific firsthand context on this item?'}
-                              </div>
+                              <a
+                                href={currentPost.externalUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg border border-[#4A3525] text-[#4A3525] text-sm font-medium hover:bg-[#4A3525] hover:text-white transition-colors shrink-0"
+                              >
+                                <span>
+                                  {currentPost.actionLinkLabel ||
+                                    (postVi ? 'Liên hệ / Xem thêm' : 'Direct Inquiry')}
+                                </span>
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </a>
                             </div>
-                            <a
-                              href={buildVerdictHref(
-                                postVi ? '/vi/contact' : '/contact',
-                                isPreviewHost
-                              )}
-                              onClick={(e) =>
-                                handleLinkClick(e, postVi ? '/vi/contact' : '/contact')
-                              }
-                              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg border border-[#4A3525] text-[#4A3525] text-sm font-medium hover:bg-[#4A3525] hover:text-white transition-colors shrink-0"
-                            >
-                              <span>
-                                {currentPost.actionLinkLabel ||
-                                  (postVi ? 'Nhắn Henry Vo' : 'Direct Inquiry')}
-                              </span>
-                              <ArrowRight className="w-3.5 h-3.5" />
-                            </a>
-                          </div>
+                          ) : (
+                            <div className="rounded-xl border border-[#E6DFD3] bg-white px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                              <div>
+                                <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#6E737B]">
+                                  {postVi ? 'Trao đổi riêng với Henry' : 'Direct Inquiry'}
+                                </div>
+                                <div className="mt-0.5 text-sm text-[#3C332C]">
+                                  {postVi
+                                    ? 'Cần thêm chi tiết thực tế về mục này?'
+                                    : 'Need specific firsthand context on this item?'}
+                                </div>
+                              </div>
+                              <a
+                                href={buildVerdictHref(
+                                  postVi ? '/vi/contact' : '/contact',
+                                  isPreviewHost
+                                )}
+                                onClick={(e) =>
+                                  handleLinkClick(e, postVi ? '/vi/contact' : '/contact')
+                                }
+                                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg border border-[#4A3525] text-[#4A3525] text-sm font-medium hover:bg-[#4A3525] hover:text-white transition-colors shrink-0"
+                              >
+                                <span>
+                                  {currentPost.actionLinkLabel ||
+                                    (postVi ? 'Nhắn Henry Vo' : 'Direct Inquiry')}
+                                </span>
+                                <ArrowRight className="w-3.5 h-3.5" />
+                              </a>
+                            </div>
+                          )
                         )}
                       </section>
                     )}
 
-                    {/* Disclosure note even when action link is toggled off */}
-                    {!showActionBlock && disclosureCopy && (
-                      <p className="mt-10 flex items-start gap-2 rounded-lg border border-[#E6DFD3] bg-white px-4 py-3 text-xs text-[#6E737B] leading-relaxed">
-                        <Info className="w-4 h-4 text-[#C89D44] shrink-0 mt-0.5" />
-                        <span>{disclosureCopy}</span>
-                      </p>
-                    )}
-
                     {/* Quiet Author Sign-off */}
                     <div className="mt-10 pt-6 border-t border-[#E6DFD3] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#6E737B]">
-                      <span>
-                        {postVi
-                          ? 'Viết bởi Henry Vo — Đà Nẵng, Việt Nam.'
-                          : 'Written by Henry Vo — Da Nang, Vietnam.'}
-                      </span>
-                      <div className="flex items-center gap-4">
+                      <span>{postVi ? AUTHOR_BIO_VI : AUTHOR_BIO_EN}</span>
+                      <div className="flex items-center gap-4 shrink-0">
                         <a
                           href="https://wa.me/84899945679"
                           target="_blank"
                           rel="noopener noreferrer"
                           className="hover:text-[#2E1F14] underline decoration-[#D8C59B] underline-offset-4"
                         >
-                          WhatsApp
+                          WhatsApp (+848.999.45679)
                         </a>
                         <a
                           href="mailto:henry@henryvoselects.com"
@@ -1261,11 +1378,11 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                       </div>
                     </div>
 
-                    {/* Related Issues */}
+                    {/* Related Verdicts */}
                     {relatedPosts.length > 0 && (
                       <section className="mt-12 pt-8 border-t border-[#E6DFD3]">
                         <h2 className="text-xs font-mono uppercase tracking-[0.18em] text-[#6E737B] font-semibold mb-4">
-                          {postVi ? 'Các số liên quan' : 'More Issues'}
+                          {postVi ? 'Các bài đánh giá khác' : 'More Verdicts'}
                         </h2>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                           {relatedPosts.map((rp) => {
@@ -1276,6 +1393,8 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                             const rpBadge = rp.verdictBadge || 'Worth It';
                             const rpBadgeMeta =
                               BADGE_STYLE[rpBadge] || BADGE_STYLE['Worth It'];
+                            const rpCatMeta =
+                              CATEGORY_META[rp.category] || CATEGORY_META.physical;
                             return (
                               <a
                                 key={rp.slug}
@@ -1287,8 +1406,8 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#9A7222]">
                                       {rp.language === 'vi'
-                                        ? CATEGORY_META[rp.category].shortVi
-                                        : CATEGORY_META[rp.category].shortEn}
+                                        ? rpCatMeta.shortVi
+                                        : rpCatMeta.shortEn}
                                     </span>
                                     <span
                                       className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${rpBadgeMeta.className}`}
@@ -1303,7 +1422,7 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                                   </h3>
                                 </div>
                                 <span className="mt-3 text-xs text-[#6E737B] inline-flex items-center gap-1">
-                                  {rp.language === 'vi' ? 'Đọc số này' : 'Read issue'}
+                                  {rp.language === 'vi' ? 'Đọc đánh giá' : 'Read verdict'}
                                   <ArrowRight className="w-3 h-3" />
                                 </span>
                               </a>
@@ -1313,7 +1432,7 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                       </section>
                     )}
 
-                    {/* BLOCK 7: LIGHTWEIGHT COMMENT BOX (No Star Ratings) */}
+                    {/* Privacy-First Reader Comments (Part of Block 6) */}
                     <VerdictCommentsSection
                       postSlug={currentPost.slug}
                       language={postLang}
@@ -1332,21 +1451,19 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
               {isVi ? 'Giới thiệu & Nguyên tắc minh bạch' : 'About & Editorial Rules'}
             </p>
             <h1 className="mt-3 font-serif text-3xl sm:text-4xl font-semibold text-[#2E1F14] leading-tight">
-              {isVi
-                ? 'Henry Vo — Đà Nẵng, Việt Nam.'
-                : 'Henry Vo — Da Nang, Vietnam.'}
+              {isVi ? AUTHOR_BIO_VI : AUTHOR_BIO_EN}
             </h1>
 
             <div className="mt-7 space-y-5 text-[16px] leading-[1.8] text-[#3C332C]">
               <p>
                 {isVi
-                  ? 'henryvoselects.com là trang đánh giá cá nhân do chính tôi viết — hoàn toàn miễn phí đọc, không tường phí và không áp lực bán hàng. Mọi bài viết đều bắt nguồn từ sản phẩm, dịch vụ hoặc mặt bằng thương mại tôi đã tự dùng, tự thử hoặc trực tiếp khảo sát.'
-                  : 'henryvoselects.com is my single-author personal verdicts publication — free to read, zero paywalls, and zero sales pressure. Every issue covers a product, local service, digital tool, or commercial space I have personally used, tested, or inspected.'}
+                  ? 'henryvoselects.com là trang đánh giá cá nhân do chính tôi viết — đọc miễn phí, không tường phí và không tài trợ. Mọi bài đánh giá đều bắt nguồn từ sản phẩm, dịch vụ, mặt bằng hoặc địa điểm tại Việt Nam (đặc biệt là Đà Nẵng & Miền Trung) mà tôi đã trực tiếp dùng, thử hoặc khảo sát.'
+                  : 'henryvoselects.com is my single-author personal verdicts publication — free to read, no paywalls, and unsponsored. Every verdict covers a product, local service, digital product, local guide, or commercial space I have personally used, tested, or inspected.'}
               </p>
               <p>
                 {isVi
-                  ? 'Với một số ít sản phẩm vật lý hoặc sản phẩm số được tuyển chọn kỹ, cuối bài có thể có duy nhất một liên kết "Pre-order" dẫn sang henryvoselects.hvslot.com. Mọi mối liên hệ thương mại luôn được ghi rõ ngay phía trên liên kết.'
-                  : 'For a small number of curated physical or digital products, an issue may include a single optional "Pre-order" link pointing to henryvoselects.hvslot.com. Whenever any commercial relationship applies, a clear 1-line disclosure appears immediately above the link.'}
+                  ? 'Nền tảng bài viết này tách biệt hoàn toàn với cửa hàng đặt trước. Với một số ít sản phẩm vật lý hoặc sản phẩm số được tuyển chọn kỹ, cuối bài có thể có duy nhất một liên kết tùy chọn "Pre-order" dẫn sang henryvoselection.hvslot.com. Mọi mối liên hệ thương mại luôn được ghi rõ ngay phía trên liên kết.'
+                  : 'This editorial site stays completely separate from transactional storefronts. For a small number of curated physical or digital products, a verdict may include a single optional "Pre-order" link pointing to henryvoselection.hvslot.com. Whenever any commercial relationship applies, a clear 1-line disclosure appears immediately above the link.'}
               </p>
             </div>
 
@@ -1403,8 +1520,8 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
             </h1>
             <p className="mt-3 text-[15.5px] text-[#5B544E] leading-relaxed">
               {isVi
-                ? 'Đà Nẵng, Việt Nam. Nếu bạn có câu hỏi thực tế, góp ý đính chính hoặc cần trao đổi riêng, hãy nhắn trực tiếp qua WhatsApp hoặc Email.'
-                : 'Based in Da Nang, Vietnam. For questions about an issue, factual corrections, or direct inquiries, reach me via WhatsApp, email, or the note form below.'}
+                ? `${AUTHOR_BIO_VI}. Nếu bạn có câu hỏi thực tế về một bài đánh giá, góp ý đính chính hoặc cần trao đổi riêng, hãy nhắn trực tiếp qua WhatsApp hoặc Email.`
+                : `${AUTHOR_BIO_EN}. For questions about a verdict, factual corrections, or direct inquiries, reach me via WhatsApp, email, or the note form below.`}
             </p>
 
             <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1418,7 +1535,7 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                   <MessageCircle className="w-5 h-5 text-[#C89D44]" />
                   <div>
                     <div className="text-sm font-semibold text-[#2E1F14]">WhatsApp</div>
-                    <div className="text-xs text-[#6E737B]">+84 899 945 679</div>
+                    <div className="text-xs text-[#6E737B]">+848.999.45679</div>
                   </div>
                 </div>
                 <ArrowUpRight className="w-4 h-4 text-[#6E737B]" />
@@ -1558,7 +1675,7 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
                 </div>
                 <p className="mt-1 text-sm text-[#3C332C] leading-relaxed">
                   {isVi
-                    ? 'Nhận số mới qua email khi tôi viết xong. Miễn phí, không spam, không chào bán.'
+                    ? 'Nhận bài đánh giá mới qua email khi tôi viết xong. Miễn phí, không spam, không chào bán.'
                     : 'Get new verdicts by email when published. Free, occasional, zero sales pitches.'}
                 </p>
               </div>
@@ -1595,8 +1712,8 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
             {newsletterDone && (
               <p className="mt-2 text-xs text-[#225130] font-medium">
                 {isVi
-                  ? 'Đã đăng ký thành công — hẹn gặp bạn ở số tiếp theo.'
-                  : 'Subscribed — see you in the next issue.'}
+                  ? 'Đã đăng ký thành công — hẹn gặp bạn ở bài đánh giá tiếp theo.'
+                  : 'Subscribed — see you in the next verdict.'}
               </p>
             )}
           </div>
@@ -1607,12 +1724,12 @@ export const VerdictSiteApp: React.FC<VerdictSiteAppProps> = ({ isPreviewHost })
               <span className="font-serif text-base font-semibold text-[#2E1F14]">
                 Henry Vo Selects
               </span>
-              <span className="ml-2">
-                — {isVi ? 'Henry Vo, Đà Nẵng, Việt Nam' : 'Henry Vo, Da Nang, Vietnam'}
-              </span>
+              <div className="mt-0.5 text-xs text-[#6E737B]">
+                {isVi ? AUTHOR_BIO_VI : AUTHOR_BIO_EN}
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 shrink-0">
               <a
                 href={buildVerdictHref(isVi ? '/vi/about' : '/about', isPreviewHost)}
                 onClick={(e) => handleLinkClick(e, isVi ? '/vi/about' : '/about')}

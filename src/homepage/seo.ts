@@ -36,11 +36,11 @@ const DEFAULT_SHOWCASE_LIST: Array<{
     liveUrl: 'https://rosiewellnessspa.hvslot.com/',
   },
   {
-    businessName: 'HenryVoSelects',
+    businessName: 'HenryVoSelection',
     category: 'Physical Product Pre-Order Engine · Direct-from-Origin Retail',
     tagline:
       'Curated direct-from-origin physical goods catalog with Vietnam pickup/COD pre-orders and cross-border bulk inquiries.',
-    liveUrl: 'https://henryvoselects.hvslot.com/',
+    liveUrl: 'https://henryvoselection.hvslot.com/',
   },
 ];
 
@@ -146,8 +146,8 @@ export function applyMarketingSeo(options: {
       telephone: '+84899945679',
       parentOrganization: {
         '@type': 'Organization',
-        name: 'HenryVoSelects',
-        url: 'https://henryvoselects.hvslot.com/',
+        name: 'HenryVoSelection',
+        url: 'https://henryvoselection.hvslot.com/',
       },
       areaServed: ['Da Nang', 'Vietnam'],
     },

@@ -19,6 +19,10 @@ import { PendingSetupScreen } from '../../components/storefront/PendingSetupScre
 import { PublicStorefrontShell } from '../../components/storefront/PublicStorefrontShell';
 import { QuickOverviewAndFaq } from '../../components/storefront/QuickOverviewAndFaq';
 import { ReviewsSection } from '../../components/storefront/ReviewsSection';
+import {
+  StorefrontVerdictLink,
+  useBrandVerdictMap,
+} from '../../components/storefront/StorefrontVerdictLink';
 import { PinnedAnnouncementBar, UpdatesShowcase } from '../../components/storefront/UpdatesShowcase';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
@@ -66,6 +70,7 @@ export function DefaultBookingTemplate({
 }: BrandTemplateProps) {
   const { lang: contextLang, t } = useLanguage();
   const activeLang = propLang || contextLang;
+  const verdictsByRef = useBrandVerdictMap(brandDoc.brandSlug);
   const localizedInfo = getLocalizedBusinessInfoText(
     brandDoc.businessInfo,
     activeLang,
@@ -559,6 +564,13 @@ export function DefaultBookingTemplate({
                             )}
                           </button>
                         )}
+
+                        <StorefrontVerdictLink
+                          verdictsByRef={verdictsByRef}
+                          refCode={refCode}
+                          activeLang={activeLang}
+                          className="block pt-0.5"
+                        />
                       </div>
                     </div>
 
@@ -722,6 +734,13 @@ export function DefaultBookingTemplate({
                             )}
                           </button>
                         )}
+
+                        <StorefrontVerdictLink
+                          verdictsByRef={verdictsByRef}
+                          refCode={refCode}
+                          activeLang={activeLang}
+                          className="block pt-0.5"
+                        />
                       </div>
                     </div>
 

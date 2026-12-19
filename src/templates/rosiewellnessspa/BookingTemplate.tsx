@@ -5,10 +5,13 @@ import {
   ChevronUp,
   Clock,
   Copy,
+  ExternalLink,
   Link2,
   MapPin,
+  MessageCircle,
   Plus,
   ShieldCheck,
+  Star,
 } from 'lucide-react';
 import {
   CatalogSearchFilterBar,
@@ -24,15 +27,29 @@ import {
   SpaServiceIcon,
   resolveServiceIconKey,
 } from '../../components/storefront/SpaServiceIcon';
+import {
+  StorefrontVerdictLink,
+  useBrandVerdictMap,
+} from '../../components/storefront/StorefrontVerdictLink';
 import { PinnedAnnouncementBar, UpdatesShowcase } from '../../components/storefront/UpdatesShowcase';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
   getLocalizedBusinessInfoText,
   getLocalizedItemText,
 } from '../../i18n/translations';
+import { buildWhatsAppReconfirmUrl } from '../../services/bookingService';
 import { getBrandModeCapabilities } from '../../services/catalogService';
 import { translateMissingBrandContentOnDemand } from '../../services/translationService';
 import { isUpdateActive } from '../../services/updateService';
+import {
+  applyRosieNonDestructiveFallbacks,
+  buildRosieTop10Faqs,
+  emitRosieGtagEvent,
+  matchesRosieDurationFilter,
+  ROSIE_DURATION_FILTERS,
+  ROSIE_OFFICIAL_CONTACT,
+  type RosieDurationFilterId,
+} from './rosieData';
 import type { BrandTemplateProps } from '../registry';
 import type {
   BookingCartItem,
@@ -102,6 +119,12 @@ export function RosieWellnessSpaTemplate({
 }: BrandTemplateProps) {
   const { lang: contextLang, t } = useLanguage();
   const activeLang = propLang || contextLang;
+  const verdictsByRef = useBrandVerdictMap(brandDoc.brandSlug);
+
+  const normalizedBrandDoc = useMemo(
+    () => applyRosieNonDestructiveFallbacks(brandDoc),
+    [brandDoc]
+  );
 
   // On-demand guest translation overlay (session-cached, never mutates Firestore)
   const [translatedOverlay, setTranslatedOverlay] = useState<{
@@ -117,14 +140,14 @@ export function RosieWellnessSpaTemplate({
       return;
     }
     void translateMissingBrandContentOnDemand({
-      brandDoc,
+      brandDoc: normalizedBrandDoc,
       updates,
       targetLang: activeLang,
     }).then((res) => {
       if (!cancelled && res) {
         setTranslatedOverlay({
           lang: activeLang,
-          brandDoc: res.brandDoc,
+          brandDoc: applyRosieNonDestructiveFallbacks(res.brandDoc),
           updates: res.updates,
         });
       }
@@ -132,12 +155,12 @@ export function RosieWellnessSpaTemplate({
     return () => {
       cancelled = true;
     };
-  }, [activeLang, brandDoc, updates]);
+  }, [activeLang, normalizedBrandDoc, updates]);
 
   const effectiveBrandDoc =
     translatedOverlay && translatedOverlay.lang === activeLang
       ? translatedOverlay.brandDoc
-      : brandDoc;
+      : normalizedBrandDoc;
   const effectiveUpdates =
     translatedOverlay && translatedOverlay.lang === activeLang
       ? translatedOverlay.updates
@@ -213,6 +236,7 @@ export function RosieWellnessSpaTemplate({
   const [searchQuery, setSearchQuery] = useState('');
   const [, setModeFilter] = useState<CatalogModeFilter>('all');
   const [selectedCategory, setSelectedCategory] = useState('All');
+  const [durationFilter, setDurationFilter] = useState<RosieDurationFilterId>('all');
   const [highlightedRefCode, setHighlightedRefCode] = useState('');
   const [copiedItemRef, setCopiedItemRef] = useState('');
   const [copiedCodeRef, setCopiedCodeRef] = useState('');
@@ -291,6 +315,7 @@ export function RosieWellnessSpaTemplate({
     setSearchQuery('');
     setModeFilter('all');
     setSelectedCategory('All');
+    setDurationFilter('all');
     addServiceToCart(match.service, match.refCode);
     const timer = window.setTimeout(() => {
       document
@@ -306,10 +331,21 @@ export function RosieWellnessSpaTemplate({
     [activeServices]
   );
 
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    activeServices.forEach(({ srv }) => {
+      if (srv.category) {
+        counts[srv.category] = (counts[srv.category] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [activeServices]);
+
   const needle = searchQuery.trim().toLowerCase();
   const filteredServices = useMemo(() => {
     return activeServices.filter(({ srv, refCode }) => {
       if (selectedCategory !== 'All' && srv.category !== selectedCategory) return false;
+      if (!matchesRosieDurationFilter(srv, durationFilter)) return false;
       if (!needle) return true;
       const loc = getLocalizedItemText(srv, activeLang);
       return (
@@ -320,7 +356,18 @@ export function RosieWellnessSpaTemplate({
         refCode.toLowerCase().includes(needle)
       );
     });
-  }, [activeServices, selectedCategory, needle, activeLang]);
+  }, [activeServices, selectedCategory, durationFilter, needle, activeLang]);
+
+  const rosieFaqs = useMemo(() => {
+    if (localizedInfo.faqs && localizedInfo.faqs.length >= 6) {
+      return localizedInfo.faqs;
+    }
+    return buildRosieTop10Faqs(
+      bookingRules,
+      activeLang,
+      effectiveBrandDoc.businessInfo.whatsapp || ROSIE_OFFICIAL_CONTACT.phoneDisplay
+    );
+  }, [localizedInfo.faqs, bookingRules, activeLang, effectiveBrandDoc.businessInfo.whatsapp]);
 
   const trustPillars = useMemo(() => {
     const raw = localizedInfo.trustPillars || [];
@@ -412,6 +459,46 @@ export function RosieWellnessSpaTemplate({
           ? 'コース選択'
           : 'Select Treatment';
 
+  const consultationPriceLabel =
+    activeLang === 'vi'
+      ? 'Báo giá tư vấn'
+      : activeLang === 'ko'
+        ? '상담 후 안내'
+        : activeLang === 'ja'
+          ? '要相談'
+          : 'By consultation';
+
+  const askWhatsappLabel =
+    activeLang === 'vi'
+      ? 'Hỏi qua WhatsApp'
+      : activeLang === 'ko'
+        ? 'WhatsApp 문의'
+        : activeLang === 'ja'
+          ? 'WhatsAppで相談'
+          : 'Ask on WhatsApp';
+
+  const googleMapsUrl =
+    effectiveBrandDoc.businessInfo.googleMapsUrl ||
+    effectiveBrandDoc.googleMapsReviewUrl ||
+    ROSIE_OFFICIAL_CONTACT.googleMapsUrl;
+  const googleRating =
+    effectiveBrandDoc.businessInfo.googleRating || ROSIE_OFFICIAL_CONTACT.defaultRating;
+  const googleReviewCount =
+    effectiveBrandDoc.businessInfo.googleReviewCount || ROSIE_OFFICIAL_CONTACT.defaultReviewCount;
+  const googleReviewsLabel =
+    activeLang === 'vi'
+      ? `${googleRating.toFixed(1)}★ (${googleReviewCount.toLocaleString()}+ đánh giá Google)`
+      : activeLang === 'ko'
+        ? `${googleRating.toFixed(1)}★ (구글 리뷰 ${googleReviewCount.toLocaleString()}+)`
+        : activeLang === 'ja'
+          ? `${googleRating.toFixed(1)}★ (Google口コミ ${googleReviewCount.toLocaleString()}+件)`
+          : `${googleRating.toFixed(1)}★ (${googleReviewCount.toLocaleString()}+ Google reviews)`;
+
+  const walkHintText =
+    activeLang === 'vi'
+      ? ROSIE_OFFICIAL_CONTACT.walkHintVi
+      : effectiveBrandDoc.businessInfo.districtOrArea || ROSIE_OFFICIAL_CONTACT.walkHintEn;
+
   const leftContent = (
     <div className="space-y-10">
       {/* Editorial Wellness Sanctuary Hero */}
@@ -444,9 +531,21 @@ export function RosieWellnessSpaTemplate({
                 {localizedInfo.highlightBadge || t.storefront.rosieDefaultAddress}
               </div>
             )}
-            <h1 className="font-serif text-3xl sm:text-5xl font-semibold text-espresso-dark tracking-tight leading-[1.08]">
-              {effectiveBrandDoc.businessName}
-            </h1>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h1 className="font-serif text-3xl sm:text-5xl font-semibold text-espresso-dark tracking-tight leading-[1.08]">
+                {effectiveBrandDoc.businessName}
+              </h1>
+              <a
+                href={googleMapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cream border border-champagne/45 hover:border-champagne text-xs font-bold text-espresso transition shrink-0"
+              >
+                <Star className="w-3.5 h-3.5 text-champagne fill-sunburst shrink-0" />
+                <span className="tabular-nums">{googleReviewsLabel}</span>
+                <ExternalLink className="w-3 h-3 text-champagne shrink-0" />
+              </a>
+            </div>
             <p className="text-sm sm:text-base text-espresso/75 leading-relaxed max-w-2xl">
               {localizedInfo.tagline}
             </p>
@@ -454,11 +553,25 @@ export function RosieWellnessSpaTemplate({
 
           {/* Hairline Venue & Hours Ledger */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-3.5 border-y border-champagne/25 text-xs text-espresso">
-            <span className="inline-flex items-center gap-2 font-medium">
-              <MapPin className="w-4 h-4 text-champagne shrink-0" />
-              <span>{effectiveBrandDoc.businessInfo.location}</span>
-            </span>
-            <span className="inline-flex items-center gap-2 font-medium sm:justify-end">
+            <div className="space-y-1">
+              <span className="inline-flex items-start gap-2 font-medium">
+                <MapPin className="w-4 h-4 text-champagne shrink-0 mt-0.5" />
+                <span>{effectiveBrandDoc.businessInfo.location}</span>
+              </span>
+              <div className="pl-6 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate">
+                <span>{walkHintText}</span>
+                <a
+                  href={googleMapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-bold text-champagne hover:underline"
+                >
+                  <span>Google Maps</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-2 font-medium sm:justify-end self-start">
               <Clock className="w-4 h-4 text-champagne shrink-0" />
               <span>{localizedInfo.hours}</span>
             </span>
@@ -510,18 +623,54 @@ export function RosieWellnessSpaTemplate({
       {/* Interactive Treatment Menu */}
       <div id="catalog" className="scroll-mt-32 space-y-6">
         {activeServices.length > 0 && (
-          <CatalogSearchFilterBar
-            searchQuery={searchQuery}
-            onSearchChange={setSearchQuery}
-            modeFilter="services"
-            onModeFilterChange={() => {}}
-            hasServices={true}
-            hasProducts={false}
-            categories={categories}
-            selectedCategory={selectedCategory}
-            onSelectCategory={setSelectedCategory}
-            totalMatchingCount={filteredServices.length}
-          />
+          <div className="space-y-2.5">
+            <CatalogSearchFilterBar
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              modeFilter="services"
+              onModeFilterChange={() => {}}
+              hasServices={true}
+              hasProducts={false}
+              categories={categories}
+              selectedCategory={selectedCategory}
+              onSelectCategory={setSelectedCategory}
+              totalMatchingCount={filteredServices.length}
+              categoryCounts={categoryCounts}
+              totalCatalogCount={activeServices.length}
+            />
+            <div
+              role="group"
+              aria-label="Filter treatments by duration"
+              className="flex flex-wrap items-center gap-1.5 px-1"
+            >
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate mr-1 inline-flex items-center gap-1">
+                <Clock className="w-3 h-3 text-champagne" />
+                <span>
+                  {activeLang === 'vi'
+                    ? 'Thời lượng:'
+                    : activeLang === 'ko'
+                      ? '소요 시간:'
+                      : activeLang === 'ja'
+                        ? '時間:'
+                        : 'Duration:'}
+                </span>
+              </span>
+              {ROSIE_DURATION_FILTERS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setDurationFilter(opt.id)}
+                  className={`min-h-[30px] px-2.5 rounded-lg border text-xs font-bold transition ${
+                    durationFilter === opt.id
+                      ? 'bg-espresso border-espresso text-white'
+                      : 'bg-white border-champagne/35 text-espresso hover:border-champagne'
+                  }`}
+                >
+                  {opt.label[activeLang] || opt.label.en}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
 
         {filteredServices.length > 0 && (
@@ -654,18 +803,27 @@ export function RosieWellnessSpaTemplate({
                               )}
                             </button>
                           )}
+
+                          <StorefrontVerdictLink
+                            verdictsByRef={verdictsByRef}
+                            refCode={refCode}
+                            activeLang={activeLang}
+                            className="block pt-0.5"
+                          />
                         </div>
                       </div>
 
                       <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0 pt-1 sm:pt-0 border-t sm:border-t-0 border-champagne/15">
                         <div className="text-base sm:text-lg font-bold text-espresso tabular-nums">
-                          {formatCatalogPrice(
-                            displayPrice,
-                            srv.currency || 'VND',
-                            t.common.freeInquiry
-                          )}
+                          {displayPrice === 0
+                            ? consultationPriceLabel
+                            : formatCatalogPrice(
+                                displayPrice,
+                                srv.currency || 'VND',
+                                consultationPriceLabel
+                              )}
                         </div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
                           <button
                             type="button"
                             onClick={() => void handleCopyItemCode(refCode)}
@@ -702,6 +860,27 @@ export function RosieWellnessSpaTemplate({
                               </>
                             )}
                           </button>
+                          {displayPrice === 0 && (
+                            <a
+                              href={buildWhatsAppReconfirmUrl(
+                                effectiveBrandDoc.businessInfo.whatsapp ||
+                                  ROSIE_OFFICIAL_CONTACT.phoneDisplay,
+                                `${ROSIE_OFFICIAL_CONTACT.whatsappGreeting} Inquiry for ${loc.name} (${refCode}).`
+                              )}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={() =>
+                                emitRosieGtagEvent('whatsapp_click', {
+                                  location: 'service_card_consultation',
+                                  ref_code: refCode,
+                                })
+                              }
+                              className="min-h-[38px] px-3 rounded-xl bg-cream border border-champagne hover:bg-sunburst/25 text-xs font-bold text-espresso inline-flex items-center gap-1 transition"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5 text-champagne" />
+                              <span>{askWhatsappLabel}</span>
+                            </a>
+                          )}
                           <button
                             type="button"
                             disabled={soldOut}
@@ -778,6 +957,7 @@ export function RosieWellnessSpaTemplate({
                 setSearchQuery('');
                 setModeFilter('all');
                 setSelectedCategory('All');
+                setDurationFilter('all');
               }}
               className="min-h-[36px] px-4 rounded-xl bg-sunburst text-espresso font-bold text-xs"
             >
@@ -803,6 +983,8 @@ export function RosieWellnessSpaTemplate({
 
       <QuickOverviewAndFaq
         brandDoc={effectiveBrandDoc}
+        overrideFaqs={rosieFaqs}
+        consultationPriceLabel={consultationPriceLabel}
         onSelectService={(id) => {
           const found = activeServices.find((x) => x.srv.id === id);
           if (found) addServiceToCart(found.srv, found.refCode);

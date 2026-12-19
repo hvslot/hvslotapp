@@ -24,6 +24,10 @@ import {
   SpaServiceIcon,
   resolveServiceIconKey,
 } from '../../components/storefront/SpaServiceIcon';
+import {
+  StorefrontVerdictLink,
+  useBrandVerdictMap,
+} from '../../components/storefront/StorefrontVerdictLink';
 import { PinnedAnnouncementBar, UpdatesShowcase } from '../../components/storefront/UpdatesShowcase';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
@@ -106,6 +110,7 @@ export function SpaDefaultBookingTemplate({
 }: BrandTemplateProps) {
   const { lang: contextLang, t } = useLanguage();
   const activeLang = propLang || contextLang;
+  const verdictsByRef = useBrandVerdictMap(brandDoc.brandSlug);
 
   // On-demand guest translation overlay (session-cached, never mutates Firestore)
   const [translatedOverlay, setTranslatedOverlay] = useState<{
@@ -660,6 +665,13 @@ export function SpaDefaultBookingTemplate({
                               )}
                             </button>
                           )}
+
+                          <StorefrontVerdictLink
+                            verdictsByRef={verdictsByRef}
+                            refCode={refCode}
+                            activeLang={activeLang}
+                            className="block pt-0.5"
+                          />
                         </div>
                       </div>
 

@@ -21,12 +21,16 @@ interface QuickOverviewAndFaqProps {
   brandDoc: BrandDocument;
   onSelectService?: (serviceId: string) => void;
   onSelectProduct?: (productId: string) => void;
+  overrideFaqs?: BrandFaqItem[];
+  consultationPriceLabel?: string;
 }
 
 export function QuickOverviewAndFaq({
   brandDoc,
   onSelectService,
   onSelectProduct,
+  overrideFaqs,
+  consultationPriceLabel,
 }: QuickOverviewAndFaqProps) {
   const { lang, t } = useLanguage();
   const { supportsBooking, supportsPreorder } = getBrandModeCapabilities(brandDoc);
@@ -58,86 +62,94 @@ export function QuickOverviewAndFaq({
           ? 'トリートメント・料金一覧'
           : 'Treatments & Prices Quick Overview';
 
-  const faqs: BrandFaqItem[] = [...localizedInfo.faqs];
-  const faqTextLower = faqs.map((f) => `${f.q} ${f.a}`.toLowerCase()).join(' ');
-  const hasLocationFaq = /location|hours|địa chỉ|giờ mở cửa|위치|운영시간|場所|営業時間/i.test(
-    faqTextLower
-  );
-  const hasConfirmFaq = /confirm|xác nhận|확정|確認/i.test(faqTextLower);
-  const hasCancelFaq = /cancel|late|hủy|trễ|취소|지각|キャンセル|遅刻/i.test(faqTextLower);
-  const hasDepositFaq = /deposit|đặt cọc|보증금|デポジット|保証金/i.test(faqTextLower);
-  const hasTherapistFaq = /therapist|pregnancy|kỹ thuật viên|테라피스트|セラピスト/i.test(
-    faqTextLower
-  );
+  const faqs: BrandFaqItem[] =
+    overrideFaqs && overrideFaqs.length > 0 ? [...overrideFaqs] : [...localizedInfo.faqs];
 
-  if (isPreorderOnly) {
-    if (faqs.length === 0) {
-      faqs.push(...getDefaultPreorderFaqs(brandDoc));
-    }
-  } else {
-    if (supportsBooking && !hasDepositFaq) {
-      faqs.unshift({
-        q:
-          lang === 'vi'
-            ? 'Tôi có cần đặt cọc online khi đặt lịch không?'
-            : lang === 'ko'
-              ? '예약 시 온라인 보증금이 필요한가요?'
-              : lang === 'ja'
-                ? '予約時にオンラインでのデポジットは必要ですか？'
-                : 'Do I need to pay an upfront deposit when booking?',
-        a: rulesCopy.depositDetail,
-      });
-    }
+  if (!overrideFaqs || overrideFaqs.length === 0) {
+    const faqTextLower = faqs.map((f) => `${f.q} ${f.a}`.toLowerCase()).join(' ');
+    const hasLocationFaq = /location|hours|địa chỉ|giờ mở cửa|위치|운영시간|場所|営業時間/i.test(
+      faqTextLower
+    );
+    const hasConfirmFaq = /confirm|xác nhận|확정|確認/i.test(faqTextLower);
+    const hasCancelFaq = /cancel|late|hủy|trễ|취소|지각|キャンセル|遅刻/i.test(faqTextLower);
+    const hasDepositFaq = /deposit|đặt cọc|보증금|デポジット|保証金/i.test(faqTextLower);
+    const hasTherapistFaq = /therapist|pregnancy|kỹ thuật viên|테라피스트|セラピスト/i.test(
+      faqTextLower
+    );
 
-    if (supportsBooking && !hasCancelFaq) {
-      faqs.push({
-        q:
-          lang === 'vi'
-            ? 'Chính sách hủy lịch, dời lịch và đến trễ như thế nào?'
-            : lang === 'ko'
-              ? '예약 취소, 변경 및 지각 시 규정은 어떻게 되나요?'
-              : lang === 'ja'
-                ? 'キャンセル・変更や遅刻のポリシーを教えてください。'
-                : 'What is your cancellation, rescheduling, and late arrival policy?',
-        a: `${rulesCopy.cancellationDetail} ${rulesCopy.lateArrivalDetail}`,
-      });
-    }
+    if (isPreorderOnly) {
+      if (faqs.length === 0) {
+        faqs.push(...getDefaultPreorderFaqs(brandDoc));
+      }
+    } else {
+      if (supportsBooking && !hasDepositFaq) {
+        faqs.unshift({
+          q:
+            lang === 'vi'
+              ? 'Tôi có cần đặt cọc online khi đặt lịch không?'
+              : lang === 'ko'
+                ? '예약 시 온라인 보증금이 필요한가요?'
+                : lang === 'ja'
+                  ? '予約時にオンラインでのデポジットは必要ですか？'
+                  : 'Do I need to pay an upfront deposit when booking?',
+          a: rulesCopy.depositDetail,
+        });
+      }
 
-    if (supportsBooking && !hasTherapistFaq && (rulesCopy.therapistRule || rulesCopy.healthSafetyNote)) {
-      faqs.push({
-        q:
-          lang === 'vi'
-            ? 'Tôi có thể chọn kỹ thuật viên và lưu ý sức khỏe trước khi đến không?'
-            : lang === 'ko'
-              ? '테라피스트 성별 지정이나 건강상 주의사항 전달이 가능한가요?'
-              : lang === 'ja'
-                ? 'セラピストの希望や体調面の相談は事前に伝えられますか？'
-                : 'Can I request a therapist preference or share health & pressure notes?',
-        a: [rulesCopy.therapistRule, rulesCopy.healthSafetyNote].filter(Boolean).join(' '),
-      });
-    }
+      if (supportsBooking && !hasCancelFaq) {
+        faqs.push({
+          q:
+            lang === 'vi'
+              ? 'Chính sách hủy lịch, dời lịch và đến trễ như thế nào?'
+              : lang === 'ko'
+                ? '예약 취소, 변경 및 지각 시 규정은 어떻게 되나요?'
+                : lang === 'ja'
+                  ? 'キャンセル・変更や遅刻のポリシーを教えてください。'
+                  : 'What is your cancellation, rescheduling, and late arrival policy?',
+          a: `${rulesCopy.cancellationDetail} ${rulesCopy.lateArrivalDetail}`,
+        });
+      }
 
-    if (!hasLocationFaq) {
-      const locationFull = `${brandDoc.businessInfo.location}${
-        brandDoc.businessInfo.city ? ` (${brandDoc.businessInfo.city})` : ''
-      }`;
-      faqs.push({
-        q: t.storefront.defaultFaqLocationQ.replace('{brand}', brandDoc.businessName),
-        a: t.storefront.defaultFaqLocationA
-          .replace('{brand}', brandDoc.businessName)
-          .replace('{location}', locationFull)
-          .replace('{hours}', localizedInfo.hours),
-      });
-    }
-    if (!hasConfirmFaq) {
-      const confirmSubject =
-        supportsBooking && !supportsPreorder
-          ? t.storefront.confirmSubjectBooking
-          : t.storefront.confirmSubjectBoth;
-      faqs.push({
-        q: t.storefront.defaultFaqConfirmQ.replace('{subject}', confirmSubject),
-        a: t.storefront.defaultFaqConfirmA,
-      });
+      if (
+        supportsBooking &&
+        !hasTherapistFaq &&
+        (rulesCopy.therapistRule || rulesCopy.healthSafetyNote)
+      ) {
+        faqs.push({
+          q:
+            lang === 'vi'
+              ? 'Tôi có thể chọn kỹ thuật viên và lưu ý sức khỏe trước khi đến không?'
+              : lang === 'ko'
+                ? '테라피스트 성별 지정이나 건강상 주의사항 전달이 가능한가요?'
+                : lang === 'ja'
+                  ? 'セラピストの希望や体調面の相談は事前に伝えられますか？'
+                  : 'Can I request a therapist preference or share health & pressure notes?',
+          a: [rulesCopy.therapistRule, rulesCopy.healthSafetyNote].filter(Boolean).join(' '),
+        });
+      }
+
+      if (!hasLocationFaq) {
+        const locationFull = `${brandDoc.businessInfo.location}${
+          brandDoc.businessInfo.city ? ` (${brandDoc.businessInfo.city})` : ''
+        }`;
+        faqs.push({
+          q: t.storefront.defaultFaqLocationQ.replace('{brand}', brandDoc.businessName),
+          a: t.storefront.defaultFaqLocationA
+            .replace('{brand}', brandDoc.businessName)
+            .replace('{location}', locationFull)
+            .replace('{hours}', localizedInfo.hours),
+        });
+      }
+      if (!hasConfirmFaq) {
+        const confirmSubject =
+          supportsBooking && !supportsPreorder
+            ? t.storefront.confirmSubjectBooking
+            : t.storefront.confirmSubjectBoth;
+        faqs.push({
+          q: t.storefront.defaultFaqConfirmQ.replace('{subject}', confirmSubject),
+          a: t.storefront.defaultFaqConfirmA,
+        });
+      }
     }
   }
 
@@ -303,7 +315,7 @@ export function QuickOverviewAndFaq({
                             {formatCatalogPrice(
                               srv.priceVnd,
                               srv.currency || 'VND',
-                              t.common.freeInquiry
+                              consultationPriceLabel || t.common.freeInquiry
                             )}
                           </td>
                           <td className="py-3 px-3 text-slate max-w-xs">

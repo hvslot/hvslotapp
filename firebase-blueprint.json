@@ -51,7 +51,7 @@
         "teamMembers": { "type": "object" },
         "businessName": { "type": "string", "maxLength": 120 },
         "category": { "type": "string", "maxLength": 60 },
-        "templateId": { "type": "string", "enum": ["default", "rosiewellnessspa", "henryvoselects"] },
+        "templateId": { "type": "string", "enum": ["default", "rosiewellnessspa", "henryvoselection", "henryvoselects", "spa-default", "preorder-default", "spa-wellness", "product-preorder"] },
         "status": { "type": "string", "enum": ["active", "pending_setup"] },
         "subdomainStatus": { "type": "string", "enum": ["active", "pending"] },
         "enabledModes": { "type": "array" },

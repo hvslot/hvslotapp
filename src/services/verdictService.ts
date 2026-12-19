@@ -5,6 +5,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   query,
   setDoc,
   updateDoc,
@@ -23,6 +24,7 @@ import type {
   VerdictCommentTag,
   VerdictDisclosureType,
   VerdictLanguage,
+  VerdictLocalPriceCheck,
   VerdictNewsletterSubscriber,
   VerdictPost,
   VerdictSpecRow,
@@ -39,6 +41,7 @@ export const VERDICT_CATEGORIES: VerdictCategory[] = [
   'digital',
   'lease',
   'property',
+  'general',
 ];
 
 export const VERDICT_DISCLOSURE_TYPES: VerdictDisclosureType[] = [
@@ -49,6 +52,13 @@ export const VERDICT_DISCLOSURE_TYPES: VerdictDisclosureType[] = [
 ];
 
 export const VERDICT_BADGES: VerdictBadge[] = ['Worth It', 'Situational', 'Skip It'];
+
+export const VERDICT_LOCAL_PRICE_CHECKS: VerdictLocalPriceCheck[] = [
+  'Good Deal for Da Nang',
+  'Fair',
+  'Slightly High',
+  'Not Applicable',
+];
 
 export const VERDICT_COMMENT_TAGS: VerdictCommentTag[] = [
   'Question',
@@ -83,7 +93,7 @@ export function buildVerdictCanonicalUrl(
 
 export function estimateVerdictReadingTimeMins(post: Pick<
   VerdictPost,
-  'readingTimeMins' | 'summary' | 'bodyMarkdown' | 'usageSteps' | 'pros' | 'cons'
+  'readingTimeMins' | 'summary' | 'bodyMarkdown' | 'usageSteps' | 'pros' | 'cons' | 'beforeYouSpendTip'
 >): number {
   if (
     typeof post.readingTimeMins === 'number' &&
@@ -95,6 +105,7 @@ export function estimateVerdictReadingTimeMins(post: Pick<
   const combined = [
     post.summary || '',
     post.bodyMarkdown || '',
+    post.beforeYouSpendTip || '',
     ...(post.usageSteps || []),
     ...(post.pros || []),
     ...(post.cons || []),
@@ -177,8 +188,15 @@ function normalizeVerdictPost(docId: string, raw: Record<string, unknown>): Verd
       ? raw.actionLinkEnabled
       : Boolean(linkedBrandSlug || externalUrl);
 
+  const localPriceCheck: VerdictLocalPriceCheck | undefined =
+    VERDICT_LOCAL_PRICE_CHECKS.includes(raw.localPriceCheck as VerdictLocalPriceCheck)
+      ? (raw.localPriceCheck as VerdictLocalPriceCheck)
+      : undefined;
+
   const actionLinkType: VerdictActionLinkType =
-    raw.actionLinkType === 'preorder' || raw.actionLinkType === 'inquiry'
+    raw.actionLinkType === 'preorder' ||
+    raw.actionLinkType === 'whatsapp' ||
+    raw.actionLinkType === 'inquiry'
       ? raw.actionLinkType
       : (category === 'physical' || category === 'digital') && linkedBrandSlug
         ? 'preorder'
@@ -193,8 +211,12 @@ function normalizeVerdictPost(docId: string, raw: Record<string, unknown>): Verd
     altSlug: raw.altSlug ? sanitizeVerdictSlug(String(raw.altSlug)) || undefined : undefined,
     category,
     refCode: raw.refCode ? String(raw.refCode).trim().slice(0, 32) || undefined : undefined,
+    checkedPill: raw.checkedPill
+      ? String(raw.checkedPill).trim().slice(0, 120) || undefined
+      : undefined,
     readingTimeMins,
     verdictBadge,
+    localPriceCheck,
     title: String(raw.title || '').trim(),
     verdictHeadline: String(raw.verdictHeadline || '').trim(),
     itemName: String(raw.itemName || '').trim(),
@@ -206,6 +228,9 @@ function normalizeVerdictPost(docId: string, raw: Record<string, unknown>): Verd
     galleryUrls: normalizeUrlList(raw.galleryUrls),
     pros: normalizeStringArray(raw.pros, 20, 260),
     cons: normalizeStringArray(raw.cons, 20, 260),
+    beforeYouSpendTip: raw.beforeYouSpendTip
+      ? String(raw.beforeYouSpendTip).trim().slice(0, 300) || undefined
+      : undefined,
     whoItsFor: String(raw.whoItsFor || '').trim(),
     whoShouldSkip: String(raw.whoShouldSkip || '').trim(),
     disclosureType,
@@ -245,10 +270,68 @@ function assertPrimaryAdminSignedIn(): void {
 }
 
 function normalizeCommentTag(raw: unknown): VerdictCommentTag {
-  if (raw === 'Question' || raw === 'Local Update' || raw === 'Note') {
-    return raw;
+  const val = String(raw ?? '').trim();
+  if (val === 'Question' || val === 'Local Update' || val === 'Note') {
+    return val;
+  }
+  // Gracefully map legacy "Note / Tip" comments to "Note"
+  if (val.toLowerCase().startsWith('note')) {
+    return 'Note';
   }
   return 'Note';
+}
+
+// Lightweight in-memory cache for storefront verdict link matching (avoids redundant reads)
+let cachedStorefrontVerdicts: { fetchedAt: number; posts: VerdictPost[] } | null = null;
+const STOREFRONT_VERDICT_CACHE_TTL_MS = 60_000;
+
+/**
+ * Safe public storefront query: fetches published verdicts linked to a specific brandSlug.
+ * Uses a single-field published==true query (no composite index required) and returns []
+ * silently on any network/permission error so storefronts never break.
+ */
+export async function fetchPublishedVerdictsForBrand(
+  brandSlug: string
+): Promise<VerdictPost[]> {
+  const cleanBrand = sanitizeVerdictSlug(brandSlug);
+  if (!cleanBrand) return [];
+  const acceptedSlugs = new Set<string>([cleanBrand]);
+  if (cleanBrand === 'henryvoselection' || cleanBrand === 'henryvoselects') {
+    acceptedSlugs.add('henryvoselection');
+    acceptedSlugs.add('henryvoselects');
+  }
+
+  try {
+    const now = Date.now();
+    let allPublished: VerdictPost[];
+    if (
+      cachedStorefrontVerdicts &&
+      now - cachedStorefrontVerdicts.fetchedAt < STOREFRONT_VERDICT_CACHE_TTL_MS
+    ) {
+      allPublished = cachedStorefrontVerdicts.posts;
+    } else {
+      const q = query(
+        collection(db, 'verdictPosts'),
+        where('published', '==', true),
+        limit(120)
+      );
+      const snap = await getDocs(q);
+      allPublished = sortPostsNewestFirst(
+        snap.docs
+          .map((d) => normalizeVerdictPost(d.id, d.data() as Record<string, unknown>))
+          .filter((p) => p.published)
+      );
+      cachedStorefrontVerdicts = { fetchedAt: now, posts: allPublished };
+    }
+
+    return allPublished.filter((p) => {
+      const linked = sanitizeVerdictSlug(p.linkedBrandSlug || '');
+      return Boolean(linked && acceptedSlugs.has(linked) && p.linkedItemRefCode);
+    });
+  } catch {
+    // Render nothing silently on missing docs or network/permission error
+    return [];
+  }
 }
 
 /**
@@ -322,16 +405,22 @@ export async function saveVerdictPostAdmin(
     throw new Error('Slug must be at least 2 URL-safe characters ([a-z0-9-]).');
   }
   const title = input.title.trim();
-  if (!title) throw new Error('Title is required.');
+  if (!title) throw new Error('Verdict Title is required.');
   const verdictHeadline = input.verdictHeadline.trim();
-  if (!verdictHeadline) throw new Error('Verdict Headline is required.');
+  if (!verdictHeadline) throw new Error('1-Line Takeaway is required.');
   const itemName = input.itemName.trim();
-  if (!itemName) throw new Error('Item / Place / Service Name is required.');
-  const summary = input.summary.trim();
-  if (!summary) throw new Error('Summary is required.');
+  if (!itemName) throw new Error('Reviewed Item / Service / Space Name is required.');
+  const summary = (input.summary || '').trim();
 
   const nowIso = new Date().toISOString();
   const publishedAt = (input.publishedAt || '').trim() || nowIso;
+
+  const actionLinkType: VerdictActionLinkType =
+    input.actionLinkType === 'preorder' ||
+    input.actionLinkType === 'whatsapp' ||
+    input.actionLinkType === 'inquiry'
+      ? input.actionLinkType
+      : 'inquiry';
 
   const payload: Record<string, unknown> = {
     slug: cleanSlug,
@@ -355,7 +444,7 @@ export async function saveVerdictPostAdmin(
       ? input.disclosureType
       : 'independent',
     actionLinkEnabled: Boolean(input.actionLinkEnabled),
-    actionLinkType: input.actionLinkType === 'preorder' ? 'preorder' : 'inquiry',
+    actionLinkType,
     publishedAt,
     updatedAt: nowIso,
   };
@@ -363,6 +452,23 @@ export async function saveVerdictPostAdmin(
   const cleanRef = (input.refCode || '').trim().slice(0, 32);
   if (cleanRef) {
     payload.refCode = cleanRef;
+  }
+
+  const cleanCheckedPill = (input.checkedPill || '').trim().slice(0, 120);
+  if (cleanCheckedPill) {
+    payload.checkedPill = cleanCheckedPill;
+  }
+
+  if (
+    input.localPriceCheck &&
+    VERDICT_LOCAL_PRICE_CHECKS.includes(input.localPriceCheck)
+  ) {
+    payload.localPriceCheck = input.localPriceCheck;
+  }
+
+  const cleanBeforeTip = (input.beforeYouSpendTip || '').trim().slice(0, 300);
+  if (cleanBeforeTip) {
+    payload.beforeYouSpendTip = cleanBeforeTip;
   }
 
   if (typeof input.readingTimeMins === 'number' && Number.isFinite(input.readingTimeMins)) {

@@ -4,6 +4,7 @@ import {
   BookOpen,
   Calendar,
   ClipboardList,
+  CloudUpload,
   Download,
   ExternalLink,
   FileSpreadsheet,
@@ -102,7 +103,12 @@ import { SeoAndLlmsCard } from './workspace/SeoAndLlmsCard';
 import { TeamAndBrandAdminsPanel } from './workspace/TeamAndBrandAdminsPanel';
 import { UpdatesCmsPanel } from './workspace/UpdatesCmsPanel';
 import { ConfirmDeleteModal } from './workspace/ConfirmDeleteModal';
+import { BrandDriveWorkspaceModal } from './owner/BrandDriveWorkspaceModal';
 import { OwnerOverviewTab } from './owner/OwnerOverviewTab';
+import {
+  canUserSyncBrandDriveWorkspace,
+  getBrandDriveWorkspaceFolderName,
+} from '../services/googleDriveWorkspaceService';
 import { VerifiedReviewsSubTab } from './owner/VerifiedReviewsSubTab';
 import {
   OwnerSettingsAccordions,
@@ -264,6 +270,13 @@ export function BusinessDashboard({
   const canEditBrandSlug = isRootAdminMode;
   const canDeleteOwnRecords =
     isRootAdminMode || isPlatformAdmin || resolvedRole === 'primary_owner';
+  const canSyncBrandDriveWorkspace = canUserSyncBrandDriveWorkspace({
+    callerEmail: currentUserEmail,
+    callerUid: currentUserUid,
+    callerRole: resolvedRole,
+    brandDoc,
+  });
+  const brandDriveFolderName = getBrandDriveWorkspaceFolderName(business.brand);
 
   const [workspaceToast, setWorkspaceToast] = useState('');
   const [pendingDeleteBooking, setPendingDeleteBooking] = useState<BookingRecord | null>(null);
@@ -493,6 +506,8 @@ export function BusinessDashboard({
   const [gmailOpen, setGmailOpen] = useState(false);
   const [formsOpen, setFormsOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [brandDriveSyncOpen, setBrandDriveSyncOpen] = useState(false);
+  const [monthlyCsvDriveConfirmOpen, setMonthlyCsvDriveConfirmOpen] = useState(false);
 
   // Editable Business Settings
   const [setBizName, setSetBizName] = useState(business.businessName);
@@ -710,14 +725,19 @@ export function BusinessDashboard({
     }
   };
 
-  const handleSaveToGoogleDrive = async () => {
+  const handleConfirmSaveMonthlyCsvToDrive = async () => {
+    if (!canSyncBrandDriveWorkspace) return;
+    setMonthlyCsvDriveConfirmOpen(false);
     setCsvFeedback(null);
     setDriveFeedback(null);
     setDriveSaving(true);
     try {
+      const strictlyBrandBookings = exportableBookings.filter(
+        (b) => b.brandSlug === business.brand
+      );
       const res = await saveMonthlyCsvToGoogleDrive({
         brandSlug: business.brand,
-        bookings: exportableBookings,
+        bookings: strictlyBrandBookings,
         monthToken: activeExportMonth,
       });
       if (res.ok) {
@@ -1081,65 +1101,78 @@ export function BusinessDashboard({
                       <span>Download CSV</span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={handleSaveToGoogleDrive}
-                      disabled={exportableBookings.length === 0 || driveSaving}
-                      className="px-3.5 min-h-[36px] rounded-xl bg-cream hover:bg-white border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition disabled:opacity-50"
-                    >
-                      {driveSaving ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-champagne shrink-0" />
-                      ) : (
-                        <ExternalLink className="w-3.5 h-3.5 text-champagne shrink-0" />
-                      )}
-                      <span>{driveSaving ? 'Saving to Drive...' : 'Save to Google Drive'}</span>
-                    </button>
+                    {canSyncBrandDriveWorkspace && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setBrandDriveSyncOpen(true)}
+                          className="px-3.5 min-h-[36px] rounded-xl bg-espresso hover:brightness-110 text-sunburst font-bold text-xs inline-flex items-center gap-1.5 transition"
+                        >
+                          <CloudUpload className="w-3.5 h-3.5 shrink-0" />
+                          <span>Sync {brandDriveFolderName}</span>
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setSheetsSyncOpen(true)}
-                      disabled={exportableBookings.length === 0}
-                      className="px-3.5 min-h-[36px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition disabled:opacity-50"
-                    >
-                      <FileSpreadsheet className="w-3.5 h-3.5 text-champagne shrink-0" />
-                      <span>Sync to Google Sheets</span>
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => setMonthlyCsvDriveConfirmOpen(true)}
+                          disabled={exportableBookings.length === 0 || driveSaving}
+                          className="px-3.5 min-h-[36px] rounded-xl bg-cream hover:bg-white border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition disabled:opacity-50"
+                        >
+                          {driveSaving ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-champagne shrink-0" />
+                          ) : (
+                            <ExternalLink className="w-3.5 h-3.5 text-champagne shrink-0" />
+                          )}
+                          <span>{driveSaving ? 'Saving to Drive...' : 'Save CSV to Drive'}</span>
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setDocsSyncOpen(true)}
-                      className="px-3.5 min-h-[36px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-champagne shrink-0" />
-                      <span>Google Docs</span>
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => setSheetsSyncOpen(true)}
+                          disabled={exportableBookings.length === 0}
+                          className="px-3.5 min-h-[36px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition disabled:opacity-50"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5 text-champagne shrink-0" />
+                          <span>Sync to Google Sheets</span>
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setGmailOpen(true)}
-                      className="px-3.5 min-h-[36px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition"
-                    >
-                      <Mail className="w-3.5 h-3.5 text-champagne shrink-0" />
-                      <span>Gmail</span>
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => setDocsSyncOpen(true)}
+                          className="px-3.5 min-h-[36px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-champagne shrink-0" />
+                          <span>Google Docs</span>
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setFormsOpen(true)}
-                      className="px-3.5 min-h-[36px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition"
-                    >
-                      <ClipboardList className="w-3.5 h-3.5 text-champagne shrink-0" />
-                      <span>Google Forms</span>
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => setGmailOpen(true)}
+                          className="px-3.5 min-h-[36px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition"
+                        >
+                          <Mail className="w-3.5 h-3.5 text-champagne shrink-0" />
+                          <span>Gmail</span>
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setPickerOpen(true)}
-                      className="px-3.5 min-h-[36px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition"
-                    >
-                      <FolderOpen className="w-3.5 h-3.5 text-champagne shrink-0" />
-                      <span>Google Picker</span>
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => setFormsOpen(true)}
+                          className="px-3.5 min-h-[36px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition"
+                        >
+                          <ClipboardList className="w-3.5 h-3.5 text-champagne shrink-0" />
+                          <span>Google Forms</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setPickerOpen(true)}
+                          className="px-3.5 min-h-[36px] rounded-xl bg-white hover:bg-cream border border-champagne/65 text-espresso font-bold text-xs inline-flex items-center gap-1.5 transition"
+                        >
+                          <FolderOpen className="w-3.5 h-3.5 text-champagne shrink-0" />
+                          <span>Google Picker</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -1168,9 +1201,11 @@ export function BusinessDashboard({
 
                 {!csvFeedback && !driveFeedback && (
                   <div className="text-[11px] text-slate">
-                    {hasGoogleOwnerAccount
-                      ? 'Google Account connected: Drive, Picker, Sheets, Docs, Gmail & Forms ready.'
-                      : 'CSV download works for every account. Sign in with Google for Drive, Picker, Sheets, Docs, Gmail & Forms.'}
+                    {!canSyncBrandDriveWorkspace
+                      ? `Google Drive & Workspace Sync is restricted to ${business.brand} Owners and Root Admin. Staff accounts can still download local CSV exports.`
+                      : hasGoogleOwnerAccount
+                        ? `Google Account connected: Sync "${brandDriveFolderName}/" (strictly scoped to ${business.brand}), Sheets, Docs, Gmail, Forms & Picker ready.`
+                        : `CSV & JSON backups work for every owner account. Sign in with Google to sync "${brandDriveFolderName}/" directly to Google Drive.`}
                   </div>
                 )}
               </div>
@@ -1649,7 +1684,8 @@ export function BusinessDashboard({
                     <option value="spa-default">spa-default</option>
                     <option value="rosiewellnessspa">rosiewellnessspa</option>
                     <option value="preorder-default">preorder-default</option>
-                    <option value="henryvoselects">henryvoselects</option>
+                    <option value="henryvoselection">henryvoselection</option>
+                    <option value="henryvoselects">henryvoselects (legacy)</option>
                     <option value="default">default</option>
                     <option value="spa-wellness">spa-wellness</option>
                     <option value="product-preorder">product-preorder</option>
@@ -1944,6 +1980,33 @@ export function BusinessDashboard({
             }
           />
 
+        {/* Brand-Scoped Google Drive Workspace Backup (Owners & Root Admin Only) */}
+        {canSyncBrandDriveWorkspace && (
+          <div className="bg-white rounded-2xl border border-[#E2C98F] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 text-sm font-bold text-espresso">
+                <FolderOpen className="w-4 h-4 text-[#C89D44]" />
+                <span>Google Drive Workspace Backup · {brandDriveFolderName}/</span>
+              </div>
+              <p className="text-xs text-slate leading-relaxed max-w-2xl">
+                Sync an organized backup of <strong className="font-mono text-espresso">{business.brand}</strong>{' '}
+                only (storefront catalog, bookings/pre-orders, CRM customers, reviews, and brand R2
+                media index) into your own separate{' '}
+                <strong className="font-mono text-espresso">My Drive / {brandDriveFolderName}/</strong>{' '}
+                folder. Other brands and platform documents are strictly excluded.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBrandDriveSyncOpen(true)}
+              className="px-4 min-h-[40px] rounded-xl bg-[#F4C430] hover:brightness-95 text-[#2E1F14] font-bold text-xs inline-flex items-center gap-2 shrink-0 transition"
+            >
+              <CloudUpload className="w-4 h-4" />
+              <span>Sync {brandDriveFolderName}</span>
+            </button>
+          </div>
+        )}
+
         {/* Root Admin Danger Zone: Delete Brand Workspace (Visible ONLY to vothanhnien@gmail.com) */}
         {isRootAdminMode && onDeleteBrand && (
           <div className="bg-red-50/75 rounded-2xl border-2 border-red-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -2053,6 +2116,74 @@ export function BusinessDashboard({
         onClose={() => setPickerOpen(false)}
         onMediaImported={isStaffRole ? undefined : onMediaUploaded}
       />
+
+      <BrandDriveWorkspaceModal
+        isOpen={brandDriveSyncOpen}
+        onClose={() => setBrandDriveSyncOpen(false)}
+        callerEmail={currentUserEmail || business.email}
+        callerUid={currentUserUid}
+        callerRole={resolvedRole}
+        brandDoc={brandDoc}
+        bookings={brandBookings}
+        customers={customers}
+        followUps={followUps}
+        reviews={brandReviews}
+      />
+
+      {monthlyCsvDriveConfirmOpen && canSyncBrandDriveWorkspace && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="monthly-csv-drive-confirm-title"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white border border-[#E2C98F] rounded-2xl shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#E5E2DC] bg-[#FAF8F5] flex items-center justify-between gap-2">
+              <h3 id="monthly-csv-drive-confirm-title" className="text-sm font-bold text-espresso">
+                Confirm Google Drive CSV Upload
+              </h3>
+              <button
+                type="button"
+                onClick={() => setMonthlyCsvDriveConfirmOpen(false)}
+                className="p-1 rounded-lg text-slate hover:text-espresso"
+                aria-label="Close confirmation dialog"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-2.5 text-xs text-slate leading-relaxed">
+              <p className="text-espresso">
+                Save the filtered CSV export for{' '}
+                <strong className="font-mono">{business.brand}</strong> (
+                <strong>{exportableBookings.length}</strong> record
+                {exportableBookings.length !== 1 ? 's' : ''}, period{' '}
+                <strong className="font-mono">{activeExportMonth}</strong>) to your Google Drive?
+              </p>
+              <p className="text-[11px]">
+                Only records from <span className="font-mono">{business.brand}</span> are included.
+                For a complete organized folder backup, use{' '}
+                <strong>Sync {brandDriveFolderName}</strong>.
+              </p>
+            </div>
+            <div className="px-5 py-3 border-t border-[#E5E2DC] bg-[#FAF8F5] flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setMonthlyCsvDriveConfirmOpen(false)}
+                className="px-3.5 min-h-[36px] rounded-xl bg-white border border-[#E5E2DC] text-xs font-bold text-espresso"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmSaveMonthlyCsvToDrive()}
+                className="px-4 min-h-[36px] rounded-xl bg-[#F4C430] hover:brightness-95 text-xs font-bold text-[#2E1F14]"
+              >
+                Confirm & Upload CSV
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Persistent Floating Bottom-Right Live Chat Drawer Toggle (hidden on mobile detail screenshots) */}
       {activeTab !== 'chat' && !chatDrawerOpen && (

@@ -360,7 +360,7 @@ export async function uploadToR2AndSaveFirestore(
   options: UploadToR2Options
 ): Promise<BrandMediaRecord> {
   const sanitized = sanitizeSlug(options.brandSlug, true);
-  const cleanBrand = sanitized.length >= 2 ? sanitized.slice(0, 64) : 'henryvoselects';
+  const cleanBrand = sanitized.length >= 2 ? sanitized.slice(0, 64) : 'henryvoselection';
   const folder: UploadFolder = options.folder || 'general';
   const requireOwner = options.requireOwner ?? true;
 

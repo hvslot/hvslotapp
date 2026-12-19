@@ -6,7 +6,7 @@ import { resolveCustomDomainBrand, VERDICT_SITE_HOST } from '../utils/resolveBra
  * - hvslot.com / www.hvslot.com -> 'homepage'
  * - app.hvslot.com -> 'app'
  * - henryvoselects.com (bare apex ONLY) -> 'verdict-site'
- * - anything else on *.hvslot.com (including henryvoselects.hvslot.com) or mapped custom brand domains -> 'storefront'
+ * - anything else on *.hvslot.com (including henryvoselection.hvslot.com) or mapped custom brand domains -> 'storefront'
  */
 export const HOME_HOSTS = new Set<string>(['hvslot.com', 'www.hvslot.com']);
 export const APP_HOSTS = new Set<string>(['app.hvslot.com']);

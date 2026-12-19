@@ -133,21 +133,21 @@ const ROSIE_BUSINESS: BusinessProfile = {
   brand: 'rosiewellnessspa',
   category: 'Spa & Wellness',
   whatsapp: '+84 826 66 22 33',
-  email: 'hello@rosiewellnessspa.com',
+  email: 'rosiewellnessspa@gmail.com',
   pass: 'rosie2026',
   templateId: 'rosiewellnessspa',
   status: 'active',
   subdomainStatus: 'active',
   enabledModes: ['booking', 'inquiry'],
   reviewMode: 'builtin',
-  gmapsUrl: 'https://search.google.com/local/writereview?placeid=HVSLOT_ROSIE',
+  gmapsUrl: 'https://maps.app.goo.gl/AnAyy1QFPj6rjJWQ9?g_st=ic',
   brandDocument: SEED_BRAND_DOCUMENTS.rosiewellnessspa,
 };
 
 export const SEED_DATABASE: HvslotDatabase = {
   reviewMode: 'builtin',
   gmapsUrl: 'https://search.google.com/local/writereview?placeid=HVSLOT_DEMO',
-  activeBrandSlug: 'henryvoselects',
+  activeBrandSlug: 'henryvoselection',
   brandDocuments: SEED_BRAND_DOCUMENTS,
   updates: SEED_UPDATES,
   chatThreads: [],
@@ -155,7 +155,7 @@ export const SEED_DATABASE: HvslotDatabase = {
     {
       code: 'HVS-849201',
       refCode: 'HVS-849201',
-      brandSlug: 'henryvoselects',
+      brandSlug: 'henryvoselection',
       guestName: 'Linh Nguyen',
       contact: '+84 90 412 8821',
       countryCode: '+84',
@@ -191,7 +191,7 @@ export const SEED_DATABASE: HvslotDatabase = {
     {
       code: 'HVS-739104',
       refCode: 'HVS-739104',
-      brandSlug: 'henryvoselects',
+      brandSlug: 'henryvoselection',
       guestName: 'Minh Tran',
       contact: '+84 91 883 0192',
       countryCode: '+84',
@@ -216,7 +216,7 @@ export const SEED_DATABASE: HvslotDatabase = {
     {
       code: 'HVS-610388',
       refCode: 'HVS-610388',
-      brandSlug: 'henryvoselects',
+      brandSlug: 'henryvoselection',
       guestName: 'Jisoo Park',
       contact: '+82 10 3829 1120',
       countryCode: '+82',
@@ -246,7 +246,7 @@ export const SEED_DATABASE: HvslotDatabase = {
     {
       code: 'HVS-502917',
       refCode: 'HVS-502917',
-      brandSlug: 'henryvoselects',
+      brandSlug: 'henryvoselection',
       guestName: 'Kenji Sato',
       contact: '+84 98 221 7740',
       countryCode: '+84',
@@ -272,7 +272,7 @@ export const SEED_DATABASE: HvslotDatabase = {
   reviews: [
     {
       id: 1,
-      brandSlug: 'henryvoselects',
+      brandSlug: 'henryvoselection',
       author: 'Jisoo Park',
       ref: 'HVS-610388',
       type: 'Pre-Order',
@@ -286,7 +286,7 @@ export const SEED_DATABASE: HvslotDatabase = {
     },
     {
       id: 2,
-      brandSlug: 'henryvoselects',
+      brandSlug: 'henryvoselection',
       author: 'Minh Tran',
       ref: 'HVS-739104',
       type: 'Pre-Order',
@@ -297,7 +297,7 @@ export const SEED_DATABASE: HvslotDatabase = {
     },
     {
       id: 3,
-      brandSlug: 'henryvoselects',
+      brandSlug: 'henryvoselection',
       author: 'Anh Le',
       ref: 'HVS-390112',
       type: 'Pre-Order',
@@ -310,8 +310,8 @@ export const SEED_DATABASE: HvslotDatabase = {
   ],
   followUps: [
     {
-      id: 'henryvoselects__linh-nguyen',
-      brandSlug: 'henryvoselects',
+      id: 'henryvoselection__linh-nguyen',
+      brandSlug: 'henryvoselection',
       memberName: 'Linh Nguyen',
       memberEmail: 'linh.guest@hvslot.com',
       memberContact: '+84 90 412 8821',
@@ -333,8 +333,8 @@ export const SEED_DATABASE: HvslotDatabase = {
       ],
     },
     {
-      id: 'henryvoselects__minh-tran',
-      brandSlug: 'henryvoselects',
+      id: 'henryvoselection__minh-tran',
+      brandSlug: 'henryvoselection',
       memberName: 'Minh Tran',
       memberContact: '+84 91 883 0192',
       isRegisteredMember: false,
@@ -347,8 +347,8 @@ export const SEED_DATABASE: HvslotDatabase = {
       followUpHistory: [],
     },
     {
-      id: 'henryvoselects__jisoo-park',
-      brandSlug: 'henryvoselects',
+      id: 'henryvoselection__jisoo-park',
+      brandSlug: 'henryvoselection',
       memberName: 'Jisoo Park',
       memberContact: '+82 10 3829 1120',
       isRegisteredMember: false,
@@ -386,19 +386,19 @@ export const SEED_DATABASE: HvslotDatabase = {
   users: {
     businesses: [
       {
-        businessName: 'HenryVoSelects',
-        brand: 'henryvoselects',
+        businessName: 'HenryVoSelection',
+        brand: 'henryvoselection',
         category: 'Physical Goods / Pre-Order',
         whatsapp: '+84 899 945 679',
         email: 'sales@henryvoselects.com',
         pass: 'hvslot2026',
-        templateId: 'henryvoselects',
+        templateId: 'henryvoselection',
         status: 'active',
         subdomainStatus: 'active',
         enabledModes: ['preorder', 'inquiry'],
         reviewMode: 'builtin',
         gmapsUrl: 'https://search.google.com/local/writereview?placeid=HVSLOT_DEMO',
-        brandDocument: SEED_BRAND_DOCUMENTS.henryvoselects,
+        brandDocument: SEED_BRAND_DOCUMENTS.henryvoselection,
       },
       ROSIE_BUSINESS,
     ],
@@ -418,7 +418,7 @@ export function sanitizeSlug(raw: string, trimEdges = false): string {
 }
 
 export function buildFollowUpDocId(brandSlug: string, memberKey: string): string {
-  const cleanBrand = sanitizeSlug(brandSlug, true) || 'henryvoselects';
+  const cleanBrand = sanitizeSlug(brandSlug, true) || 'henryvoselection';
   const cleanKey = (memberKey || 'member')
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-')
@@ -509,13 +509,23 @@ export function loadDatabase(): HvslotDatabase {
       const parsed = JSON.parse(raw) as HvslotDatabase;
       const bookings: BookingRecord[] = (parsed.bookings || []).map((b) => ({
         ...b,
-        brandSlug: b.brandSlug === 'rosiespa' ? 'rosiewellnessspa' : b.brandSlug || 'henryvoselects',
+        brandSlug:
+          b.brandSlug === 'rosiespa'
+            ? 'rosiewellnessspa'
+            : b.brandSlug === 'henryvoselects'
+              ? 'henryvoselection'
+              : b.brandSlug || 'henryvoselection',
         address:
           b.address === 'Rosie Botanical Spa Counter' ? 'Rosie Wellness Spa Counter' : b.address,
       }));
       const reviews = (parsed.reviews || []).map((r) => ({
         ...r,
-        brandSlug: r.brandSlug === 'rosiespa' ? 'rosiewellnessspa' : r.brandSlug || 'henryvoselects',
+        brandSlug:
+          r.brandSlug === 'rosiespa'
+            ? 'rosiewellnessspa'
+            : r.brandSlug === 'henryvoselects'
+              ? 'henryvoselection'
+              : r.brandSlug || 'henryvoselection',
       }));
       const businesses: BusinessProfile[] = (parsed.users?.businesses || []).map((b) =>
         b.brand === 'rosiespa'
@@ -525,18 +535,26 @@ export function loadDatabase(): HvslotDatabase {
                 b.businessName === 'Rosie Botanical Spa' ? 'Rosie Wellness Spa' : b.businessName,
               brand: 'rosiewellnessspa',
               whatsapp: b.whatsapp || '+84 826 66 22 33',
-              email: b.email === 'hello@rosiespa.com' ? 'hello@rosiewellnessspa.com' : b.email,
+              email:
+                b.email === 'hello@rosiespa.com' || b.email === 'hello@rosiewellnessspa.com'
+                  ? 'rosiewellnessspa@gmail.com'
+                  : b.email,
               templateId: b.templateId || 'rosiewellnessspa',
               status: b.status || 'active',
               subdomainStatus: b.subdomainStatus || 'active',
               enabledModes: b.enabledModes || ['booking', 'inquiry'],
             }
-          : b.brand === 'henryvoselects'
+          : b.brand === 'henryvoselects' || b.brand === 'henryvoselection'
             ? {
                 ...b,
-                businessName: 'HenryVoSelects',
+                brand: 'henryvoselection',
+                businessName:
+                  b.businessName === 'HenryVoSelects' ? 'HenryVoSelection' : b.businessName || 'HenryVoSelection',
                 category: 'Physical Goods / Pre-Order' as BusinessCategory,
-                templateId: b.templateId || 'henryvoselects',
+                templateId:
+                  b.templateId === 'henryvoselects' || !b.templateId
+                    ? 'henryvoselection'
+                    : b.templateId,
                 status: b.status || 'active',
                 subdomainStatus: b.subdomainStatus || 'active',
                 enabledModes: ['preorder', 'inquiry'],
@@ -610,7 +628,9 @@ export function loadSession(): AuthSession | null {
               ? 'Rosie Wellness Spa'
               : session.businessName,
           email:
-            session.email === 'hello@rosiespa.com' ? 'hello@rosiewellnessspa.com' : session.email,
+            session.email === 'hello@rosiespa.com' || session.email === 'hello@rosiewellnessspa.com'
+              ? 'rosiewellnessspa@gmail.com'
+              : session.email,
         };
       }
       return session;
@@ -783,8 +803,8 @@ export async function onHvslotAuth(
           });
         } else if (existingSession.role === 'guest') {
           const targetBrand =
-            sanitizeSlug(payload.brandSlug || db.activeBrandSlug || 'henryvoselects', true) ||
-            'henryvoselects';
+            sanitizeSlug(payload.brandSlug || db.activeBrandSlug || 'henryvoselection', true) ||
+            'henryvoselection';
           const followId = buildFollowUpDocId(targetBrand, existingSession.uid || existingSession.email || existingSession.contact);
           const curFollowUps = db.followUps || [];
           const hasFollowUp = curFollowUps.some(
@@ -859,8 +879,8 @@ export async function onHvslotAuth(
         });
 
         const targetBrand =
-          sanitizeSlug(payload.brandSlug || db.activeBrandSlug || 'henryvoselects', true) ||
-          'henryvoselects';
+          sanitizeSlug(payload.brandSlug || db.activeBrandSlug || 'henryvoselection', true) ||
+          'henryvoselection';
         const followId = buildFollowUpDocId(targetBrand, uid);
         const newFollowUp: MemberFollowUpRecord = {
           id: followId,
@@ -1479,8 +1499,8 @@ export async function onHvslotAuth(
         });
 
         const targetBrand =
-          sanitizeSlug(payload.brandSlug || db.activeBrandSlug || 'henryvoselects', true) ||
-          'henryvoselects';
+          sanitizeSlug(payload.brandSlug || db.activeBrandSlug || 'henryvoselection', true) ||
+          'henryvoselection';
         const followId = buildFollowUpDocId(targetBrand, uid);
         const newFollowUp: MemberFollowUpRecord = {
           id: followId,

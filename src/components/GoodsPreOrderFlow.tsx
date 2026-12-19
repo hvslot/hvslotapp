@@ -308,12 +308,12 @@ export function GoodsPreOrderFlow({
     setTimeout(() => setCopied(false), 2400);
   };
 
+  const isHenryStorefront =
+    activeBusiness.brand === 'henryvoselection' || activeBusiness.brand === 'henryvoselects';
   const resolvedWhatsapp =
-    (activeBusiness.whatsapp || '').trim() ||
-    (activeBusiness.brand === 'henryvoselects' ? '+84 899 945 679' : '');
+    (activeBusiness.whatsapp || '').trim() || (isHenryStorefront ? '+84 899 945 679' : '');
   const resolvedEmail =
-    (activeBusiness.email || '').trim() ||
-    (activeBusiness.brand === 'henryvoselects' ? 'sales@henryvoselects.com' : '');
+    (activeBusiness.email || '').trim() || (isHenryStorefront ? 'sales@henryvoselects.com' : '');
 
   const filteredCatalog =
     catFilter === 'all'

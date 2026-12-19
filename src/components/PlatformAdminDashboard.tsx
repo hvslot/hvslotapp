@@ -1614,8 +1614,8 @@ export function PlatformAdminDashboard({
                         biz.templateId ||
                         (biz.brand === 'rosiewellnessspa'
                           ? 'rosiewellnessspa'
-                          : biz.brand === 'henryvoselects'
-                            ? 'henryvoselects'
+                          : biz.brand === 'henryvoselection' || biz.brand === 'henryvoselects'
+                            ? 'henryvoselection'
                             : 'default');
                       const isSavingBrand = brandSavingSlug === biz.brand;
                       const alreadyCoAdmin =
@@ -1706,8 +1706,11 @@ export function PlatformAdminDashboard({
                                     <option value="preorder-default">
                                       Template: preorder-default
                                     </option>
+                                    <option value="henryvoselection">
+                                      Template: henryvoselection
+                                    </option>
                                     <option value="henryvoselects">
-                                      Template: henryvoselects
+                                      Template: henryvoselects (legacy)
                                     </option>
                                     <option value="default">Template: default</option>
                                     <option value="spa-wellness">Template: spa-wellness</option>
@@ -3024,7 +3027,7 @@ export function PlatformAdminDashboard({
         isOpen={contactsImportOpen}
         onClose={() => setContactsImportOpen(false)}
         onImportContact={(c) => {
-          const defaultBrand = businesses[0]?.brand || 'henryvoselects';
+          const defaultBrand = businesses[0]?.brand || 'henryvoselection';
           onImportContactToCrm?.(c, defaultBrand);
           setContactToast(`Imported ${c.name} into HVSlot CRM (${defaultBrand}) ✓`);
         }}
@@ -3149,7 +3152,7 @@ export function PlatformAdminDashboard({
         const fallbackBiz = businesses[0] || {
           uid: '',
           businessName: 'HVSlot Partner',
-          brand: 'henryvoselects',
+          brand: 'henryvoselection',
           category: 'Other Service' as const,
           whatsapp: '',
           email: '',

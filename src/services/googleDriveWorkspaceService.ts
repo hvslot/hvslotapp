@@ -1,3 +1,4 @@
+import { auth } from './firebaseClient';
 import {
   acquireGoogleWorkspaceAccessToken,
   clearWorkspaceAccessToken,
@@ -15,11 +16,13 @@ import {
   fetchVerdictSubscribersAdmin,
 } from './verdictService';
 import { fetchBrandMediaFromFirebase } from './hvslotFirestore';
+import { isRootAdmin } from '../utils/permissions';
 import type {
   BookingRecord,
   BrandCustomerProfile,
   BrandDocument,
   BrandMediaRecord,
+  BrandTeamRole,
   BusinessProfile,
   GuestProfile,
   GuestReview,
@@ -61,13 +64,13 @@ export const HVSLOT_DRIVE_TREE_BLUEPRINT: DriveSubfolderBlueprint[] = [
   {
     key: 'cms_preorder',
     name: '03_CMS_03_PreOrder_Storefronts',
-    purpose: 'Page Type 3 ([brand].hvslot.com): Physical product pre-order storefronts (e.g. henryvoselects.hvslot.com).',
+    purpose: 'Page Type 3 ([brand].hvslot.com): Physical product pre-order storefronts (e.g. henryvoselection.hvslot.com).',
     files: ['preorder_brands_manifest.json', 'preorder_brands_summary.csv'],
   },
   {
     key: 'cms_verdicts',
     name: '04_CMS_04_henryvoselects_com_Verdicts',
-    purpose: 'Page Type 4 (bare https://henryvoselects.com): 7-block personal verdicts, moderated comments, private reader contacts, and newsletter subscribers.',
+    purpose: 'Page Type 4 (bare https://henryvoselects.com): 6-block personal verdicts, moderated comments, private reader contacts, and newsletter subscribers.',
     files: [
       'verdictPosts_backup.json',
       'verdictPosts_index.csv',
@@ -100,7 +103,7 @@ export const HVSLOT_DRIVE_TREE_BLUEPRINT: DriveSubfolderBlueprint[] = [
     key: 'r2_verdicts',
     name: 'Verdict_Photos',
     parentKey: 'r2_media',
-    purpose: 'Master field-test & hero photos for henryvoselects.com issues.',
+    purpose: 'Master field-test & hero photos for henryvoselects.com verdicts.',
     files: [],
   },
   {
@@ -251,18 +254,40 @@ function buildCsv(headers: string[], rows: unknown[][]): string {
 
 function isPreorderBrand(doc: BrandDocument): boolean {
   if (doc.pageType === 'preorder') return true;
-  if (doc.templateId === 'henryvoselects' || doc.templateId === 'preorder-default' || doc.templateId === 'product-preorder') {
+  if (doc.templateId === 'henryvoselection' || doc.templateId === 'henryvoselects' || doc.templateId === 'preorder-default' || doc.templateId === 'product-preorder') {
     return true;
   }
   return doc.category === 'Physical Goods / Pre-Order';
 }
 
+function normalizeBrandSlugKey(raw?: string | null): string {
+  return (raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function assertRootAdminDriveSyncAuthorized(adminEmail?: string | null): void {
+  const signedInEmail = auth.currentUser?.email || '';
+  const callerOk = isRootAdmin(adminEmail);
+  const authOk = !signedInEmail || isRootAdmin(signedInEmail);
+  if (!callerOk || !authOk) {
+    throw new Error(
+      'Access denied: Only Primary Root Admin (vothanhnien@gmail.com) is authorized to sync the full HVSlot App workspace.'
+    );
+  }
+}
+
 /**
  * Gather live Firestore records across all 4 CMS types, R2 media inventory, and CRM contacts.
+ * Strictly gated to Primary Root Admin.
  */
 export async function compileFullHvslotBackupBundle(
   source: DriveBackupSourceData
 ): Promise<CompiledBackupBundle> {
+  assertRootAdminDriveSyncAuthorized(source.adminEmail);
+
   const [siteHomeConfig, platformPosts, verdictPosts, verdictComments, newsletterSubscribers] =
     await Promise.all([
       fetchSiteHomeConfig().catch(() => null),
@@ -433,7 +458,7 @@ function buildDailyRunbookMarkdown(bundle: CompiledBackupBundle): string {
     '- **CMS Type 1 (SaaS Marketing Site):** https://hvslot.com',
     '- **Central App & Primary Admin Console:** https://app.hvslot.com/admin',
     '- **CMS Type 2 (Service Booking Storefront Example):** https://rosiewellnessspa.hvslot.com',
-    '- **CMS Type 3 (Pre-Order Storefront Example):** https://henryvoselects.hvslot.com',
+    '- **CMS Type 3 (Pre-Order Storefront Example):** https://henryvoselection.hvslot.com',
     '- **CMS Type 4 (Personal Verdicts Site — Bare Apex Only):** https://henryvoselects.com',
     '- **Cloudflare R2 Media CDN:** https://media.hvslot.com',
     '',
@@ -444,7 +469,7 @@ function buildDailyRunbookMarkdown(bundle: CompiledBackupBundle): string {
     `- Bookings & Pre-Orders: ${bundle.bookings.length}`,
     `- Customers / Follow-Ups: ${bundle.customers.length} customers / ${bundle.followUps.length} follow-ups`,
     `- hvslot.com News Posts: ${bundle.platformPosts.length}`,
-    `- henryvoselects.com Verdict Issues: ${bundle.verdictPosts.length}`,
+    `- henryvoselects.com Verdicts: ${bundle.verdictPosts.length}`,
     `- Verdict Reader Notes (Total / Pending): ${bundle.verdictComments.length} / ${bundle.verdictComments.filter((c) => !c.approved).length}`,
     `- Verdict Newsletter Subscribers: ${bundle.newsletterSubscribers.length}`,
     `- R2 Media Assets Indexed: ${bundle.r2MediaInventory.length}`,
@@ -474,7 +499,7 @@ function buildArchitectureReadmeMarkdown(bundle: CompiledBackupBundle): string {
     '1. **hvslot.com** (`HomepageApp`) — SaaS marketing website (`siteConfig/home`, `platformPosts`).',
     '2. **[brand].hvslot.com (`pageType: "booking"`)** — Service booking storefronts (live slots, pay on arrival, HVS-XXXXXX pass, guest chat, built-in/Google reviews).',
     '3. **[brand].hvslot.com (`pageType: "preorder"`)** — Physical product pre-order storefronts (SKU batches, Vietnam COD/pickup/shipping, cross-border inquiry, parcel tracking pass).',
-    '4. **https://henryvoselects.com (bare apex ONLY — never www.)** (`VerdictSiteApp`) — Single-author 7-block personal verdicts site by Henry Vo (`verdictPosts`, `comments`, private `commentContacts`, `verdictNewsletterSubscribers`).',
+    '4. **https://henryvoselects.com (bare apex ONLY — never www)** (`VerdictSiteApp`) — Single-author 6-block personal verdicts site by Henry Vo (`verdictPosts`, `comments`, private `commentContacts`, `verdictNewsletterSubscribers`).',
     '',
     '## Google Drive Workspace Folder Structure (GitHub-style)',
     ...HVSLOT_DRIVE_TREE_BLUEPRINT.map((f) =>
@@ -490,8 +515,8 @@ function buildDeploymentChecklistMarkdown(): string {
     '## 1. Firebase Auth Authorized Domains (`gen-lang-client-0641638849`)',
     '- `hvslot.com`',
     '- `app.hvslot.com`',
-    '- `henryvoselects.com` (bare apex ONLY — do NOT add `www.henryvoselects.com`, 301-redirect `www` at Cloudflare)',
-    '- `henryvoselects.hvslot.com`',
+    '- `henryvoselects.com` (bare apex ONLY — do NOT add any `www` subdomain, 301-redirect `www` at Cloudflare)',
+    '- `henryvoselection.hvslot.com`',
     '- `rosiewellnessspa.hvslot.com`',
     '',
     '## 2. Firestore Security Rules (`ai-studio-hvslot-08bdd3df-7e46-4da8-81df-f7e18a443663`)',
@@ -500,7 +525,7 @@ function buildDeploymentChecklistMarkdown(): string {
     '- Keep newsletter emails strictly in `verdictNewsletterSubscribers/{subId}` (`isPrimaryAdmin()` read only).',
     '',
     '## 3. Cloudflare Workers & R2',
-    '- Bare apex `henryvoselects.com` serves Verdict Site; `www.henryvoselects.com` 301-redirects to `https://henryvoselects.com`.',
+    '- Bare apex `henryvoselects.com` serves Verdict Site; any `www` request 301-redirects to `https://henryvoselects.com`.',
     '- `media.hvslot.com/upload` verifies Firebase ID tokens before writing to R2.',
     '- Edge SEO Worker reads public `brands/{slug}`, `platformPosts/{slug}`, and `verdictPosts/{slug}`.',
   ].join('\n');
@@ -526,7 +551,7 @@ function buildFirestoreCollectionsMap(): Record<string, unknown> {
       'users/{uid}': 'Business owner & admin profiles',
       'guestUsers/{uid}': 'Cross-brand guest profiles',
       'admins/{uid}': 'Platform co-admins & adminInvites',
-      'verdictPosts/{slug}': 'CMS Type 4 — Bare-apex henryvoselects.com 7-block personal verdict issues (EN/VI)',
+      'verdictPosts/{slug}': 'CMS Type 4 — Bare-apex henryvoselects.com 6-block personal verdicts (EN/VI)',
       'verdictPosts/{slug}/comments/{commentId}': 'Publicly readable (approved==true) reader notes + Henry Vo [AUTHOR] replies (ZERO PII)',
       'verdictPosts/{slug}/commentContacts/{commentId}': 'Strictly private reader Email/WhatsApp (Primary Admin read only)',
       'verdictNewsletterSubscribers/{subId}': 'Private footer newsletter signups (Primary Admin read only)',
@@ -1193,3 +1218,647 @@ export function triggerLocalBackupDownload(bundle: CompiledBackupBundle): void {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+// ============================================================================
+// TIER 2: STRICTLY SCOPED PER-BRAND WORKSPACE GOOGLE DRIVE SYNC
+// Folder root: "<brandSlug> Workspace" (e.g. "henryvoselection Workspace",
+// "rosiewellnessspa Workspace") — NEVER reads or writes any cross-brand,
+// hvslot.com marketing CMS, or henryvoselects.com personal verdicts data.
+// ============================================================================
+
+export function getBrandDriveWorkspaceFolderName(brandSlug: string): string {
+  const clean = normalizeBrandSlugKey(brandSlug) || 'brand';
+  return `${clean} Workspace`;
+}
+
+export function isBrandPreorderWorkspace(brandDoc: BrandDocument): boolean {
+  return isPreorderBrand(brandDoc);
+}
+
+export function getBrandDriveTreeBlueprint(
+  brandSlug: string,
+  isPreorder: boolean
+): DriveSubfolderBlueprint[] {
+  const clean = normalizeBrandSlugKey(brandSlug) || 'brand';
+  const ordersFile = isPreorder ? `${clean}_PreOrders.csv` : `${clean}_Bookings.csv`;
+  const catalogFile = isPreorder
+    ? `${clean}_PreOrder_Products.csv`
+    : `${clean}_Services_Catalog.csv`;
+
+  return [
+    {
+      key: 'brand_daily_ops',
+      name: '00_Daily_Orders_and_Schedule',
+      purpose: isPreorder
+        ? `Live pre-orders, fulfillment tracking queue, and daily workspace runbook for ${clean}.`
+        : `Live service bookings, follow-up queue, and daily workspace runbook for ${clean}.`,
+      files: [ordersFile, `${clean}_FollowUps_Queue.csv`, 'Workspace_Overview_README.md'],
+    },
+    {
+      key: 'brand_storefront',
+      name: '01_Storefront_and_Catalog',
+      purpose: isPreorder
+        ? `Storefront settings and physical product pre-order catalog exclusively for ${clean}.hvslot.com.`
+        : `Storefront settings and service booking menu exclusively for ${clean}.hvslot.com.`,
+      files: [`${clean}_Storefront_Manifest.json`, catalogFile],
+    },
+    {
+      key: 'brand_r2_media',
+      name: '02_Brand_R2_Media',
+      purpose: `Cloudflare R2 (media.hvslot.com) URL index exclusively for ${clean} plus master asset subfolders.`,
+      files: [`${clean}_R2_Media_Index.csv`, `${clean}_R2_Media_Manifest.json`],
+    },
+    {
+      key: 'brand_r2_logos',
+      name: 'Brand_Logos',
+      parentKey: 'brand_r2_media',
+      purpose: `Master logo files for ${clean}.`,
+      files: [],
+    },
+    {
+      key: 'brand_r2_catalog',
+      name: 'Catalog_Photos',
+      parentKey: 'brand_r2_media',
+      purpose: isPreorder
+        ? `Master product photos for ${clean} pre-order SKUs.`
+        : `Master service & venue photos for ${clean}.`,
+      files: [],
+    },
+    {
+      key: 'brand_crm',
+      name: '03_Customers_and_Reviews',
+      purpose: `CRM customers, guest reviews, and full CRM JSON backup exclusively for ${clean}.`,
+      files: [`${clean}_Customers_CRM.csv`, `${clean}_Reviews.csv`, `${clean}_CRM_Backup.json`],
+    },
+    {
+      key: 'brand_snapshots',
+      name: '04_Workspace_Snapshots',
+      purpose: `Dated full restore JSON snapshots exclusively for ${clean} Workspace.`,
+      files: [`Snapshot_YYYY-MM-DD/${clean}_Workspace_Backup_YYYY-MM-DD.json`],
+    },
+  ];
+}
+
+export interface BrandDriveSyncPermissionInput {
+  callerEmail?: string | null;
+  callerUid?: string | null;
+  callerRole?: BrandTeamRole | 'platform_admin' | null;
+  brandDoc: BrandDocument;
+}
+
+/**
+ * Checks whether the current user is permitted to sync a specific brand's Drive Workspace.
+ * Allowed:
+ *  - Primary Root Admin (vothanhnien@gmail.com)
+ *  - Primary Owner or Brand Admin of THIS exact brand
+ * Denied:
+ *  - Staff role
+ *  - Any owner/user belonging to a different brand
+ */
+export function canUserSyncBrandDriveWorkspace(
+  params: BrandDriveSyncPermissionInput
+): boolean {
+  const email = (params.callerEmail || auth.currentUser?.email || '').trim().toLowerCase();
+  const uid = (params.callerUid || auth.currentUser?.uid || '').trim();
+
+  if (isRootAdmin(email) || isRootAdmin(auth.currentUser?.email)) {
+    return true;
+  }
+
+  if (params.callerRole === 'staff') {
+    return false;
+  }
+
+  const targetSlug = normalizeBrandSlugKey(params.brandDoc.brandSlug);
+  if (!targetSlug) return false;
+
+  const ownerEmail = (
+    params.brandDoc.ownerEmail ||
+    params.brandDoc.businessInfo?.email ||
+    ''
+  )
+    .trim()
+    .toLowerCase();
+  const ownerUid = (params.brandDoc.ownerUid || '').trim();
+  const adminUids = Array.isArray(params.brandDoc.adminUids) ? params.brandDoc.adminUids : [];
+
+  if (uid && ownerUid && uid === ownerUid) return true;
+  if (uid && adminUids.includes(uid)) return true;
+  if (email && ownerEmail && email === ownerEmail) return true;
+  if (params.callerRole === 'primary_owner' || params.callerRole === 'brand_admin') {
+    return true;
+  }
+  return false;
+}
+
+function assertBrandDriveSyncAuthorized(params: BrandDriveSyncPermissionInput): void {
+  if (!canUserSyncBrandDriveWorkspace(params)) {
+    throw new Error(
+      `Access denied: Only the owner of "${params.brandDoc.brandSlug}" or Primary Root Admin can sync "${getBrandDriveWorkspaceFolderName(params.brandDoc.brandSlug)}" to Google Drive.`
+    );
+  }
+}
+
+export interface BrandDriveBackupSourceData {
+  callerEmail: string;
+  callerUid?: string;
+  callerRole?: BrandTeamRole | 'platform_admin';
+  brandDoc: BrandDocument;
+  bookings: BookingRecord[];
+  customers: BrandCustomerProfile[];
+  followUps: MemberFollowUpRecord[];
+  reviews: GuestReview[];
+}
+
+export interface CompiledBrandBackupBundle {
+  scope: 'single_brand_workspace';
+  workspaceFolderName: string;
+  brandSlug: string;
+  businessName: string;
+  pageType: 'booking' | 'preorder';
+  generatedAt: string;
+  dateStamp: string;
+  syncedByEmail: string;
+  brandDoc: BrandDocument;
+  bookings: BookingRecord[];
+  customers: BrandCustomerProfile[];
+  followUps: MemberFollowUpRecord[];
+  reviews: GuestReview[];
+  r2MediaInventory: Array<{
+    source: string;
+    folder: string;
+    label: string;
+    url: string;
+    uploadedAt?: string;
+  }>;
+}
+
+/**
+ * Compiles a strictly single-brand backup bundle for `<brandSlug> Workspace`.
+ * Hard-filters every record by exact `brandSlug` match and NEVER touches other brands,
+ * `hvslot.com` platform CMS, `henryvoselects.com` verdicts, or cross-brand accounts.
+ */
+export async function compileBrandWorkspaceBackupBundle(
+  source: BrandDriveBackupSourceData
+): Promise<CompiledBrandBackupBundle> {
+  assertBrandDriveSyncAuthorized({
+    callerEmail: source.callerEmail,
+    callerUid: source.callerUid,
+    callerRole: source.callerRole,
+    brandDoc: source.brandDoc,
+  });
+
+  const targetSlug = normalizeBrandSlugKey(source.brandDoc.brandSlug);
+  const isPreorder = isPreorderBrand(source.brandDoc);
+
+  // Strict single-brand filtering (zero cross-brand leakage)
+  const scopedBookings = (source.bookings || []).filter(
+    (b) => normalizeBrandSlugKey(b.brandSlug) === targetSlug
+  );
+  const scopedCustomers = (source.customers || []).filter(
+    (c) => normalizeBrandSlugKey(c.brandSlug) === targetSlug
+  );
+  const scopedFollowUps = (source.followUps || []).filter(
+    (f) => normalizeBrandSlugKey(f.brandSlug) === targetSlug
+  );
+  const scopedReviews = (source.reviews || []).filter(
+    (r) => normalizeBrandSlugKey(r.brandSlug) === targetSlug
+  );
+
+  // Query ONLY this brand's own R2 media subcollection
+  const mediaRecords = await fetchBrandMediaFromFirebase(targetSlug).catch(
+    () => [] as BrandMediaRecord[]
+  );
+
+  const r2Map = new Map<
+    string,
+    { source: string; folder: string; label: string; url: string; uploadedAt?: string }
+  >();
+  const pushUrl = (entry: {
+    source: string;
+    folder: string;
+    label: string;
+    url?: string;
+    uploadedAt?: string;
+  }) => {
+    const url = (entry.url || '').trim();
+    if (!url || !/^https?:\/\//i.test(url)) return;
+    if (!r2Map.has(url)) {
+      r2Map.set(url, { ...entry, url });
+    }
+  };
+
+  mediaRecords.forEach((rec) => {
+    pushUrl({
+      source: `brands/${targetSlug}/media`,
+      folder: rec.folder || 'general',
+      label: rec.fileName || 'media',
+      url: rec.fileUrl,
+      uploadedAt: rec.uploadedAt,
+    });
+  });
+
+  pushUrl({
+    source: 'brand.media.logoUrl',
+    folder: 'logos',
+    label: `${source.brandDoc.businessName} Logo`,
+    url: source.brandDoc.media?.logoUrl,
+  });
+  pushUrl({
+    source: 'brand.media.heroUrl',
+    folder: 'general',
+    label: `${source.brandDoc.businessName} Hero`,
+    url: source.brandDoc.media?.heroUrl,
+  });
+
+  if (isPreorder) {
+    (source.brandDoc.products || []).forEach((p) => {
+      pushUrl({
+        source: 'brand.product',
+        folder: 'catalog',
+        label: p.name,
+        url: p.imageUrl,
+      });
+    });
+  } else {
+    (source.brandDoc.services || []).forEach((s) => {
+      pushUrl({
+        source: 'brand.service',
+        folder: 'catalog',
+        label: s.name,
+        url: s.imageUrl,
+      });
+    });
+  }
+
+  const now = new Date();
+  const dateStamp = now.toISOString().slice(0, 10);
+
+  return {
+    scope: 'single_brand_workspace',
+    workspaceFolderName: getBrandDriveWorkspaceFolderName(targetSlug),
+    brandSlug: targetSlug,
+    businessName: source.brandDoc.businessName || targetSlug,
+    pageType: isPreorder ? 'preorder' : 'booking',
+    generatedAt: now.toISOString(),
+    dateStamp,
+    syncedByEmail: (source.callerEmail || auth.currentUser?.email || '').trim(),
+    brandDoc: source.brandDoc,
+    bookings: scopedBookings,
+    customers: scopedCustomers,
+    followUps: scopedFollowUps,
+    reviews: scopedReviews,
+    r2MediaInventory: Array.from(r2Map.values()),
+  };
+}
+
+function buildBrandWorkspaceReadmeMarkdown(bundle: CompiledBrandBackupBundle): string {
+  const isPreorder = bundle.pageType === 'preorder';
+  return [
+    `# ${bundle.workspaceFolderName} — Brand Backup & Daily Operations`,
+    '',
+    `- **Brand Name:** ${bundle.businessName}`,
+    `- **Brand Slug:** \`${bundle.brandSlug}\``,
+    `- **Workspace Type:** ${isPreorder ? 'Physical Product Pre-Order Storefront' : 'Service Booking Storefront'}`,
+    `- **Live Storefront URL:** https://${bundle.brandSlug}.hvslot.com/`,
+    `- **Private Owner Console:** https://app.hvslot.com/${bundle.brandSlug}`,
+    `- **Last Synced:** ${bundle.generatedAt}`,
+    `- **Synced By:** ${bundle.syncedByEmail || 'Brand Owner'}`,
+    '',
+    '## Isolation Guarantee',
+    `This Google Drive folder contains data exclusively for **${bundle.brandSlug}**. No other brands, platform CMS records, or external sites are included.`,
+    '',
+    '## Current Workspace Counts',
+    `- ${isPreorder ? 'Pre-Orders' : 'Bookings'}: ${bundle.bookings.length}`,
+    `- ${isPreorder ? 'Pre-Order Products' : 'Services'}: ${isPreorder ? (bundle.brandDoc.products || []).length : (bundle.brandDoc.services || []).length}`,
+    `- Customers CRM: ${bundle.customers.length}`,
+    `- Follow-Up Tasks: ${bundle.followUps.length}`,
+    `- Reviews: ${bundle.reviews.length}`,
+    `- Brand R2 Media Assets Indexed: ${bundle.r2MediaInventory.length}`,
+  ].join('\n');
+}
+
+function buildBrandWorkspaceFiles(bundle: CompiledBrandBackupBundle): Array<{
+  folderKey: string;
+  fileName: string;
+  mimeType: string;
+  content: string;
+}> {
+  const slug = bundle.brandSlug;
+  const isPreorder = bundle.pageType === 'preorder';
+
+  const ordersCsv = buildCsv(
+    [
+      'Code',
+      'Type',
+      'Status',
+      'Guest Name',
+      'Contact',
+      'Email',
+      'Item / Summary',
+      'Date & Time',
+      'Total',
+      'Tracking Status',
+      'Courier',
+      'Tracking Number',
+      'Source',
+      'Staff Note',
+    ],
+    bundle.bookings.map((b) => [
+      b.code,
+      b.type,
+      b.status,
+      b.guestName,
+      b.contact,
+      b.email || '',
+      b.item,
+      b.datetime,
+      b.total,
+      b.trackingStatus || '',
+      b.courierName || '',
+      b.trackingNumber || '',
+      b.source || '',
+      b.staffNote || '',
+    ])
+  );
+
+  const followUpsCsv = buildCsv(
+    ['ID', 'Member Name', 'Contact', 'Email', 'Status', 'Priority', 'Channel', 'Next Follow-Up', 'Note'],
+    bundle.followUps.map((f) => [
+      f.id,
+      f.memberName,
+      f.memberContact,
+      f.memberEmail || '',
+      f.followUpStatus,
+      f.priority,
+      f.preferredChannel,
+      f.nextFollowUpDate,
+      f.followUpNote,
+    ])
+  );
+
+  const catalogCsv = isPreorder
+    ? buildCsv(
+        ['ID', 'Ref Code', 'Product Name', 'Category', 'Base Price (VND)', 'Batch / Window', 'Active', 'Description', 'Image URL'],
+        (bundle.brandDoc.products || []).map((p) => [
+          p.id,
+          p.refCode || '',
+          p.name,
+          p.category || '',
+          p.basePriceVnd ?? '',
+          p.batchLabel || '',
+          p.isActive === false ? 'Hidden' : 'Active',
+          p.description || '',
+          p.imageUrl || '',
+        ])
+      )
+    : buildCsv(
+        ['ID', 'Ref Code', 'Service Name', 'Category', 'Duration (mins)', 'Price (VND)', 'Active', 'Description', 'Image URL'],
+        (bundle.brandDoc.services || []).map((s) => [
+          s.id,
+          s.refCode || '',
+          s.name,
+          s.category || '',
+          s.durationMins ?? '',
+          s.priceVnd ?? '',
+          s.isActive === false ? 'Hidden' : 'Active',
+          s.description || '',
+          s.imageUrl || '',
+        ])
+      );
+
+  const mediaCsv = buildCsv(
+    ['Source', 'Folder', 'Label', 'Public URL', 'Uploaded At'],
+    bundle.r2MediaInventory.map((m) => [
+      m.source,
+      m.folder,
+      m.label,
+      m.url,
+      m.uploadedAt || '',
+    ])
+  );
+
+  const customersCsv = buildCsv(
+    ['ID', 'Full Name', 'Phone', 'Email', 'Country Group', 'Last Source', 'Total Orders', 'Estimated Spend'],
+    bundle.customers.map((c) => [
+      c.id,
+      c.fullName,
+      c.phone,
+      c.email || '',
+      c.countryGroup || '',
+      c.lastSource || '',
+      c.totalBookingsCount,
+      c.totalEstimatedSpend,
+    ])
+  );
+
+  const reviewsCsv = buildCsv(
+    ['ID', 'Author', 'Ref', 'Type', 'Rating', 'Approved', 'Comment', 'Owner Reply', 'Date'],
+    bundle.reviews.map((r) => [
+      r.id,
+      r.author,
+      r.ref || '',
+      r.type,
+      r.rating,
+      r.approved ? 'Yes' : 'Pending',
+      r.comment,
+      r.ownerReply || '',
+      r.date,
+    ])
+  );
+
+  return [
+    {
+      folderKey: 'brand_daily_ops',
+      fileName: isPreorder ? `${slug}_PreOrders.csv` : `${slug}_Bookings.csv`,
+      mimeType: 'text/csv',
+      content: ordersCsv,
+    },
+    {
+      folderKey: 'brand_daily_ops',
+      fileName: `${slug}_FollowUps_Queue.csv`,
+      mimeType: 'text/csv',
+      content: followUpsCsv,
+    },
+    {
+      folderKey: 'brand_daily_ops',
+      fileName: 'Workspace_Overview_README.md',
+      mimeType: 'text/markdown',
+      content: buildBrandWorkspaceReadmeMarkdown(bundle),
+    },
+    {
+      folderKey: 'brand_storefront',
+      fileName: `${slug}_Storefront_Manifest.json`,
+      mimeType: 'application/json',
+      content: JSON.stringify(bundle.brandDoc, null, 2),
+    },
+    {
+      folderKey: 'brand_storefront',
+      fileName: isPreorder ? `${slug}_PreOrder_Products.csv` : `${slug}_Services_Catalog.csv`,
+      mimeType: 'text/csv',
+      content: catalogCsv,
+    },
+    {
+      folderKey: 'brand_r2_media',
+      fileName: `${slug}_R2_Media_Index.csv`,
+      mimeType: 'text/csv',
+      content: mediaCsv,
+    },
+    {
+      folderKey: 'brand_r2_media',
+      fileName: `${slug}_R2_Media_Manifest.json`,
+      mimeType: 'application/json',
+      content: JSON.stringify(bundle.r2MediaInventory, null, 2),
+    },
+    {
+      folderKey: 'brand_crm',
+      fileName: `${slug}_Customers_CRM.csv`,
+      mimeType: 'text/csv',
+      content: customersCsv,
+    },
+    {
+      folderKey: 'brand_crm',
+      fileName: `${slug}_Reviews.csv`,
+      mimeType: 'text/csv',
+      content: reviewsCsv,
+    },
+    {
+      folderKey: 'brand_crm',
+      fileName: `${slug}_CRM_Backup.json`,
+      mimeType: 'application/json',
+      content: JSON.stringify(
+        {
+          brandSlug: bundle.brandSlug,
+          generatedAt: bundle.generatedAt,
+          customers: bundle.customers,
+          followUps: bundle.followUps,
+          reviews: bundle.reviews,
+        },
+        null,
+        2
+      ),
+    },
+  ];
+}
+
+/**
+ * Syncs ONE single brand's isolated workspace to Google Drive under
+ * `My Drive / <brandSlug> Workspace/` (e.g. `henryvoselection Workspace/` or `rosiewellnessspa Workspace/`).
+ * Allowed strictly for that brand's Owner/Brand Admin or Primary Root Admin.
+ */
+export async function syncBrandWorkspaceToGoogleDrive(
+  source: BrandDriveBackupSourceData,
+  onProgress?: (ev: DriveSyncProgressEvent) => void
+): Promise<DriveSyncResult> {
+  try {
+    const bundle = await compileBrandWorkspaceBackupBundle(source);
+    const blueprint = getBrandDriveTreeBlueprint(bundle.brandSlug, bundle.pageType === 'preorder');
+    const filesToWrite = buildBrandWorkspaceFiles(bundle);
+    const totalSteps = blueprint.length + 2 + filesToWrite.length + 1;
+    let completed = 0;
+
+    const emit = (step: string, detail: string) => {
+      completed += 1;
+      onProgress?.({ step, detail, completedCount: completed, totalCount: totalSteps });
+    };
+
+    // 1. Separate brand-specific root folder: "<brandSlug> Workspace"
+    const rootFolderName = bundle.workspaceFolderName;
+    const rootFolder = await findOrCreateDriveFolder(rootFolderName);
+    emit('Brand workspace folder ready', `${rootFolderName}/`);
+
+    const folderMap = new Map<string, { id: string; webViewLink: string; name: string }>();
+    const folderLinks: DriveFolderLinkResult[] = [];
+
+    const topLevel = blueprint.filter((f) => !f.parentKey);
+    const nested = blueprint.filter((f) => Boolean(f.parentKey));
+
+    for (const def of topLevel) {
+      const folder = await findOrCreateDriveFolder(def.name, rootFolder.id);
+      folderMap.set(def.key, { ...folder, name: def.name });
+      folderLinks.push({ key: def.key, name: def.name, ...folder });
+      emit('Subfolder ready', `${rootFolderName}/${def.name}/`);
+    }
+
+    for (const def of nested) {
+      const parent = def.parentKey ? folderMap.get(def.parentKey) : undefined;
+      if (!parent) continue;
+      const folder = await findOrCreateDriveFolder(def.name, parent.id);
+      folderMap.set(def.key, { ...folder, name: `${parent.name}/${def.name}` });
+      folderLinks.push({
+        key: def.key,
+        name: `${parent.name}/${def.name}`,
+        ...folder,
+      });
+      emit('Nested folder ready', `${parent.name}/${def.name}/`);
+    }
+
+    let filesWritten = 0;
+    for (const file of filesToWrite) {
+      const targetFolder = folderMap.get(file.folderKey);
+      if (!targetFolder) continue;
+      await upsertDriveTextFile({
+        parentId: targetFolder.id,
+        fileName: file.fileName,
+        mimeType: file.mimeType,
+        content: file.content,
+      });
+      filesWritten += 1;
+      emit('Synced brand file', `${targetFolder.name}/${file.fileName}`);
+    }
+
+    const archiveParent = folderMap.get('brand_snapshots');
+    let snapshotFolderUrl: string | undefined;
+    if (archiveParent) {
+      const snapshotFolderName = `Snapshot_${bundle.dateStamp}`;
+      const snapshotFolder = await findOrCreateDriveFolder(snapshotFolderName, archiveParent.id);
+      snapshotFolderUrl = snapshotFolder.webViewLink;
+      emit('Snapshot folder ready', `04_Workspace_Snapshots/${snapshotFolderName}/`);
+
+      const snapFileName = `${bundle.brandSlug}_Workspace_Backup_${bundle.dateStamp}.json`;
+      await upsertDriveTextFile({
+        parentId: snapshotFolder.id,
+        fileName: snapFileName,
+        mimeType: 'application/json',
+        content: JSON.stringify(bundle, null, 2),
+      });
+      filesWritten += 1;
+      emit('Brand snapshot saved', `04_Workspace_Snapshots/${snapshotFolderName}/${snapFileName}`);
+    }
+
+    return {
+      ok: true,
+      rootFolderId: rootFolder.id,
+      rootFolderUrl: rootFolder.webViewLink,
+      snapshotFolderUrl,
+      folders: folderLinks,
+      filesWritten,
+      syncedAt: bundle.generatedAt,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      folders: [],
+      filesWritten: 0,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'Could not sync brand workspace to Google Drive.',
+    };
+  }
+}
+
+export function triggerLocalBrandBackupDownload(bundle: CompiledBrandBackupBundle): void {
+  const blob = new Blob([JSON.stringify(bundle, null, 2)], {
+    type: 'application/json;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${bundle.brandSlug}_Workspace_Backup_${bundle.dateStamp}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+

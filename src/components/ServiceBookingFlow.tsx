@@ -270,10 +270,12 @@ export function ServiceBookingFlow({
     }
   };
 
+  const isHenryStorefront =
+    brandSlug === 'henryvoselection' || brandSlug === 'henryvoselects';
   const resolvedWhatsapp =
-    businessWhatsapp.trim() || (brandSlug === 'henryvoselects' ? '+84 899 945 679' : '');
+    businessWhatsapp.trim() || (isHenryStorefront ? '+84 899 945 679' : '');
   const resolvedEmail =
-    businessEmail.trim() || (brandSlug === 'henryvoselects' ? 'sales@henryvoselects.com' : '');
+    businessEmail.trim() || (isHenryStorefront ? 'sales@henryvoselects.com' : '');
 
   const summaryText = confirmedBooking
     ? [

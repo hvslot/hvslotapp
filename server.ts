@@ -118,7 +118,7 @@ function sanitizeSlug(raw: string): string {
     .replace(/[^a-z0-9-]+/g, '-')
     .replace(/-{2,}/g, '-')
     .replace(/^-+|-+$/g, '');
-  return clean || 'henryvoselects';
+  return clean || 'henryvoselection';
 }
 
 function sanitizeFileName(raw: string): string {
@@ -1425,7 +1425,7 @@ async function startServer() {
           return;
         }
 
-        const brandSlug = sanitizeSlug(String(formData.get('brandSlug') || 'henryvoselects'));
+        const brandSlug = sanitizeSlug(String(formData.get('brandSlug') || 'henryvoselection'));
         const rawFolder = String(formData.get('folder') || 'general').trim();
         const folder = ALLOWED_FOLDERS.has(rawFolder) ? rawFolder : 'general';
         const safeName = sanitizeFileName(fileEntry.name);

@@ -115,9 +115,11 @@ export function hasGlobalSourcingItemInCart(cartItems: BookingCartItem[]): boole
 
 export interface TimeSlotOption {
   timeStr: string; // "09:00"
-  label: string; // "09:00" or "14:30 (Earliest)"
+  label: string; // "09:00" or "14:30 (Earliest)" or "00:30 (+1 day)"
   isEarliest?: boolean;
   disabled?: boolean;
+  isNextDay?: boolean;
+  actualDate?: string; // YYYY-MM-DD in venue timezone (rolls over +1 day for overnight 00:00-01:59)
 }
 
 export interface ScheduleCalculationResult {
@@ -125,9 +127,16 @@ export interface ScheduleCalculationResult {
   recommendedDate: string;
   minLeadDays: number;
   availableTimeSlots: TimeSlotOption[];
+  allTimeSlots?: TimeSlotOption[];
   helperText: string;
   isClosedDay: boolean;
   requiresGlobalLeadWarning: boolean;
+}
+
+export function addDaysToIsoDate(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y || 2026, (m || 1) - 1, (d || 1) + days));
+  return dt.toISOString().slice(0, 10);
 }
 
 /**
@@ -279,20 +288,47 @@ export function calculateScheduleOptions(params: {
 
       const serviceMinLeadMins = cfg.serviceMinLeadMinutes;
       const step = Math.max(15, cfg.slotIntervalMinutes || 30);
+      const nextDayTag =
+        lang === 'vi'
+          ? '(hôm sau)'
+          : lang === 'ko'
+            ? '(익일)'
+            : lang === 'ja'
+              ? '(翌日)'
+              : '(+1 day)';
+      const isOvernightWindow = rawCloseMinutes > 24 * 60;
+      const afterMidnightCloseMins = isOvernightWindow ? closeLimitMinutes - 24 * 60 : -1;
 
       for (let m = openMinutes; m <= closeLimitMinutes; m += step) {
         const hh = Math.floor(m / 60) % 24;
         const mm = m % 60;
         const timeStr = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+        const rawIsAfterMidnight = m >= 24 * 60;
+
+        // If the guest is booking RIGHT NOW during the early morning (00:00–01:59 GMT+7)
+        // for a slot still ahead this same morning, keep it on today's calendar date;
+        // otherwise overnight 00:00–01:59 slots roll over to targetDate + 1 day so they are never in the past.
+        let isNextDay = rawIsAfterMidnight;
+        let effectiveMinuteForTodayCheck = m;
+        if (
+          rawIsAfterMidnight &&
+          targetDate === todayStr &&
+          currentMinutesNow <= afterMidnightCloseMins &&
+          hh * 60 + mm >= currentMinutesNow + serviceMinLeadMins
+        ) {
+          isNextDay = false;
+          effectiveMinuteForTodayCheck = hh * 60 + mm;
+        }
+        const actualDate = isNextDay ? addDaysToIsoDate(targetDate, 1) : targetDate;
 
         let isDisabled = false;
         if (!params.urgentOverride && targetDate === todayStr) {
           if (isPreorder) {
             const pickupBufferMins = cfg.preorderLeadTimes.pickupMinHours * 60;
-            if (m < currentMinutesNow + pickupBufferMins) {
+            if (effectiveMinuteForTodayCheck < currentMinutesNow + pickupBufferMins) {
               isDisabled = true;
             }
-          } else if (m < currentMinutesNow + serviceMinLeadMins) {
+          } else if (effectiveMinuteForTodayCheck < currentMinutesNow + serviceMinLeadMins) {
             isDisabled = true;
           }
         }
@@ -303,11 +339,14 @@ export function calculateScheduleOptions(params: {
           earliestFound = true;
         }
 
+        const baseLabel = isNextDay ? `${timeStr} ${nextDayTag}` : timeStr;
         slots.push({
           timeStr,
-          label: isEarliest ? `${timeStr} ${tr.earliestTag}` : timeStr,
+          label: isEarliest ? `${baseLabel} ${tr.earliestTag}` : baseLabel,
           isEarliest,
           disabled: isDisabled,
+          isNextDay,
+          actualDate,
         });
       }
     }
@@ -315,6 +354,7 @@ export function calculateScheduleOptions(params: {
     return {
       dayHours,
       isClosed,
+      allSlots: slots,
       available: slots.filter((s) => !s.disabled),
     };
   };
@@ -343,7 +383,7 @@ export function calculateScheduleOptions(params: {
       ? params.selectedDate
       : earliestDateStr;
 
-  const { dayHours, isClosed, available } = buildSlotsForDate(selectedDate);
+  const { dayHours, isClosed, available, allSlots } = buildSlotsForDate(selectedDate);
 
   // Build localized Helper Text
   let helperText = '';
@@ -376,6 +416,7 @@ export function calculateScheduleOptions(params: {
     recommendedDate: earliestDateStr,
     minLeadDays: minDays,
     availableTimeSlots: available,
+    allTimeSlots: allSlots,
     helperText,
     isClosedDay: isClosed,
     requiresGlobalLeadWarning: hasGlobal,

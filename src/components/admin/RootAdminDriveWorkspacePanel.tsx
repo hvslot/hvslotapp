@@ -24,7 +24,9 @@ import {
 import {
   compileFullHvslotBackupBundle,
   DRIVE_PRIMARY_FOLDER_NAME,
+  getBrandDriveWorkspaceFolderName,
   HVSLOT_DRIVE_TREE_BLUEPRINT,
+  isBrandPreorderWorkspace,
   syncHvslotWorkspaceToGoogleDrive,
   triggerLocalBackupDownload,
   type CompiledBackupBundle,
@@ -43,6 +45,7 @@ import type {
   MemberFollowUpRecord,
 } from '../../types/hvslot';
 import { isRootAdmin } from '../../utils/permissions';
+import { BrandDriveWorkspaceModal } from '../owner/BrandDriveWorkspaceModal';
 
 interface RootAdminDriveWorkspacePanelProps {
   adminEmail: string;
@@ -107,9 +110,18 @@ export function RootAdminDriveWorkspacePanel({
   const [syncResult, setSyncResult] = useState<DriveSyncResult | null>(null);
   const [downloadingJson, setDownloadingJson] = useState(false);
   const [copiedBlueprint, setCopiedBlueprint] = useState(false);
+  const [selectedBrandForSync, setSelectedBrandForSync] = useState<BrandDocument | null>(null);
 
   const authorized = isRootAdmin(adminEmail);
   const googleSignedIn = isGoogleAccountSignedIn();
+
+  const sortedBrandDocs = useMemo(
+    () =>
+      Object.values(brandDocuments || {}).sort((a, b) =>
+        (a.brandSlug || '').localeCompare(b.brandSlug || '')
+      ),
+    [brandDocuments]
+  );
 
   const sourceData = useMemo<DriveBackupSourceData>(
     () => ({
@@ -542,7 +554,7 @@ export function RootAdminDriveWorkspacePanel({
             </div>
             <p className="text-slate leading-relaxed">
               <span className="font-mono">pageType: &quot;preorder&quot;</span> (e.g.{' '}
-              <span className="font-mono">henryvoselects.hvslot.com</span>) — SKU batches, Vietnam
+              <span className="font-mono">henryvoselection.hvslot.com</span>) — SKU batches, Vietnam
               COD/shipping, parcel tracking pass. Backed up to{' '}
               <span className="font-mono">03_CMS_03_PreOrder_Storefronts/</span>.
             </p>
@@ -554,9 +566,9 @@ export function RootAdminDriveWorkspacePanel({
               <span>4. https://henryvoselects.com (Bare-Apex Verdicts)</span>
             </div>
             <p className="text-slate leading-relaxed">
-              Single-author 7-block verdicts by Henry Vo (never <span className="font-mono">www.</span>
-              ), moderated notes + <span className="font-mono">[AUTHOR]</span> replies, private{' '}
-              <span className="font-mono">commentContacts</span> & newsletter emails. Backed up to{' '}
+              Single-author 6-block verdicts by Henry Vo (bare apex only), moderated notes +{' '}
+              <span className="font-mono">[AUTHOR]</span> replies, private{' '}
+              <span className="font-mono">commentContacts</span> &amp; newsletter emails. Backed up to{' '}
               <span className="font-mono">04_CMS_04_henryvoselects_com_Verdicts/</span>.
             </p>
           </div>
@@ -668,6 +680,104 @@ export function RootAdminDriveWorkspacePanel({
           })}
         </div>
       </div>
+
+      {/* 5b. Separate Individual Brand Workspaces Sync & Rights Matrix */}
+      <div className="bg-white border border-[#E5E2DC] rounded-2xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-espresso flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[#C89D44]" />
+              <span>Separate Brand Workspaces &amp; Drive Sync Rights</span>
+            </h2>
+            <p className="text-xs text-slate mt-0.5">
+              Each brand owner can ONLY sync their own separate Drive folder (e.g.{' '}
+              <span className="font-mono">henryvoselection Workspace/</span> or{' '}
+              <span className="font-mono">rosiewellnessspa Workspace/</span>). As Root Admin, you
+              can sync either the entire <span className="font-mono">HVSlot App/</span> above OR any
+              individual brand workspace below.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+          <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-3 space-y-1">
+            <div className="font-bold text-emerald-950">Root Admin (vothanhnien@gmail.com)</div>
+            <p className="text-[11px] text-emerald-900 leading-relaxed">
+              Full right to sync the entire <span className="font-mono">HVSlot App/</span> (all 4
+              CMS types + R2 + CRM) AND any separate <span className="font-mono">&lt;brand&gt; Workspace/</span>.
+            </p>
+          </div>
+          <div className="rounded-xl bg-[#FAF8F5] border border-[#E2C98F] p-3 space-y-1">
+            <div className="font-bold text-espresso">Brand Owners (Primary Owner / Admin)</div>
+            <p className="text-[11px] text-slate leading-relaxed">
+              Strictly limited to syncing their OWN brand&apos;s{' '}
+              <span className="font-mono">&lt;brand&gt; Workspace/</span> only. Zero access to other
+              brands, <span className="font-mono">hvslot.com</span>, or{' '}
+              <span className="font-mono">henryvoselects.com</span> verdicts.
+            </p>
+          </div>
+          <div className="rounded-xl bg-[#FAF8F5] border border-[#E5E2DC] p-3 space-y-1">
+            <div className="font-bold text-espresso">Brand Staff</div>
+            <p className="text-[11px] text-slate leading-relaxed">
+              No Google Drive Workspace Sync rights (local CSV download only).
+            </p>
+          </div>
+        </div>
+
+        {sortedBrandDocs.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
+            {sortedBrandDocs.map((doc) => {
+              const folderName = getBrandDriveWorkspaceFolderName(doc.brandSlug);
+              const isPreorder = isBrandPreorderWorkspace(doc);
+              return (
+                <div
+                  key={doc.brandSlug}
+                  className="rounded-xl border border-[#E5E2DC] bg-[#FAF8F5]/70 p-3.5 flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-bold text-espresso truncate">
+                        {folderName}/
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-white border border-[#E5E2DC] text-[10px] font-bold text-slate shrink-0">
+                        {isPreorder ? 'Pre-Order' : 'Booking'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate truncate">
+                      {doc.businessName} · Owner:{' '}
+                      <span className="font-mono">
+                        {doc.ownerEmail || doc.businessInfo?.email || 'Assigned'}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedBrandForSync(doc)}
+                    className="w-full px-3 min-h-[34px] rounded-xl bg-white border border-[#E2C98F] hover:bg-[#F6EBD2]/60 text-xs font-bold text-espresso inline-flex items-center justify-center gap-1.5 transition"
+                  >
+                    <CloudUpload className="w-3.5 h-3.5 text-[#C89D44]" />
+                    <span>Sync {folderName}</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {selectedBrandForSync && (
+        <BrandDriveWorkspaceModal
+          isOpen={Boolean(selectedBrandForSync)}
+          onClose={() => setSelectedBrandForSync(null)}
+          callerEmail={adminEmail}
+          callerRole="platform_admin"
+          brandDoc={selectedBrandForSync}
+          bookings={bookings}
+          customers={customers}
+          followUps={followUps}
+          reviews={reviews}
+        />
+      )}
 
       {/* 6. Explicit User Confirmation Modal before Mutating Google Drive */}
       {confirmModalOpen && (

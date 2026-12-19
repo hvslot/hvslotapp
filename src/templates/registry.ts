@@ -49,6 +49,7 @@ const TEMPLATE_MAP: Record<BrandTemplateId, ComponentType<BrandTemplateProps>> =
   rosiewellnessspa: RosieWellnessSpaTemplate,
   'spa-default': SpaDefaultBookingTemplate,
   'spa-wellness': SpaDefaultBookingTemplate,
+  henryvoselection: HenryVoSelectsTemplate,
   henryvoselects: HenryVoSelectsTemplate,
   'preorder-default': PreOrderDefaultBookingTemplate,
   'product-preorder': PreOrderDefaultBookingTemplate,

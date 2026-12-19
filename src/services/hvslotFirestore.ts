@@ -115,7 +115,7 @@ function sanitizeAttachment(att: MediaAttachment): MediaAttachment | null {
     key: att.key ? String(att.key).slice(0, 300) : undefined,
     folder,
     uploadedAt: String(att.uploadedAt || new Date().toISOString()).slice(0, 64),
-    brandSlug: String(att.brandSlug || 'henryvoselects').toLowerCase().slice(0, 64),
+    brandSlug: String(att.brandSlug || 'henryvoselection').toLowerCase().slice(0, 64),
     uploadedBy: att.uploadedBy ? String(att.uploadedBy).slice(0, 128) : undefined,
     contentType: att.contentType ? String(att.contentType).slice(0, 120) : undefined,
     sizeBytes:
@@ -868,6 +868,16 @@ export async function saveBookingToFirebase(record: BookingRecord): Promise<void
       treatmentPreference: record.treatmentPreference
         ? String(record.treatmentPreference).slice(0, 200)
         : undefined,
+      therapistGenderPref: record.therapistGenderPref
+        ? String(record.therapistGenderPref).slice(0, 40)
+        : undefined,
+      pressurePref: record.pressurePref
+        ? String(record.pressurePref).slice(0, 40)
+        : undefined,
+      englishReceiptRequested:
+        typeof record.englishReceiptRequested === 'boolean'
+          ? record.englishReceiptRequested
+          : undefined,
       fulfillmentMethod: record.fulfillmentMethod
         ? String(record.fulfillmentMethod).slice(0, 80)
         : undefined,

@@ -2,6 +2,11 @@ import {
   getLocalizedBusinessInfoText,
   getLocalizedItemText,
 } from '../i18n/translations';
+import {
+  applyRosieNonDestructiveFallbacks,
+  buildRosieTop10Faqs,
+  ROSIE_OFFICIAL_CONTACT,
+} from '../templates/rosiewellnessspa/rosieData';
 import type {
   BrandDocument,
   BrandFaqItem,
@@ -15,6 +20,7 @@ import type {
   VerdictLanguage,
   VerdictPost,
 } from '../types/hvslot';
+import { getEffectiveBookingRules } from './i18nData';
 
 export const HVSLOT_JSONLD_SCRIPT_ID = 'hvslot-jsonld';
 
@@ -59,6 +65,7 @@ export function isPreorderBrandDoc(
 ): boolean {
   if (
     brandDoc.pageType === 'preorder' ||
+    brandDoc.templateId === 'henryvoselection' ||
     brandDoc.templateId === 'henryvoselects' ||
     brandDoc.templateId === 'preorder-default' ||
     brandDoc.templateId === 'product-preorder' ||
@@ -232,6 +239,9 @@ function clearStorefrontSeoExtras(): void {
     .forEach((n) => n.remove());
   clearHvslotJsonLd();
   removeMetaTag('name', 'keywords');
+  removeMetaTag('name', 'geo.region');
+  removeMetaTag('name', 'geo.placename');
+  removeMetaTag('name', 'geo.position');
 }
 
 export function applyPortalNoIndexSeo(title: string, description: string): void {
@@ -516,12 +526,14 @@ export interface ApplyPublicBrandSeoOptions {
 }
 
 export function applyPublicBrandSeo(
-  brandDoc: BrandDocument,
+  rawBrandDoc: BrandDocument,
   lang: LangCode,
   activeItemCode?: string,
   options?: ApplyPublicBrandSeoOptions
 ): void {
   if (typeof document === 'undefined') return;
+  const isRosie = rawBrandDoc.brandSlug === 'rosiewellnessspa';
+  const brandDoc = isRosie ? applyRosieNonDestructiveFallbacks(rawBrandDoc) : rawBrandDoc;
   const baseBrandUrl = `https://${brandDoc.brandSlug}.hvslot.com/`;
   const isPreorder = isPreorderBrandDoc(brandDoc);
 
@@ -542,6 +554,16 @@ export function applyPublicBrandSeo(
 
   document.documentElement.lang = lang;
   setMetaTag('name', 'robots', 'index, follow');
+
+  if (isRosie) {
+    setMetaTag('name', 'geo.region', ROSIE_OFFICIAL_CONTACT.geoRegion);
+    setMetaTag('name', 'geo.placename', ROSIE_OFFICIAL_CONTACT.geoPlacename);
+    setMetaTag('name', 'geo.position', ROSIE_OFFICIAL_CONTACT.geoPosition);
+  } else {
+    removeMetaTag('name', 'geo.region');
+    removeMetaTag('name', 'geo.placename');
+    removeMetaTag('name', 'geo.position');
+  }
 
   const matchedItem = findBrandItemByRefCode(brandDoc, activeItemCode);
   const city = (brandDoc.businessInfo.city || '').trim();
@@ -618,7 +640,7 @@ export function applyPublicBrandSeo(
 
   const activeServices = sortCatalogItems(brandDoc.services.filter(isCatalogItemVisible));
   const activeProducts = sortCatalogItems(brandDoc.products.filter(isCatalogItemVisible));
-  const localizedInfo = getLocalizedBusinessInfoText(brandDoc.businessInfo, lang);
+  const localizedInfo = getLocalizedBusinessInfoText(brandDoc.businessInfo, lang, brandDoc.i18n);
   const schemaType = resolveBrandSchemaType(brandDoc);
   const sameAsList = Array.isArray(brandDoc.businessInfo.sameAs)
     ? brandDoc.businessInfo.sameAs.map((u) => u.trim()).filter((u) => /^https?:\/\//i.test(u))
@@ -626,11 +648,17 @@ export function applyPublicBrandSeo(
   const realReviewsBlock = buildRealReviewsJsonLd(options?.approvedReviews);
 
   const effectiveFaqs =
-    localizedInfo.faqs.length > 0
-      ? localizedInfo.faqs
-      : isPreorder
-        ? getDefaultPreorderFaqs(brandDoc)
-        : getDefaultServiceBookingFaqs(brandDoc);
+    isRosie && localizedInfo.faqs.length < 6
+      ? buildRosieTop10Faqs(
+          getEffectiveBookingRules(brandDoc),
+          lang,
+          brandDoc.businessInfo.whatsapp || ROSIE_OFFICIAL_CONTACT.phoneDisplay
+        )
+      : localizedInfo.faqs.length > 0
+        ? localizedInfo.faqs
+        : isPreorder
+          ? getDefaultPreorderFaqs(brandDoc)
+          : getDefaultServiceBookingFaqs(brandDoc);
 
   const ldFaqs = effectiveFaqs.slice(0, 10).map((f) => ({
     '@type': 'Question',
@@ -812,8 +840,9 @@ export function applyPublicBrandSeo(
               '@type': 'Offer',
               name: `${loc.name} — ${v.label}`,
               url: itemUrl,
-              price: String(v.priceVnd),
-              priceCurrency: currency,
+              ...(v.priceVnd > 0
+                ? { price: String(v.priceVnd), priceCurrency: currency }
+                : {}),
               availability,
               itemOffered: {
                 '@type': 'Service',
@@ -829,8 +858,9 @@ export function applyPublicBrandSeo(
                 '@type': 'Offer',
                 name: `${loc.name} (${s.durationMins} min)`,
                 url: itemUrl,
-                price: String(s.priceVnd),
-                priceCurrency: currency,
+                ...(s.priceVnd > 0
+                  ? { price: String(s.priceVnd), priceCurrency: currency }
+                  : {}),
                 availability,
                 itemOffered: {
                   '@type': 'Service',
@@ -852,18 +882,70 @@ export function applyPublicBrandSeo(
       typeof brandDoc.businessInfo.geoLng === 'number' &&
       Number.isFinite(brandDoc.businessInfo.geoLng);
 
+    const mapsLink = (
+      brandDoc.businessInfo.googleMapsUrl ||
+      brandDoc.googleMapsReviewUrl ||
+      ''
+    ).trim();
+    const postalMatch = (brandDoc.businessInfo.location || '').match(/\b(\d{5,6})\b/);
+    const configuredRatingBlock =
+      !realReviewsBlock.aggregateRating &&
+      typeof brandDoc.businessInfo.googleRating === 'number' &&
+      brandDoc.businessInfo.googleRating > 0 &&
+      typeof brandDoc.businessInfo.googleReviewCount === 'number' &&
+      brandDoc.businessInfo.googleReviewCount > 0
+        ? {
+            aggregateRating: {
+              '@type': 'AggregateRating',
+              ratingValue: String(brandDoc.businessInfo.googleRating),
+              reviewCount: String(brandDoc.businessInfo.googleReviewCount),
+              bestRating: '5',
+              worstRating: '1',
+            },
+          }
+        : {};
+
+    const defaultDayHours = brandDoc.schedulingConfig?.weeklyHours?.mon;
+    const opensTime = defaultDayHours?.openTime || (isRosie ? '09:00' : '');
+    const closesTime = defaultDayHours?.closeTime || (isRosie ? '02:00' : '');
+    const openingHoursSpecification =
+      (defaultDayHours?.isOpen || isRosie) && opensTime && closesTime
+        ? [
+            {
+              '@type': 'OpeningHoursSpecification',
+              dayOfWeek: [
+                'Monday',
+                'Tuesday',
+                'Wednesday',
+                'Thursday',
+                'Friday',
+                'Saturday',
+                'Sunday',
+              ],
+              opens: opensTime,
+              closes: closesTime,
+            },
+          ]
+        : undefined;
+
+    const rawPhone = brandDoc.businessInfo.whatsapp || brandDoc.businessInfo.phone || '';
+    const schemaTelephone = isRosie
+      ? rawPhone.replace(/[^\d+]/g, '') || '+84826662233'
+      : rawPhone || undefined;
+
     const businessNode: Record<string, unknown> = {
       '@type': schemaType,
       '@id': `${baseBrandUrl}#business`,
       name: brandDoc.businessName,
       description: buildEffectiveSeoDescription(brandDoc),
       url: baseBrandUrl,
-      telephone: brandDoc.businessInfo.whatsapp || brandDoc.businessInfo.phone || undefined,
+      telephone: schemaTelephone,
       email: brandDoc.businessInfo.email || undefined,
       image: brandDoc.media.heroUrl || brandDoc.media.logoUrl || undefined,
       priceRange: (brandDoc.businessInfo.priceRange || '').trim() || undefined,
       openingHours: brandDoc.businessInfo.hours || undefined,
-      hasMap: (brandDoc.businessInfo.googleMapsUrl || '').trim() || undefined,
+      ...(openingHoursSpecification ? { openingHoursSpecification } : {}),
+      hasMap: /^https?:\/\//i.test(mapsLink) ? mapsLink : undefined,
       ...(brandDoc.businessInfo.location || city || neighborhood
         ? {
             address: {
@@ -871,6 +953,7 @@ export function applyPublicBrandSeo(
               streetAddress: brandDoc.businessInfo.location || undefined,
               addressLocality: city || undefined,
               addressRegion: neighborhood || undefined,
+              postalCode: postalMatch ? postalMatch[1] : undefined,
               addressCountry: country,
             },
           }
@@ -886,6 +969,7 @@ export function applyPublicBrandSeo(
         : {}),
       ...(sameAsList.length > 0 ? { sameAs: sameAsList } : {}),
       keywords: keywords || undefined,
+      ...configuredRatingBlock,
       ...realReviewsBlock,
       ...(serviceOffers.length > 0
         ? {
@@ -986,7 +1070,7 @@ export function buildLlmsPreviewMarkdown(input: LlmsPreviewInput): string {
         '## Active Showcase Storefronts',
         '',
         '- [Rosie Wellness Spa](https://rosiewellnessspa.hvslot.com/) — Editorial Wellness Service Booking Engine (Da Nang)',
-        '- [HenryVoSelects](https://henryvoselects.hvslot.com/) — Direct-from-Origin Retail Pre-Order Engine (Vietnam)',
+        '- [HenryVoSelection](https://henryvoselection.hvslot.com/) — Direct-from-Origin Retail Pre-Order Engine (Vietnam)',
         ''
       );
     }
@@ -1161,7 +1245,7 @@ function toBareApexUrl(path: string): string {
 
 /**
  * Bare-apex SEO + OpenGraph + hreflang + Schema.org JSON-LD for https://henryvoselects.com
- * Strictly NEVER outputs www.henryvoselects.com.
+ * Strictly bare apex ONLY — never outputs a www subdomain.
  * Omits reviewRating whenever ratingValue is null/undefined.
  */
 export function applyVerdictSiteSeo(opts: ApplyVerdictSiteSeoOptions): void {
@@ -1238,13 +1322,17 @@ export function applyVerdictSiteSeo(opts: ApplyVerdictSiteSeoOptions): void {
           ? 'SoftwareApplication'
           : post.category === 'service'
             ? 'Service'
-            : 'Place';
+            : post.category === 'general'
+              ? 'Thing'
+              : 'Place';
+
+    const resolvedReviewBody = (post.summary || post.verdictHeadline || '').trim();
 
     const reviewNode: Record<string, unknown> = {
       '@type': 'Review',
       '@id': `${canonicalUrl}#review`,
       name: post.verdictHeadline || post.title,
-      reviewBody: post.summary,
+      reviewBody: resolvedReviewBody,
       author: authorNode,
       datePublished: post.publishedAt,
       dateModified: post.updatedAt || post.publishedAt,
@@ -1305,7 +1393,7 @@ export function applyVerdictSiteSeo(opts: ApplyVerdictSiteSeoOptions): void {
       mainEntityOfPage: canonicalUrl,
       headline: post.seoTitle || post.title,
       alternativeHeadline: post.verdictHeadline,
-      description: post.seoDescription || post.summary,
+      description: post.seoDescription || post.summary || post.verdictHeadline,
       inLanguage: post.language,
       datePublished: post.publishedAt,
       dateModified: post.updatedAt || post.publishedAt,

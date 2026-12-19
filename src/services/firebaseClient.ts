@@ -7,7 +7,9 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import {
+  doc,
   enableNetwork,
+  getDocFromServer,
   getFirestore,
   initializeFirestore,
 } from 'firebase/firestore';
@@ -37,10 +39,7 @@ function createFirestoreInstance(firebaseApp: FirebaseApp, databaseId: string): 
       firebaseApp,
       typeof window !== 'undefined'
         ? {
-            experimentalForceLongPolling: true,
-            experimentalLongPollingOptions: {
-              timeoutSeconds: 20,
-            },
+            experimentalAutoDetectLongPolling: true,
           }
         : {},
       databaseId
@@ -120,6 +119,13 @@ if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
     void ensureFirestoreNetwork();
   });
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+        void ensureFirestoreNetwork();
+      }
+    });
+  }
 }
 
 export enum OperationType {
@@ -230,7 +236,15 @@ export function formatFirebaseAuthError(error: unknown): string {
 }
 
 async function testConnection() {
-  // Non-blocking silent check
+  if (typeof window === 'undefined' || navigator.onLine === false) return;
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.warn('Firestore connection check: client reported offline; attempting network recovery.');
+      void ensureFirestoreNetwork();
+    }
+  }
 }
 
 void testConnection();

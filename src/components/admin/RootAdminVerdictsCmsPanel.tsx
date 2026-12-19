@@ -24,6 +24,7 @@ import type {
   VerdictComment,
   VerdictDisclosureType,
   VerdictLanguage,
+  VerdictLocalPriceCheck,
   VerdictNewsletterSubscriber,
   VerdictPost,
   VerdictSpecRow,
@@ -42,6 +43,7 @@ import {
   setVerdictCommentApprovedAdmin,
   uploadVerdictImageToR2,
   VERDICT_BADGES,
+  VERDICT_LOCAL_PRICE_CHECKS,
 } from '../../services/verdictService';
 import { getProductRefCode, getServiceRefCode } from '../../utils/seo';
 import { isRootAdmin } from '../../utils/permissions';
@@ -51,6 +53,25 @@ interface RootAdminVerdictsCmsPanelProps {
   brandDocuments: Record<string, BrandDocument>;
 }
 
+const STANDARD_COLD_FACT_ROWS: Array<{ label: string; valuePlaceholder: string }> = [
+  {
+    label: 'Area / Origin',
+    valuePlaceholder: 'e.g. An Thuong, Da Nang / Central Highlands',
+  },
+  {
+    label: 'Real Price',
+    valuePlaceholder: 'VND + approx. USD, noting VAT or deposit terms',
+  },
+  {
+    label: 'Language & Payment',
+    valuePlaceholder: 'English level + VietQR / Cash / Foreign Card reality',
+  },
+  {
+    label: 'Status / Availability',
+    valuePlaceholder: 'e.g. Verified in person · Dec 2026',
+  },
+];
+
 interface VerdictFormState {
   slug: string;
   published: boolean;
@@ -58,18 +79,23 @@ interface VerdictFormState {
   altSlug: string;
   category: VerdictCategory;
   refCode: string;
+  checkedPill: string;
   readingTimeInput: string;
   verdictBadge: VerdictBadge;
+  localPriceCheck: VerdictLocalPriceCheck | '';
   title: string;
   verdictHeadline: string;
   itemName: string;
-  summary: string;
+  /** Preserved silently for backward compatibility on legacy verdicts */
+  legacySummary: string;
+  /** Preserved silently for backward compatibility on legacy verdicts */
+  legacyPros: string[];
   specs: VerdictSpecRow[];
   bodyMarkdown: string;
+  beforeYouSpendTip: string;
   usageStepsText: string;
   heroImageUrl: string;
   galleryUrls: string[];
-  prosText: string;
   consText: string;
   whoItsFor: string;
   whoShouldSkip: string;
@@ -93,18 +119,21 @@ function createEmptyVerdictForm(): VerdictFormState {
     altSlug: '',
     category: 'physical',
     refCode: '',
+    checkedPill: '',
     readingTimeInput: '',
     verdictBadge: 'Worth It',
+    localPriceCheck: '',
     title: '',
     verdictHeadline: '',
     itemName: '',
-    summary: '',
+    legacySummary: '',
+    legacyPros: [],
     specs: [{ label: '', value: '' }],
     bodyMarkdown: '',
+    beforeYouSpendTip: '',
     usageStepsText: '',
     heroImageUrl: '',
     galleryUrls: [],
-    prosText: '',
     consText: '',
     whoItsFor: '',
     whoShouldSkip: '',
@@ -112,7 +141,7 @@ function createEmptyVerdictForm(): VerdictFormState {
     actionLinkEnabled: false,
     actionLinkType: 'preorder',
     actionLinkLabel: 'Pre-order',
-    linkedBrandSlug: 'henryvoselects',
+    linkedBrandSlug: '',
     linkedItemRefCode: '',
     externalUrl: '',
     seoTitle: '',
@@ -129,22 +158,25 @@ function postToForm(post: VerdictPost): VerdictFormState {
     altSlug: post.altSlug || '',
     category: post.category,
     refCode: post.refCode || '',
+    checkedPill: post.checkedPill || '',
     readingTimeInput:
       typeof post.readingTimeMins === 'number' ? String(post.readingTimeMins) : '',
     verdictBadge: post.verdictBadge || 'Worth It',
+    localPriceCheck: post.localPriceCheck || '',
     title: post.title,
     verdictHeadline: post.verdictHeadline,
     itemName: post.itemName,
-    summary: post.summary,
+    legacySummary: post.summary || '',
+    legacyPros: post.pros || [],
     specs:
       post.specs && post.specs.length > 0
         ? post.specs.map((s) => ({ ...s }))
         : [{ label: '', value: '' }],
     bodyMarkdown: post.bodyMarkdown,
+    beforeYouSpendTip: post.beforeYouSpendTip || '',
     usageStepsText: (post.usageSteps || []).join('\n'),
     heroImageUrl: post.heroImageUrl || '',
     galleryUrls: post.galleryUrls || [],
-    prosText: (post.pros || []).join('\n'),
     consText: (post.cons || []).join('\n'),
     whoItsFor: post.whoItsFor || '',
     whoShouldSkip: post.whoShouldSkip || '',
@@ -153,8 +185,15 @@ function postToForm(post: VerdictPost): VerdictFormState {
     actionLinkType: post.actionLinkType || 'preorder',
     actionLinkLabel:
       post.actionLinkLabel ||
-      (post.actionLinkType === 'inquiry' ? 'Direct Inquiry' : 'Pre-order'),
-    linkedBrandSlug: post.linkedBrandSlug || '',
+      (post.actionLinkType === 'whatsapp'
+        ? 'Ask Henry on WhatsApp'
+        : post.actionLinkType === 'inquiry'
+          ? 'Direct Inquiry'
+          : 'Pre-order'),
+    linkedBrandSlug:
+      post.linkedBrandSlug?.trim().toLowerCase() === 'henryvoselects'
+        ? 'henryvoselection'
+        : post.linkedBrandSlug || '',
     linkedItemRefCode: post.linkedItemRefCode || '',
     externalUrl: post.externalUrl || '',
     seoTitle: post.seoTitle || '',
@@ -324,6 +363,25 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
     }));
   };
 
+  const handleInsertStandardColdFacts = () => {
+    setForm((prev) => {
+      const existingNonEmpty = prev.specs.filter(
+        (r) => r.label.trim() !== '' || r.value.trim() !== ''
+      );
+      const existingLabels = new Set(
+        existingNonEmpty.map((r) => r.label.trim().toLowerCase())
+      );
+      const toAdd: VerdictSpecRow[] = STANDARD_COLD_FACT_ROWS.filter(
+        (std) => !existingLabels.has(std.label.toLowerCase())
+      ).map((std) => ({ label: std.label, value: '' }));
+      const merged = [...existingNonEmpty, ...toAdd].slice(0, 20);
+      return {
+        ...prev,
+        specs: merged.length > 0 ? merged : [{ label: '', value: '' }],
+      };
+    });
+  };
+
   const handleRemoveSpecRow = (idx: number) => {
     setForm((prev) => {
       const next = prev.specs.filter((_, i) => i !== idx);
@@ -399,10 +457,6 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
         .map((line) => line.trim())
         .filter(Boolean);
 
-      const pros = form.prosText
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean);
       const cons = form.consText
         .split('\n')
         .map((line) => line.trim())
@@ -413,9 +467,23 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
         : new Date().toISOString();
 
       const effectiveActionType: VerdictActionLinkType =
-        form.actionLinkType === 'preorder' && isCuratedProductCategory
-          ? 'preorder'
-          : 'inquiry';
+        form.actionLinkType === 'preorder'
+          ? isCuratedProductCategory
+            ? 'preorder'
+            : 'whatsapp'
+          : form.actionLinkType === 'whatsapp'
+            ? 'whatsapp'
+            : 'inquiry';
+
+      const normalizedBrandSlug =
+        form.linkedBrandSlug.trim().toLowerCase() === 'henryvoselects'
+          ? 'henryvoselection'
+          : form.linkedBrandSlug.trim();
+      const resolvedLinkedBrandSlug =
+        normalizedBrandSlug ||
+        (form.actionLinkEnabled && effectiveActionType === 'preorder'
+          ? 'henryvoselection'
+          : undefined);
 
       const saved = await saveVerdictPostAdmin({
         slug: cleanSlug,
@@ -424,20 +492,23 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
         altSlug: form.altSlug.trim() ? sanitizeVerdictSlug(form.altSlug) : undefined,
         category: form.category,
         refCode: form.refCode.trim() || undefined,
+        checkedPill: form.checkedPill.trim() || undefined,
         readingTimeMins: Number.isFinite(parsedReadMins as number)
           ? parsedReadMins
           : undefined,
         verdictBadge: form.verdictBadge,
+        localPriceCheck: form.localPriceCheck || undefined,
         title: form.title.trim(),
         verdictHeadline: form.verdictHeadline.trim(),
         itemName: form.itemName.trim(),
-        summary: form.summary.trim(),
+        summary: form.legacySummary.trim() || undefined,
         specs: cleanSpecs,
         bodyMarkdown: form.bodyMarkdown,
+        beforeYouSpendTip: form.beforeYouSpendTip.trim() || undefined,
         usageSteps,
         heroImageUrl: form.heroImageUrl.trim(),
         galleryUrls: form.galleryUrls,
-        pros,
+        pros: form.legacyPros,
         cons,
         whoItsFor: form.whoItsFor.trim(),
         whoShouldSkip: form.whoShouldSkip.trim(),
@@ -445,12 +516,9 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
         actionLinkEnabled: form.actionLinkEnabled,
         actionLinkType: effectiveActionType,
         actionLinkLabel: form.actionLinkLabel.trim() || undefined,
-        linkedBrandSlug: form.actionLinkEnabled
-          ? form.linkedBrandSlug.trim() ||
-            (effectiveActionType === 'preorder' ? 'henryvoselects' : undefined)
-          : form.linkedBrandSlug.trim() || undefined,
+        linkedBrandSlug: resolvedLinkedBrandSlug,
         linkedItemRefCode:
-          form.linkedBrandSlug.trim() && form.linkedItemRefCode.trim()
+          resolvedLinkedBrandSlug && form.linkedItemRefCode.trim()
             ? form.linkedItemRefCode.trim()
             : undefined,
         externalUrl: form.externalUrl.trim() || undefined,
@@ -475,7 +543,7 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
           : `Saved draft "${saved.slug}" (not publicly visible yet).`
       );
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Failed to save verdict issue.');
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to save verdict.');
     } finally {
       setSaving(false);
     }
@@ -514,7 +582,7 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
       }
       setStatusMessage(`Deleted verdict "${post.slug}".`);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Could not delete verdict issue.');
+      setErrorMessage(err instanceof Error ? err.message : 'Could not delete verdict.');
     }
   };
 
@@ -604,13 +672,13 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
       <div className="rounded-2xl border border-[#E5E2DC] bg-white p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="text-[11px] font-mono uppercase tracking-[0.16em] text-[#9A7222] font-semibold">
-            Single-Author Editorial CMS · https://henryvoselects.com
+            Single-Author Editorial CMS · https://henryvoselects.com · One Fact, One Home
           </div>
           <h2 className="mt-1 text-xl font-bold text-[#2E1F14]">
-            Henry Vo Verdicts CMS (7-Block Modular Issues)
+            Henry Vo Verdicts CMS (6-Block Zero-Repeat Verdicts)
           </h2>
           <p className="mt-1 text-xs text-[#6E737B]">
-            Author byline fixed to Henry Vo — Da Nang, Vietnam. Private comment contacts stay isolated in `commentContacts` (Primary Admin only).
+            Author byline: Henry Vo — Independent Local Sales Agent in Vietnam (Area strength: Da Nang &amp; Central Vietnam). Free to read · No paywalls · Unsponsored. Private comment contacts stay isolated in `commentContacts` (Primary Admin only).
           </p>
         </div>
 
@@ -625,7 +693,7 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
-            <span>Issues ({posts.length})</span>
+            <span>Verdicts ({posts.length})</span>
           </button>
 
           <button
@@ -681,20 +749,20 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
         </div>
       )}
 
-      {/* SUB-TAB 1: 7-BLOCK MODULAR ISSUES CRUD */}
+      {/* SUB-TAB 1: 6-BLOCK ZERO-REPEAT VERDICTS CRUD */}
       {subTab === 'posts' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left: Issues List */}
+          {/* Left: Verdicts List */}
           <div className="lg:col-span-4 rounded-2xl border border-[#E5E2DC] bg-white p-4 space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-[#2E1F14]">Verdict Issues</h3>
+              <h3 className="text-sm font-bold text-[#2E1F14]">Saved Verdicts</h3>
               <button
                 type="button"
                 onClick={startNewPost}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#4A3525] text-white text-xs font-semibold hover:bg-[#3A291C] cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5 text-[#F4C430]" />
-                <span>New Issue</span>
+                <span>New Verdict</span>
               </button>
             </div>
 
@@ -716,11 +784,12 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
                 className="rounded-lg border border-[#E5E2DC] bg-[#FAF8F5] px-2.5 py-1.5 text-xs text-[#2E1F14]"
               >
                 <option value="all">All Categories</option>
-                <option value="physical">Physical</option>
-                <option value="service">Service</option>
-                <option value="digital">Digital</option>
-                <option value="lease">Lease</option>
-                <option value="property">Property</option>
+                <option value="physical">Physical Product</option>
+                <option value="digital">Digital Product</option>
+                <option value="lease">Commercial Lease</option>
+                <option value="property">Commercial Property</option>
+                <option value="general">General Blog / Local Guide</option>
+                <option value="service">Local Service</option>
               </select>
             </div>
 
@@ -732,7 +801,7 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
               </div>
             ) : filteredPosts.length === 0 ? (
               <p className="text-xs text-[#6E737B] py-6 text-center">
-                No verdict issues yet. Draft your first issue on the right.
+                No saved verdicts yet. Draft your first verdict on the right.
               </p>
             ) : (
               <div className="space-y-2 max-h-[760px] overflow-y-auto pr-1">
@@ -802,7 +871,7 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
                             type="button"
                             onClick={() => handleDeletePost(post)}
                             className="p-1.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-700 cursor-pointer"
-                            title="Delete issue"
+                            title="Delete verdict"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -815,16 +884,16 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
             )}
           </div>
 
-          {/* Right: 7-Block Modular Editor */}
+          {/* Right: 6-Block Zero-Repeat Editor */}
           <form
             onSubmit={handleSavePost}
             className="lg:col-span-8 rounded-2xl border border-[#E5E2DC] bg-white p-5 sm:p-6 space-y-6"
           >
-            {/* Sticky-like top save bar */}
+            {/* Top save bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#EFECE6]">
               <div>
                 <h3 className="text-base font-bold text-[#2E1F14]">
-                  {editingSlug ? `Editing Issue: ${editingSlug}` : 'Draft New Verdict Issue'}
+                  {editingSlug ? `Editing Verdict: ${editingSlug}` : 'Draft New Verdict'}
                 </h3>
                 <div className="mt-1 flex items-center gap-2 text-xs text-[#6E737B]">
                   <span className="font-mono">{currentPreviewUrl}</span>
@@ -855,16 +924,16 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
               </label>
             </div>
 
-            {/* BLOCK 1: ISSUE HEADER & TITLE */}
+            {/* BLOCK 1: VERDICT HEADER & FRESHNESS */}
             <fieldset className="rounded-xl border border-[#EAE6DE] bg-[#FAF8F5]/70 p-4 space-y-4">
               <legend className="px-2 text-[11px] font-mono uppercase tracking-[0.16em] text-[#9A7222] font-semibold">
-                Block 1 · Issue Header &amp; Title
+                Block 1 · Verdict Header &amp; Freshness
               </legend>
 
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-[#4A3525] mb-1">
-                    Ref Code
+                    Verdict Ref Code
                   </label>
                   <input
                     type="text"
@@ -873,9 +942,12 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
                     onChange={(e) =>
                       setForm((prev) => ({ ...prev, refCode: e.target.value }))
                     }
-                    placeholder="HVS-V01"
+                    placeholder="Verdict0001"
                     className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs font-mono text-[#2E1F14]"
                   />
+                  <p className="mt-1 text-[10px] text-[#6E737B]">
+                    Editorial ID (separate from Block 6 SKU match).
+                  </p>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[#4A3525] mb-1">
@@ -910,10 +982,11 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
                     className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14]"
                   >
                     <option value="physical">Physical Product</option>
-                    <option value="service">Local Service</option>
-                    <option value="digital">Digital Tool</option>
+                    <option value="digital">Digital Product</option>
                     <option value="lease">Commercial Lease</option>
                     <option value="property">Commercial Property</option>
+                    <option value="general">General Blog / Local Guide</option>
+                    <option value="service">Local Service</option>
                   </select>
                 </div>
                 <div>
@@ -934,10 +1007,26 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
                 </div>
               </div>
 
+              <div>
+                <label className="block text-xs font-semibold text-[#4A3525] mb-1">
+                  Checked / Tested Pill (freshness verification shown directly under title)
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={form.checkedPill}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, checkedPill: e.target.value }))
+                  }
+                  placeholder="Checked in person · Dec 2026 · Da Nang"
+                  className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14]"
+                />
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-[#4A3525] mb-1">
-                    Issue Title *
+                    Verdict Title *
                   </label>
                   <input
                     type="text"
@@ -992,7 +1081,7 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[#4A3525] mb-1">
-                    Issue Date
+                    Verdict Date
                   </label>
                   <input
                     type="datetime-local"
@@ -1047,16 +1136,16 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
               </div>
             </fieldset>
 
-            {/* BLOCK 2: PINNED VERDICT BOX + VERDICT BADGE */}
+            {/* BLOCK 2: DECISION CARD ("THE HENRY VO VERDICT") */}
             <fieldset className="rounded-xl border border-[#EAE6DE] bg-[#FAF8F5]/70 p-4 space-y-4">
               <legend className="px-2 text-[11px] font-mono uppercase tracking-[0.16em] text-[#9A7222] font-semibold">
-                Block 2 · Pinned &ldquo;The Henry Vo Verdict&rdquo; Card
+                Block 2 · Decision Card (&ldquo;The Henry Vo Verdict&rdquo;)
               </legend>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-[#4A3525] mb-1">
-                    Verdict Badge *
+                    Verdict Badge * (Zero star ratings)
                   </label>
                   <div className="flex flex-wrap gap-1.5">
                     {VERDICT_BADGES.map((badge) => (
@@ -1077,26 +1166,50 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
                     ))}
                   </div>
                 </div>
+
                 <div>
                   <label className="block text-xs font-semibold text-[#4A3525] mb-1">
-                    Reviewed Item / Service / Space Name *
+                    Local Price Check (optional pill beside badge)
                   </label>
-                  <input
-                    type="text"
-                    required
-                    value={form.itemName}
+                  <select
+                    value={form.localPriceCheck}
                     onChange={(e) =>
-                      setForm((prev) => ({ ...prev, itemName: e.target.value }))
+                      setForm((prev) => ({
+                        ...prev,
+                        localPriceCheck: e.target.value as VerdictLocalPriceCheck | '',
+                      }))
                     }
-                    placeholder="Exact product, venue, or property name"
-                    className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-sm text-[#2E1F14]"
-                  />
+                    className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14]"
+                  >
+                    <option value="">None (hide price check pill)</option>
+                    {VERDICT_LOCAL_PRICE_CHECKS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-[#4A3525] mb-1">
-                  Verdict Headline (1-line takeaway) *
+                  Reviewed Item / Service / Space Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={form.itemName}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, itemName: e.target.value }))
+                  }
+                  placeholder="Exact product, venue, or property name"
+                  className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-sm text-[#2E1F14]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#4A3525] mb-1">
+                  1-Line Takeaway *
                 </label>
                 <input
                   type="text"
@@ -1106,21 +1219,6 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
                     setForm((prev) => ({ ...prev, verdictHeadline: e.target.value }))
                   }
                   placeholder="Clean, bright cup worth keeping in rotation — skip if you prefer dark espresso."
-                  className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-sm text-[#2E1F14]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#4A3525] mb-1">
-                  Summary Paragraph *
-                </label>
-                <textarea
-                  rows={2}
-                  required
-                  value={form.summary}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, summary: e.target.value }))
-                  }
                   className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-sm text-[#2E1F14]"
                 />
               </div>
@@ -1136,6 +1234,7 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
                     onChange={(e) =>
                       setForm((prev) => ({ ...prev, whoItsFor: e.target.value }))
                     }
+                    placeholder="Who gets genuine value from this"
                     className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14]"
                   />
                 </div>
@@ -1149,61 +1248,83 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
                     onChange={(e) =>
                       setForm((prev) => ({ ...prev, whoShouldSkip: e.target.value }))
                     }
+                    placeholder="Who should walk away immediately"
                     className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14]"
                   />
                 </div>
               </div>
             </fieldset>
 
-            {/* BLOCK 3: COMPACT FACTS & SPECS TABLE */}
+            {/* BLOCK 3: COLD FACTS TABLE (STATED ONCE) */}
             <fieldset className="rounded-xl border border-[#EAE6DE] bg-[#FAF8F5]/70 p-4 space-y-3">
               <legend className="px-2 text-[11px] font-mono uppercase tracking-[0.16em] text-[#9A7222] font-semibold">
-                Block 3 · Facts &amp; Specs Table
+                Block 3 · Cold Facts Table (Stated Once)
               </legend>
 
+              <p className="text-[11px] text-[#6E737B] italic">
+                Hard numbers and rules live here once — do not repeat them in Block 4.
+              </p>
+
               <div className="space-y-2">
-                {form.specs.map((row, idx) => (
-                  <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                    <input
-                      type="text"
-                      value={row.label}
-                      onChange={(e) => handleSpecChange(idx, 'label', e.target.value)}
-                      placeholder="Fact / Spec (e.g. Price paid)"
-                      className="col-span-5 rounded-lg border border-[#DDD5C7] bg-white px-3 py-1.5 text-xs text-[#2E1F14]"
-                    />
-                    <input
-                      type="text"
-                      value={row.value}
-                      onChange={(e) => handleSpecChange(idx, 'value', e.target.value)}
-                      placeholder="Value (e.g. 260,000 VND / 250g)"
-                      className="col-span-6 rounded-lg border border-[#DDD5C7] bg-white px-3 py-1.5 text-xs text-[#2E1F14]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveSpecRow(idx)}
-                      className="col-span-1 p-1.5 rounded-lg border border-[#DDD5C7] bg-white text-[#6E737B] hover:text-red-700 flex items-center justify-center cursor-pointer"
-                      title="Remove row"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
+                {form.specs.map((row, idx) => {
+                  const stdMatch = STANDARD_COLD_FACT_ROWS.find(
+                    (s) => s.label.toLowerCase() === row.label.trim().toLowerCase()
+                  );
+                  return (
+                    <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                      <input
+                        type="text"
+                        value={row.label}
+                        onChange={(e) => handleSpecChange(idx, 'label', e.target.value)}
+                        placeholder="Fact / Spec (e.g. Real Price)"
+                        className="col-span-5 rounded-lg border border-[#DDD5C7] bg-white px-3 py-1.5 text-xs text-[#2E1F14]"
+                      />
+                      <input
+                        type="text"
+                        value={row.value}
+                        onChange={(e) => handleSpecChange(idx, 'value', e.target.value)}
+                        placeholder={
+                          stdMatch?.valuePlaceholder || 'Value (e.g. 260,000 VND / 250g)'
+                        }
+                        className="col-span-6 rounded-lg border border-[#DDD5C7] bg-white px-3 py-1.5 text-xs text-[#2E1F14]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveSpecRow(idx)}
+                        className="col-span-1 p-1.5 rounded-lg border border-[#DDD5C7] bg-white text-[#6E737B] hover:text-red-700 flex items-center justify-center cursor-pointer"
+                        title="Remove row"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
 
-              <button
-                type="button"
-                onClick={handleAddSpecRow}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DDD5C7] bg-white text-xs font-semibold text-[#4A3525] hover:border-[#C89D44] cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add Fact / Spec Row</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleInsertStandardColdFacts}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#4A3525] text-white text-xs font-semibold hover:bg-[#3A291C] cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 text-[#F4C430]" />
+                  <span>Insert Standard 4 Rows</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAddSpecRow}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DDD5C7] bg-white text-xs font-semibold text-[#4A3525] hover:border-[#C89D44] cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Fact / Spec Row</span>
+                </button>
+              </div>
             </fieldset>
 
-            {/* BLOCK 4: USAGE GUIDE / PERSONAL NOTES */}
+            {/* BLOCK 4: HENRY'S LOCAL EYE (LIVED EXPERIENCE ONLY) */}
             <fieldset className="rounded-xl border border-[#EAE6DE] bg-[#FAF8F5]/70 p-4 space-y-4">
               <legend className="px-2 text-[11px] font-mono uppercase tracking-[0.16em] text-[#9A7222] font-semibold">
-                Block 4 · Usage Guide &amp; Personal Notes
+                Block 4 · Henry&rsquo;s Local Eye (Lived Experience Only)
               </legend>
 
               <div>
@@ -1216,25 +1337,10 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
                   onChange={(e) =>
                     setForm((prev) => ({ ...prev, bodyMarkdown: e.target.value }))
                   }
-                  placeholder={'## What Actually Happened in Daily Use\n\nWrite in calm first-person prose...'}
-                  className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2.5 text-sm font-mono text-[#2E1F14]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#4A3525] mb-1">
-                  Numbered Usage / Inspection Steps (one step per line)
-                </label>
-                <textarea
-                  rows={4}
-                  value={form.usageStepsText}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, usageStepsText: e.target.value }))
-                  }
                   placeholder={
-                    'Rest beans 5 days after roast date before opening\nUse 15g coffee to 240ml water at 92°C\nStore in original valve pouch away from humidity'
+                    '## What Actually Happened on the Ground\n\nWrite only firsthand details not already listed in Block 3...'
                   }
-                  className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14]"
+                  className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2.5 text-sm font-mono text-[#2E1F14]"
                 />
               </div>
 
@@ -1291,45 +1397,67 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
               </div>
             </fieldset>
 
-            {/* BLOCK 5: PROS & CONS 2-COLUMN GRID */}
-            <fieldset className="rounded-xl border border-[#EAE6DE] bg-[#FAF8F5]/70 p-4">
+            {/* BLOCK 5: REAL FRICTION & PLAYBOOK ("BEFORE YOU GO") */}
+            <fieldset className="rounded-xl border border-[#EAE6DE] bg-[#FAF8F5]/70 p-4 space-y-4">
               <legend className="px-2 text-[11px] font-mono uppercase tracking-[0.16em] text-[#9A7222] font-semibold">
-                Block 5 · The Good / The Not-So-Good
+                Block 5 · Real Friction &amp; Playbook (&ldquo;Before You Go&rdquo;)
               </legend>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-[#225130] mb-1">
-                    The Good (one per line)
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={form.prosText}
-                    onChange={(e) =>
-                      setForm((prev) => ({ ...prev, prosText: e.target.value }))
-                    }
-                    className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#843528] mb-1">
-                    The Not-So-Good (one per line)
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={form.consText}
-                    onChange={(e) =>
-                      setForm((prev) => ({ ...prev, consText: e.target.value }))
-                    }
-                    className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14]"
-                  />
-                </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#843528] mb-1">
+                  1. Real Friction / Watch-Outs (one per line)
+                </label>
+                <textarea
+                  rows={4}
+                  value={form.consText}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, consText: e.target.value }))
+                  }
+                  placeholder={
+                    'Construction noise on adjacent lot between 8am–11am\nLandlord quotes net price before 10% VAT and requires 3-month deposit\nForeign cards incur 3% surcharge — bring VietQR or VND cash'
+                  }
+                  className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#9A7222] mb-1">
+                  2. Before You Spend a Dong (optional 1-line highlighted tip)
+                </label>
+                <input
+                  type="text"
+                  maxLength={220}
+                  value={form.beforeYouSpendTip}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, beforeYouSpendTip: e.target.value }))
+                  }
+                  placeholder="Ask to see the red-book copy and electricity meter rate before paying any holding deposit."
+                  className="w-full rounded-lg border border-[#DFC994] bg-[#FFFDF7] px-3 py-2 text-xs text-[#2E1F14]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#4A3525] mb-1">
+                  3. How to Do It Right / Playbook (numbered steps, one per line)
+                </label>
+                <textarea
+                  rows={4}
+                  value={form.usageStepsText}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, usageStepsText: e.target.value }))
+                  }
+                  placeholder={
+                    'Visit twice — once at 9am and once after 7pm to check street noise\nConfirm all-in monthly cost in writing before signing\nKeep WhatsApp receipts for every transfer'
+                  }
+                  className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14]"
+                />
               </div>
             </fieldset>
 
-            {/* BLOCK 6: TOGGLEABLE SINGLE ACTION LINK & DISCLOSURE */}
+            {/* BLOCK 6: NEXT STEP, DISCLOSURE & READER COMMENTS */}
             <fieldset className="rounded-xl border border-[#EAE6DE] bg-[#FAF8F5]/70 p-4 space-y-4">
               <legend className="px-2 text-[11px] font-mono uppercase tracking-[0.16em] text-[#9A7222] font-semibold">
-                Block 6 · Toggleable Single Action Link &amp; Disclosure
+                Block 6 · Next Step, Disclosure &amp; Reader Comments
               </legend>
 
               <div>
@@ -1346,7 +1474,7 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
                   }
                   className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14]"
                 >
-                  <option value="independent">independent — Pure editorial</option>
+                  <option value="independent">independent — Pure editorial (no inline banner)</option>
                   <option value="self_paid">self_paid — Self-paid review</option>
                   <option value="sales_agent">sales_agent — Sales agent fee disclosure</option>
                   <option value="hvslot_platform">hvslot_platform — HVSlot builder disclosure</option>
@@ -1369,7 +1497,7 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
                   className="w-4 h-4 accent-[#4A3525]"
                 />
                 <span>
-                  Enable single Action Link at bottom of issue (leave OFF for pure reading)
+                  Enable single Action Link at bottom of verdict (leave OFF for pure reading)
                 </span>
               </label>
 
@@ -1388,17 +1516,24 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
                             ...prev,
                             actionLinkType: nextType,
                             actionLinkLabel:
-                              nextType === 'preorder' ? 'Pre-order' : 'Direct Inquiry',
+                              nextType === 'preorder'
+                                ? 'Pre-order'
+                                : nextType === 'whatsapp'
+                                  ? 'Ask Henry on WhatsApp'
+                                  : 'Direct Inquiry',
                             linkedBrandSlug:
                               nextType === 'preorder' && !prev.linkedBrandSlug
-                                ? 'henryvoselects'
+                                ? 'henryvoselection'
                                 : prev.linkedBrandSlug,
                           }));
                         }}
                         className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14]"
                       >
                         <option value="preorder" disabled={!isCuratedProductCategory}>
-                          Pre-order → henryvoselects.hvslot.com (Physical / Digital only)
+                          Pre-order → henryvoselection.hvslot.com (Physical / Digital only)
+                        </option>
+                        <option value="whatsapp">
+                          Ask Henry on WhatsApp (+848.999.45679)
                         </option>
                         <option value="inquiry">Direct Inquiry (Contact / External URL)</option>
                       </select>
@@ -1415,111 +1550,143 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
                         onChange={(e) =>
                           setForm((prev) => ({ ...prev, actionLinkLabel: e.target.value }))
                         }
-                        placeholder="Pre-order"
+                        placeholder={
+                          form.actionLinkType === 'whatsapp'
+                            ? 'Ask Henry on WhatsApp'
+                            : 'Pre-order'
+                        }
                         className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14]"
                       />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-[#4A3525] mb-1">
-                        Linked Storefront (`linkedBrandSlug`)
-                      </label>
-                      <select
-                        value={form.linkedBrandSlug}
-                        onChange={(e) =>
-                          setForm((prev) => ({
-                            ...prev,
-                            linkedBrandSlug: e.target.value,
-                            linkedItemRefCode: '',
-                          }))
-                        }
-                        className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14]"
-                      >
-                        <option value="">None (use External URL or /contact)</option>
-                        {sortedBrands.map((b) => (
-                          <option key={b.brandSlug} value={b.brandSlug}>
-                            {b.businessName} ({b.brandSlug}.hvslot.com)
-                          </option>
-                        ))}
-                      </select>
+                  {form.actionLinkType === 'whatsapp' && (
+                    <div className="rounded-lg border border-[#DFC994] bg-[#FFFDF7] px-3 py-2 text-[11px] text-[#4A3525]">
+                      WhatsApp action displays <span className="font-mono font-semibold">+848.999.45679</span> and links directly to <span className="font-mono">https://wa.me/84899945679</span> with this verdict prefilled.
                     </div>
+                  )}
 
+                  {form.actionLinkType === 'inquiry' && (
                     <div>
                       <label className="block text-xs font-semibold text-[#4A3525] mb-1">
-                        Linked SKU / Service (`linkedItemRefCode`)
+                        Optional External URL (used when no storefront is linked)
                       </label>
-                      <select
-                        value={form.linkedItemRefCode}
-                        disabled={!form.linkedBrandSlug}
+                      <input
+                        type="url"
+                        value={form.externalUrl}
                         onChange={(e) =>
-                          setForm((prev) => ({
-                            ...prev,
-                            linkedItemRefCode: e.target.value,
-                          }))
+                          setForm((prev) => ({ ...prev, externalUrl: e.target.value }))
                         }
-                        className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14] disabled:opacity-50"
-                      >
-                        <option value="">Storefront root</option>
-                        {linkedBrandItems.map((it) => (
-                          <option key={it.refCode} value={it.refCode}>
-                            {it.label}
-                          </option>
-                        ))}
-                      </select>
+                        placeholder="https://..."
+                        className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs font-mono text-[#2E1F14]"
+                      />
                     </div>
+                  )}
+                </div>
+              )}
+
+              {/* Storefront Verdict Matching (always available — powers subtle "Read Henry's Verdict" link on storefronts) */}
+              <div className="pt-3 border-t border-[#E5DFD3] space-y-2">
+                <div className="text-[11px] font-semibold text-[#4A3525]">
+                  Optional Storefront Link Matching (powers &ldquo;Read Henry&rsquo;s Verdict&rdquo; on `[brand].hvslot.com`)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#4A3525] mb-1">
+                      Linked Storefront (`linkedBrandSlug`)
+                    </label>
+                    <select
+                      value={form.linkedBrandSlug}
+                      onChange={(e) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          linkedBrandSlug: e.target.value,
+                          linkedItemRefCode: '',
+                        }))
+                      }
+                      className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14]"
+                    >
+                      <option value="">None (unlinked editorial verdict)</option>
+                      {sortedBrands.map((b) => (
+                        <option key={b.brandSlug} value={b.brandSlug}>
+                          {b.businessName} ({b.brandSlug}.hvslot.com)
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   <div>
                     <label className="block text-xs font-semibold text-[#4A3525] mb-1">
-                      Optional External URL (used when no storefront is linked)
+                      Linked SKU / Service (`linkedItemRefCode`)
                     </label>
-                    <input
-                      type="url"
-                      value={form.externalUrl}
+                    <select
+                      value={form.linkedItemRefCode}
+                      disabled={!form.linkedBrandSlug}
                       onChange={(e) =>
-                        setForm((prev) => ({ ...prev, externalUrl: e.target.value }))
+                        setForm((prev) => ({
+                          ...prev,
+                          linkedItemRefCode: e.target.value,
+                        }))
                       }
-                      placeholder="https://..."
-                      className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs font-mono text-[#2E1F14]"
-                    />
+                      className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14] disabled:opacity-50"
+                    >
+                      <option value="">Storefront root (no specific SKU match)</option>
+                      {linkedBrandItems.map((it) => (
+                        <option key={it.refCode} value={it.refCode}>
+                          {it.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
-              )}
-            </fieldset>
+              </div>
 
-            {/* SEO Overrides */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-[#4A3525] mb-1">
-                  SEO Title Override (optional)
-                </label>
-                <input
-                  type="text"
-                  maxLength={140}
-                  value={form.seoTitle}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, seoTitle: e.target.value }))
-                  }
-                  className="w-full rounded-lg border border-[#DDD5C7] bg-[#FAF8F5] px-3 py-2 text-xs text-[#2E1F14]"
-                />
+              {/* Optional SEO Overrides */}
+              <div className="pt-3 border-t border-[#E5DFD3] grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#4A3525] mb-1">
+                    SEO Title Override (optional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={140}
+                    value={form.seoTitle}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, seoTitle: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#4A3525] mb-1">
+                    SEO Description Override (optional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={320}
+                    value={form.seoDescription}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, seoDescription: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-2 text-xs text-[#2E1F14]"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#4A3525] mb-1">
-                  SEO Description Override (optional)
-                </label>
-                <input
-                  type="text"
-                  maxLength={320}
-                  value={form.seoDescription}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, seoDescription: e.target.value }))
-                  }
-                  className="w-full rounded-lg border border-[#DDD5C7] bg-[#FAF8F5] px-3 py-2 text-xs text-[#2E1F14]"
-                />
+
+              {/* Privacy-First Reader Comments note */}
+              <div className="rounded-lg border border-[#E5DFD3] bg-white px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6E737B]">
+                <span>
+                  Reader Comments (Question · Local Update · Note) are auto-attached below this verdict with `approved: false` default and private `commentContacts`.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('comments')}
+                  className="font-semibold text-[#9A7222] hover:underline cursor-pointer"
+                >
+                  Open Moderation ({pendingCommentCount} pending)
+                </button>
               </div>
-            </div>
+            </fieldset>
 
             <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
               <button
@@ -1528,7 +1695,7 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#4A3525] text-white text-sm font-semibold hover:bg-[#3A291C] disabled:opacity-60 cursor-pointer"
               >
                 <Save className="w-4 h-4 text-[#F4C430]" />
-                <span>{saving ? 'Saving...' : 'Save Verdict Issue'}</span>
+                <span>{saving ? 'Saving...' : 'Save Verdict'}</span>
               </button>
 
               {editingSlug && (
@@ -1553,7 +1720,7 @@ export const RootAdminVerdictsCmsPanel: React.FC<RootAdminVerdictsCmsPanelProps>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-[#2E1F14]">
-                Block 7 · Reader Comment Moderation &amp; Author Replies
+                Block 6 · Reader Comments Moderation &amp; Author Replies
               </h3>
               <p className="text-xs text-[#6E737B] mt-0.5">
                 Private Email/WhatsApp is loaded strictly from `commentContacts` for Primary Admin and never exposed publicly.

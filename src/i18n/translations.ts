@@ -453,7 +453,7 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
     storefront: {
       spaTreatmentMenuHeading: 'Spa & Treatment Menu',
       rosieTreatmentMenuHeading: 'Rosie Wellness Spa Menu',
-      rosieDefaultAddress: '01 An Thuong 1, My An, Ngu Hanh Son, Da Nang',
+      rosieDefaultAddress: '01 An Thuong 4 Street, My An Ward, Ngu Hanh Son District, Da Nang 550000, Vietnam',
       treatmentsZeroDepositSuffix: 'treatments · Zero online deposit',
       preorderCatalogHeading: 'Curated Pre-Order Selection',
       preorderItemsSuffix: 'items · COD / Counter Pickup · 0₫ Deposit',
@@ -751,7 +751,7 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
     storefront: {
       spaTreatmentMenuHeading: 'Bảng Giá & Liệu Trình Spa',
       rosieTreatmentMenuHeading: 'Menu Liệu Trình Rosie Wellness Spa',
-      rosieDefaultAddress: '01 An Thượng 1, Mỹ An, Ngũ Hành Sơn, Đà Nẵng',
+      rosieDefaultAddress: '01 An Thượng 4, Phường Mỹ An, Quận Ngũ Hành Sơn, Đà Nẵng 550000',
       treatmentsZeroDepositSuffix: 'liệu trình · 0₫ đặt cọc online',
       preorderCatalogHeading: 'Danh Mục Sản Phẩm Đặt Trước',
       preorderItemsSuffix: 'sản phẩm · Giao COD / Nhận tại quầy · 0₫ cọc',
@@ -1046,7 +1046,7 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
     storefront: {
       spaTreatmentMenuHeading: '스파 & 트리트먼트 메뉴',
       rosieTreatmentMenuHeading: '로지 웰니스 스파 메뉴',
-      rosieDefaultAddress: '01 An Thuong 1, My An, Ngu Hanh Son, Da Nang',
+      rosieDefaultAddress: '01 An Thuong 4 Street, My An Ward, Ngu Hanh Son District, Da Nang 550000',
       treatmentsZeroDepositSuffix: '코스 · 온라인 보증금 0원',
       preorderCatalogHeading: '엄선 사전주문 카탈로그',
       preorderItemsSuffix: '품목 · 착불(COD) / 픽업 · 선금 0원',
@@ -1339,7 +1339,7 @@ export const STOREFRONT_TRANSLATIONS: Record<LangCode, StorefrontCopy> = {
     storefront: {
       spaTreatmentMenuHeading: 'スパ・トリートメントメニュー',
       rosieTreatmentMenuHeading: 'ロージー・ウェルネススパ メニュー',
-      rosieDefaultAddress: '01 An Thuong 1, My An, Ngu Hanh Son, Da Nang',
+      rosieDefaultAddress: '01 An Thuong 4 Street, My An Ward, Ngu Hanh Son District, Da Nang 550000',
       treatmentsZeroDepositSuffix: 'コース · 事前デポジット不要',
       preorderCatalogHeading: '厳選・事前注文カタログ',
       preorderItemsSuffix: '点 · 代金引換 / 店頭受取 · 前払い0円',

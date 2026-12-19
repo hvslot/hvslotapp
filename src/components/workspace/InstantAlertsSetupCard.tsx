@@ -151,7 +151,7 @@ export function InstantAlertsSetupCard({
     setFeedback(null);
     try {
       const res = await sendTestEmailAlert(
-        brandSlug || 'henryvoselects',
+        brandSlug || 'henryvoselection',
         brandName,
         notifyEmails
       );

@@ -268,7 +268,7 @@ export const HomePageView: React.FC<HomePageViewProps> = ({
                     02 · {lang === 'vi' ? 'ĐẶT TRƯỚC SẢN PHẨM VẬT LÝ' : 'PHYSICAL PRODUCT PRE-ORDER ENGINE'}
                   </span>
                   <span className="font-mono text-[11px] text-cream/65">
-                    henryvoselects.hvslot.com
+                    henryvoselection.hvslot.com
                   </span>
                 </div>
                 <h3 className="text-2xl font-bold text-cream tracking-tight">
@@ -302,7 +302,7 @@ export const HomePageView: React.FC<HomePageViewProps> = ({
               </div>
               <div className="pt-4 border-t border-cream/15 flex items-center justify-between gap-3">
                 <a
-                  href="https://henryvoselects.hvslot.com"
+                  href="https://henryvoselection.hvslot.com"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-sunburst hover:underline transition-colors"

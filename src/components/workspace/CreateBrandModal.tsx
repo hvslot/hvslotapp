@@ -42,7 +42,7 @@ const TEMPLATE_OPTIONS: { value: BrandTemplateId; label: string }[] = [
   { value: 'spa-default', label: 'Spa Default (Service & Wellness)' },
   { value: 'rosiewellnessspa', label: 'Rosie Wellness Spa Layout' },
   { value: 'preorder-default', label: 'Pre-Order Default (Physical Goods)' },
-  { value: 'henryvoselects', label: 'HenryVo Selects Layout' },
+  { value: 'henryvoselection', label: 'HenryVoSelection Pre-Order Layout' },
   { value: 'default', label: 'Standard Hybrid Storefront' },
   { value: 'spa-wellness', label: 'Spa & Wellness Classic' },
   { value: 'product-preorder', label: 'Product Pre-Order Classic' },
@@ -111,6 +111,7 @@ export function CreateBrandModal({
       if (category === 'Physical Goods / Pre-Order') setCategory('Spa & Wellness');
     } else if (
       nextTemplate === 'preorder-default' ||
+      nextTemplate === 'henryvoselection' ||
       nextTemplate === 'henryvoselects' ||
       nextTemplate === 'product-preorder'
     ) {

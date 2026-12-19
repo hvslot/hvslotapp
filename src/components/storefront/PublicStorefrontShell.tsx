@@ -1,9 +1,20 @@
 import { useState, type ReactNode } from 'react';
-import { Calendar, Mail, MapPin, MessageCircle, Phone, Search, ShieldCheck, X } from 'lucide-react';
+import {
+  Calendar,
+  ExternalLink,
+  Mail,
+  MapPin,
+  MessageCircle,
+  Phone,
+  Search,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { getLocalizedBusinessInfoText } from '../../i18n/translations';
 import { buildTelUrl, buildWhatsAppReconfirmUrl } from '../../services/bookingService';
 import { getBrandModeCapabilities } from '../../services/catalogService';
+import { emitRosieGtagEvent } from '../../templates/rosiewellnessspa/rosieData';
 import { formatBookingRulesCopy, getEffectiveBookingRules } from '../../utils/i18nData';
 import type { BrandDocument, LangCode } from '../../types/hvslot';
 
@@ -53,13 +64,26 @@ export function PublicStorefrontShell({
   const bookingRules = getEffectiveBookingRules(brandDoc);
   const rulesCopy = formatBookingRulesCopy(bookingRules, activeLang);
 
+  const isRosieBrand = brandSlug === 'rosiewellnessspa';
+  const trackWhatsappClick = (location: string) => {
+    if (isRosieBrand) emitRosieGtagEvent('whatsapp_click', { location });
+  };
+  const trackPhoneClick = (location: string) => {
+    if (isRosieBrand) emitRosieGtagEvent('phone_call_click', { location });
+  };
+
+  const whatsappGreeting =
+    isRosieBrand
+      ? 'I would like to reserve with Rosie Wellness Spa!'
+      : `Hi ${businessName} (${brandSlug}.hvslot.com), I have a question from your ${
+          isPreorderOnly ? 'pre-order' : 'booking'
+        } page.`;
   const whatsappUrl = buildWhatsAppReconfirmUrl(
     businessInfo.whatsapp || businessInfo.phone,
-    `Hi ${businessName} (${brandSlug}.hvslot.com), I have a question from your ${
-      isPreorderOnly ? 'pre-order' : 'booking'
-    } page.`
+    whatsappGreeting
   );
   const telUrl = buildTelUrl(businessInfo.phone || businessInfo.whatsapp);
+  const mapsUrl = businessInfo.googleMapsUrl || brandDoc.googleMapsReviewUrl || '';
 
   const handleLanguageSwitch = (code: LangCode) => {
     setLang(code);
@@ -283,6 +307,7 @@ export function PublicStorefrontShell({
               href={whatsappUrl}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => trackWhatsappClick('header')}
               className="hidden sm:inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-lg bg-sunburst hover:brightness-95 text-xs font-bold text-espresso transition"
             >
               <MessageCircle className="w-3.5 h-3.5" />
@@ -291,6 +316,7 @@ export function PublicStorefrontShell({
 
             <a
               href={telUrl}
+              onClick={() => trackPhoneClick('header')}
               aria-label={`Call ${businessInfo.phone}`}
               className="hidden lg:inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg bg-white border border-champagne/45 hover:border-champagne text-xs font-semibold text-espresso transition"
             >
@@ -343,11 +369,12 @@ export function PublicStorefrontShell({
                 {localizedInfo.hours}
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <a
                 href={whatsappUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => trackWhatsappClick('footer')}
                 className="inline-flex items-center gap-1.5 font-bold text-espresso hover:text-champagne"
               >
                 <MessageCircle className="w-3.5 h-3.5 text-champagne" />
@@ -362,6 +389,28 @@ export function PublicStorefrontShell({
                 >
                   <Mail className="w-3.5 h-3.5 text-champagne" />
                   <span>{businessInfo.email}</span>
+                </a>
+              )}
+              {businessInfo.kakaoId && (
+                <span className="font-semibold text-espresso">
+                  KakaoTalk: <span className="font-mono">{businessInfo.kakaoId}</span>
+                </span>
+              )}
+              {businessInfo.lineId && (
+                <span className="font-semibold text-espresso">
+                  LINE: <span className="font-mono">{businessInfo.lineId}</span>
+                </span>
+              )}
+              {mapsUrl && (
+                <a
+                  href={mapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-semibold text-espresso hover:text-champagne underline underline-offset-2"
+                >
+                  <MapPin className="w-3.5 h-3.5 text-champagne" />
+                  <span>Google Maps</span>
+                  <ExternalLink className="w-3 h-3" />
                 </a>
               )}
             </div>
@@ -414,14 +463,18 @@ export function PublicStorefrontShell({
         <button
           type="button"
           onClick={scrollToBookingPanel}
-          className="flex-1 min-h-[44px] px-3 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5 transition tabular-nums"
+          className="flex-1 min-h-[44px] px-3 rounded-xl bg-sunburst hover:brightness-95 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1.5 transition tabular-nums min-w-0"
         >
           <Calendar className="w-4 h-4 shrink-0" />
           <span className="truncate">
             {supportsPreorder && !supportsBooking
               ? t.common.preorderNow
               : t.common.bookNow}
-            {cartSummary && cartSummary.count > 0 ? ` (${cartSummary.count})` : ''}
+            {cartSummary && cartSummary.count > 0
+              ? ` (${cartSummary.count})${
+                  isRosieBrand && cartSummary.totalLabel ? ` · ${cartSummary.totalLabel}` : ''
+                }`
+              : ''}
           </span>
         </button>
         <button
@@ -436,6 +489,7 @@ export function PublicStorefrontShell({
           href={whatsappUrl}
           target="_blank"
           rel="noopener noreferrer"
+          onClick={() => trackWhatsappClick('mobile_bar')}
           className="min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/55 text-espresso font-bold text-xs inline-flex items-center justify-center gap-1 shrink-0 transition"
         >
           <span>{t.common.directWhatsapp}</span>
@@ -489,6 +543,7 @@ export function PublicStorefrontShell({
                       href={whatsappUrl}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={() => trackWhatsappClick('contact_modal')}
                       className="underline font-bold"
                     >
                       {businessInfo.whatsapp || businessInfo.phone}
@@ -497,7 +552,11 @@ export function PublicStorefrontShell({
                   {businessInfo.phone && (
                     <div>
                       <strong>{t.storefront.phoneLabel}:</strong>{' '}
-                      <a href={telUrl} className="underline font-semibold">
+                      <a
+                        href={telUrl}
+                        onClick={() => trackPhoneClick('contact_modal')}
+                        className="underline font-semibold"
+                      >
                         {businessInfo.phone}
                       </a>
                     </div>
@@ -507,6 +566,38 @@ export function PublicStorefrontShell({
                       <strong>{t.storefront.emailLabel}:</strong>{' '}
                       <a href={`mailto:${businessInfo.email}`} className="underline font-semibold">
                         {businessInfo.email}
+                      </a>
+                    </div>
+                  )}
+                  {businessInfo.zalo && (
+                    <div>
+                      <strong>Zalo:</strong>{' '}
+                      <span className="font-semibold tabular-nums">{businessInfo.zalo}</span>
+                    </div>
+                  )}
+                  {businessInfo.kakaoId && (
+                    <div>
+                      <strong>KakaoTalk ID:</strong>{' '}
+                      <span className="font-mono font-semibold">{businessInfo.kakaoId}</span>
+                    </div>
+                  )}
+                  {businessInfo.lineId && (
+                    <div>
+                      <strong>LINE ID:</strong>{' '}
+                      <span className="font-mono font-semibold">{businessInfo.lineId}</span>
+                    </div>
+                  )}
+                  {mapsUrl && (
+                    <div>
+                      <strong>Google Maps:</strong>{' '}
+                      <a
+                        href={mapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline font-bold inline-flex items-center gap-1"
+                      >
+                        <span>Open Directions</span>
+                        <ExternalLink className="w-3 h-3" />
                       </a>
                     </div>
                   )}

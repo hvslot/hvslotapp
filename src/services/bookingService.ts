@@ -494,6 +494,7 @@ export function detectAdaptiveCategory(
       blob.includes('pre-order') ||
       blob.includes('retail') ||
       blob.includes('goods') ||
+      blob.includes('henryvoselection') ||
       blob.includes('henryvoselects'))
   ) {
     return 'retail_preorder';

@@ -14,6 +14,8 @@ interface CatalogSearchFilterBarProps {
   selectedCategory: string;
   onSelectCategory: (category: string) => void;
   totalMatchingCount: number;
+  categoryCounts?: Record<string, number>;
+  totalCatalogCount?: number;
 }
 
 export function CatalogSearchFilterBar({
@@ -27,6 +29,8 @@ export function CatalogSearchFilterBar({
   selectedCategory,
   onSelectCategory,
   totalMatchingCount,
+  categoryCounts,
+  totalCatalogCount,
 }: CatalogSearchFilterBarProps) {
   const { t } = useLanguage();
   const showModeTabs = hasServices && hasProducts;
@@ -101,6 +105,7 @@ export function CatalogSearchFilterBar({
             }`}
           >
             {t.search.allCategories}
+            {typeof totalCatalogCount === 'number' ? ` (${totalCatalogCount})` : ''}
           </button>
           {categories.map((cat) => (
             <button
@@ -114,6 +119,9 @@ export function CatalogSearchFilterBar({
               }`}
             >
               {cat}
+              {categoryCounts && typeof categoryCounts[cat] === 'number'
+                ? ` (${categoryCounts[cat]})`
+                : ''}
             </button>
           ))}
         </div>

@@ -7,6 +7,7 @@ import {
   Copy,
   ExternalLink,
   Mail,
+  MapPin,
   MessageCircle,
   Phone,
   Plus,
@@ -33,6 +34,10 @@ import {
 } from '../../services/bookingService';
 import { getBrandModeCapabilities } from '../../services/catalogService';
 import { generateHvsCode } from '../../services/hvslotStore';
+import {
+  emitRosieGtagEvent,
+  ROSIE_OFFICIAL_CONTACT,
+} from '../../templates/rosiewellnessspa/rosieData';
 import { formatBookingRulesCopy, getEffectiveBookingRules } from '../../utils/i18nData';
 import {
   getAvailableScheduleOptions,
@@ -211,7 +216,10 @@ export function FourBlockBookingForm({
   const isServiceOnly = supportsBooking && !supportsPreorder;
   const isPreorderOnly = supportsPreorder && !supportsBooking;
   const isHenryBrand =
-    brandDoc.brandSlug === 'henryvoselects' || brandDoc.templateId === 'henryvoselects';
+    brandDoc.brandSlug === 'henryvoselection' ||
+    brandDoc.templateId === 'henryvoselection' ||
+    brandDoc.brandSlug === 'henryvoselects' ||
+    brandDoc.templateId === 'henryvoselects';
   const bookingRules = useMemo(() => getEffectiveBookingRules(brandDoc), [brandDoc]);
   const rulesCopy = useMemo(
     () => formatBookingRulesCopy(bookingRules, lang),
@@ -257,16 +265,46 @@ export function FourBlockBookingForm({
   );
   const [selectedDateIso, setSelectedDateIso] = useState(todayIso);
 
+  const effectiveSchedulingConfig = useMemo(() => {
+    const base = brandDoc?.schedulingConfig;
+    const minLead =
+      bookingRules.minAdvanceMinutes || base?.serviceMinLeadMinutes || 30;
+    if (!base) {
+      return isRosie
+        ? {
+            timezone: 'Asia/Ho_Chi_Minh',
+            weeklyHours: {
+              mon: { isOpen: true, openTime: '09:00', closeTime: '02:00' },
+              tue: { isOpen: true, openTime: '09:00', closeTime: '02:00' },
+              wed: { isOpen: true, openTime: '09:00', closeTime: '02:00' },
+              thu: { isOpen: true, openTime: '09:00', closeTime: '02:00' },
+              fri: { isOpen: true, openTime: '09:00', closeTime: '02:00' },
+              sat: { isOpen: true, openTime: '09:00', closeTime: '02:00' },
+              sun: { isOpen: true, openTime: '09:00', closeTime: '02:00' },
+            },
+            closedDates: [],
+            slotIntervalMinutes: 30,
+            lastBookingBufferMinutes: 30,
+            serviceMinLeadMinutes: minLead,
+          }
+        : undefined;
+    }
+    return {
+      ...base,
+      serviceMinLeadMinutes: minLead,
+    };
+  }, [brandDoc?.schedulingConfig, bookingRules.minAdvanceMinutes, isRosie]);
+
   const scheduleResult = useMemo(() => {
     return getAvailableScheduleOptions({
-      schedulingConfig: brandDoc?.schedulingConfig,
+      schedulingConfig: effectiveSchedulingConfig,
       mode: isPreorderOnly && activeMode !== 'inquiry' ? 'preorder' : activeMode,
       fulfillmentMethod: fulfillmentType,
       cartItems,
       selectedDate: selectedDateIso,
       lang,
     });
-  }, [brandDoc?.schedulingConfig, isPreorderOnly, activeMode, fulfillmentType, cartItems, selectedDateIso, lang]);
+  }, [effectiveSchedulingConfig, isPreorderOnly, activeMode, fulfillmentType, cartItems, selectedDateIso, lang]);
 
   const [selectedTime24h, setSelectedTime24h] = useState(() => {
     return scheduleResult.availableTimeSlots[0]?.timeStr || '10:00';
@@ -287,6 +325,49 @@ export function FourBlockBookingForm({
       }
     }
   }, [activeMode, scheduleResult.availableTimeSlots, selectedTime24h]);
+
+  const selectedTimeSlotObj = useMemo(
+    () => scheduleResult.availableTimeSlots.find((s) => s.timeStr === selectedTime24h),
+    [scheduleResult.availableTimeSlots, selectedTime24h]
+  );
+  const effectiveArrivalDateIso = selectedTimeSlotObj?.actualDate || selectedDateIso;
+
+  const utmAttributionCode = useMemo(() => {
+    if (typeof window === 'undefined') return '';
+    const storageKey = `hvslot_attribution_${brandDoc.brandSlug}`;
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const sourceParam = (sp.get('source') || '').trim();
+      const utmSource = (sp.get('utm_source') || '').trim();
+      const utmMedium = (sp.get('utm_medium') || '').trim();
+      const utmCampaign = (sp.get('utm_campaign') || '').trim();
+      const ref = (sp.get('ref') || '').trim();
+      const parts = [
+        sourceParam ? `src:${sourceParam}` : '',
+        utmSource,
+        utmMedium,
+        utmCampaign,
+        ref ? `ref:${ref}` : '',
+      ].filter(Boolean);
+      if (parts.length > 0) {
+        const computed = parts.join('/').slice(0, 64);
+        try {
+          window.sessionStorage.setItem(storageKey, computed);
+        } catch {
+          // Ignore storage restrictions in private iframes
+        }
+        return computed;
+      }
+      try {
+        return (window.sessionStorage.getItem(storageKey) || '').slice(0, 64);
+      } catch {
+        return '';
+      }
+    } catch {
+      return '';
+    }
+  }, [brandDoc.brandSlug]);
+
   const [deliveryAddress, setDeliveryAddress] = useState('');
 
   // Inquiry state
@@ -301,12 +382,17 @@ export function FourBlockBookingForm({
   const [phoneInput, setPhoneInput] = useState('');
   const [guestEmail, setGuestEmail] = useState('');
   const [reconfirmChannel, setReconfirmChannel] = useState<ReconfirmChannel>('whatsapp');
+  const [websiteHoneypot, setWebsiteHoneypot] = useState('');
 
   // Optional collapsed notes / preferences
   const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [guestCount, setGuestCount] = useState(1);
+  const [sessionArrangement, setSessionArrangement] = useState<'together' | 'sequential'>('together');
   const [therapistPref, setTherapistPref] = useState('Any Available');
+  const [returningTherapistName, setReturningTherapistName] = useState('');
   const [pressurePref, setPressurePref] = useState('Medium');
+  const [privateRoomRequest, setPrivateRoomRequest] = useState(false);
+  const [itemizedEnglishReceipt, setItemizedEnglishReceipt] = useState(false);
   const [receiptLang, setReceiptLang] = useState('English Receipt');
   const [guestNote, setGuestNote] = useState('');
   const [signUpAndBook, setSignUpAndBook] = useState(false);
@@ -595,16 +681,27 @@ export function FourBlockBookingForm({
       .filter((i) => getCurrencyForCartItem(i) === 'USD')
       .reduce((acc, i) => acc + i.lineTotal, 0);
 
-    const totalDurationMins = cartItems
-      .filter((i) => i.kind === 'service')
-      .reduce((acc, i) => {
-        const srv = brandDoc.services.find((s) => s.id === i.id);
-        const unitMins =
-          i.durationMins && i.durationMins > 0
-            ? i.durationMins
-            : parseDurationFromVariantLabel(i.variantLabel, srv?.durationMins ?? 60);
-        return acc + unitMins * Math.max(1, i.quantity);
-      }, 0);
+    const serviceItems = cartItems.filter((i) => i.kind === 'service');
+    const totalServiceUnits = serviceItems.reduce((acc, i) => acc + Math.max(1, i.quantity), 0);
+    let maxSingleServiceMins = 0;
+    const totalDurationMins = serviceItems.reduce((acc, i) => {
+      const srv = brandDoc.services.find((s) => s.id === i.id);
+      const unitMins =
+        i.durationMins && i.durationMins > 0
+          ? i.durationMins
+          : parseDurationFromVariantLabel(i.variantLabel, srv?.durationMins ?? 60);
+      if (unitMins > maxSingleServiceMins) maxSingleServiceMins = unitMins;
+      return acc + unitMins * Math.max(1, i.quantity);
+    }, 0);
+
+    const isMultiVisit = totalServiceUnits > 1 || guestCount > 1;
+    const estVisitMins =
+      isRosie && isMultiVisit && sessionArrangement === 'together'
+        ? Math.max(
+            maxSingleServiceMins,
+            Math.ceil(totalDurationMins / Math.max(1, Math.min(guestCount, totalServiceUnits)))
+          )
+        : totalDurationMins;
 
     const parts: string[] = [];
     if (vndSum > 0) parts.push(formatCatalogPrice(vndSum, 'VND', t.common.freeInquiry));
@@ -613,7 +710,15 @@ export function FourBlockBookingForm({
       parts.length > 0
         ? parts.join(' + ')
         : cartItems.length > 0
-          ? t.common.freeInquiry
+          ? isRosie
+            ? lang === 'vi'
+              ? 'Báo giá tư vấn'
+              : lang === 'ko'
+                ? '상담 후 안내'
+                : lang === 'ja'
+                  ? '要相談'
+                  : 'By consultation'
+            : t.common.freeInquiry
           : formatCatalogPrice(0, 'VND', t.common.freeInquiry);
 
     const currencyParts: string[] = [];
@@ -623,12 +728,31 @@ export function FourBlockBookingForm({
       currencyParts.length > 0
         ? currencyParts.join(' + ')
         : cartItems.length > 0
-          ? t.common.freeInquiry
+          ? isRosie
+            ? 'By consultation'
+            : t.common.freeInquiry
           : '0 VND';
 
     const numericEstimate = vndSum + usdSum;
-    return { displayLabel, formattedTotalAmount, numericEstimate, totalDurationMins };
-  }, [cartItems, brandDoc.services, brandDoc.products, t.common.freeInquiry]);
+    return {
+      displayLabel,
+      formattedTotalAmount,
+      numericEstimate,
+      totalDurationMins,
+      estVisitMins,
+      totalServiceUnits,
+      isMultiVisit,
+    };
+  }, [
+    cartItems,
+    brandDoc.services,
+    brandDoc.products,
+    t.common.freeInquiry,
+    guestCount,
+    sessionArrangement,
+    isRosie,
+    lang,
+  ]);
 
   const isPreorderFlow =
     isPreorderOnly ||
@@ -645,6 +769,11 @@ export function FourBlockBookingForm({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+    // Lightweight hidden honeypot check: silently ignore automated spam bots
+    if (websiteHoneypot.trim().length > 0) {
+      return;
+    }
     setFormError('');
 
     const cleanFirstName = firstName.trim();
@@ -764,6 +893,7 @@ export function FourBlockBookingForm({
           guestUid: undefined,
           entryChannel: 'live_booking_page',
           source: 'Website Inquiry Form',
+          sourceCode: utmAttributionCode || undefined,
           firstName: cleanFirstName,
           lastName: cleanLastName,
           guestName: fullGuestName,
@@ -855,10 +985,34 @@ export function FourBlockBookingForm({
               ? 'Other City / VN Shipping'
               : 'Local Delivery (≤30km)';
 
+        const resolvedTherapistPref =
+          therapistPref === 'Returning Therapist'
+            ? returningTherapistName.trim()
+              ? `Returning Therapist: ${returningTherapistName.trim()}`
+              : 'Returning Therapist'
+            : therapistPref;
+        const resolvedEnglishReceipt = isRosie
+          ? itemizedEnglishReceipt
+          : receiptLang === 'English Receipt';
+        const arrangementLabel =
+          isRosie && cartTotals.isMultiVisit
+            ? sessionArrangement === 'together'
+              ? 'Treatments together (same time, subject to room/staff)'
+              : 'Treatments one after another'
+            : '';
+
         const prefsParts = [
-          !isPreorderMode && therapistPref !== 'Any Available' ? therapistPref : '',
+          !isPreorderMode && resolvedTherapistPref !== 'Any Available' ? resolvedTherapistPref : '',
           !isPreorderMode && isSpaBrand ? `${pressurePref} Pressure` : '',
-          !isPreorderMode && isSpaBrand ? receiptLang : '',
+          !isPreorderMode && isRosie && privateRoomRequest ? 'Private / Couple Room Request' : '',
+          !isPreorderMode && isSpaBrand
+            ? isRosie
+              ? itemizedEnglishReceipt
+                ? 'Itemized English Receipt Requested'
+                : ''
+              : receiptLang
+            : '',
+          !isPreorderMode && arrangementLabel ? arrangementLabel : '',
           !isPreorderMode && signUpAndBook ? 'Member VIP Opt-In' : '',
           guestNote.trim(),
         ].filter(Boolean);
@@ -875,6 +1029,9 @@ export function FourBlockBookingForm({
         const serviceBalanceNote = showGroupDepositNotice
           ? rulesCopy.groupDepositNotice
           : rulesCopy.depositShortBadge;
+        const effectiveDurationToSave = isRosie
+          ? cartTotals.estVisitMins
+          : cartTotals.totalDurationMins;
 
         record = {
           code,
@@ -885,6 +1042,7 @@ export function FourBlockBookingForm({
           guestUid: undefined,
           entryChannel: 'live_booking_page',
           source: 'Direct Web',
+          sourceCode: utmAttributionCode || undefined,
           firstName: cleanFirstName,
           lastName: cleanLastName,
           guestName: fullGuestName,
@@ -904,7 +1062,10 @@ export function FourBlockBookingForm({
           servicesSummary: summaryLine,
           items: cartItems,
           estimatedTotal: cartTotals.numericEstimate,
-          durationMins: !isPreorderMode && cartTotals.totalDurationMins > 0 ? cartTotals.totalDurationMins : undefined,
+          durationMins:
+            !isPreorderMode && effectiveDurationToSave > 0
+              ? effectiveDurationToSave
+              : undefined,
           itemRefCode: joinedRefCodes || undefined,
           productRefCode: isPreorderMode ? joinedRefCodes || undefined : undefined,
           quantityOrGuests: isPreorderMode
@@ -914,22 +1075,47 @@ export function FourBlockBookingForm({
             ? fulfillmentLabel
             : [
                 `${guestCount === 6 ? '6+' : guestCount} ${t.formOptions.guestsWord}`,
-                cartTotals.totalDurationMins > 0 ? `${cartTotals.totalDurationMins} ${t.common.minShort}` : '',
-                therapistPref !== 'Any Available' ? therapistPref : '',
+                effectiveDurationToSave > 0 ? `${effectiveDurationToSave} ${t.common.minShort}` : '',
+                isRosie && cartTotals.isMultiVisit && cartTotals.totalDurationMins !== effectiveDurationToSave
+                  ? `${cartTotals.totalDurationMins} therapist-min`
+                  : '',
+                resolvedTherapistPref !== 'Any Available' ? resolvedTherapistPref : '',
               ]
                 .filter(Boolean)
                 .join(' · '),
           guestCount: isPreorderMode ? undefined : guestCount,
           therapistOrRoom:
-            !isPreorderMode && therapistPref !== 'Any Available' ? therapistPref : undefined,
+            !isPreorderMode &&
+            (resolvedTherapistPref !== 'Any Available' || (isRosie && privateRoomRequest))
+              ? [
+                  resolvedTherapistPref !== 'Any Available' ? resolvedTherapistPref : '',
+                  isRosie && privateRoomRequest ? 'Private/Couple Room' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : undefined,
+          therapistGenderPref:
+            !isPreorderMode && resolvedTherapistPref !== 'Any Available'
+              ? resolvedTherapistPref.slice(0, 40)
+              : undefined,
+          pressurePref: !isPreorderMode && isSpaBrand ? pressurePref : undefined,
+          englishReceiptRequested: !isPreorderMode && isSpaBrand ? resolvedEnglishReceipt : undefined,
           treatmentPreference:
-            !isPreorderMode && isSpaBrand ? `${pressurePref} Pressure · ${receiptLang}` : undefined,
+            !isPreorderMode && isSpaBrand
+              ? [
+                  `${pressurePref} Pressure`,
+                  resolvedEnglishReceipt ? 'Itemized English Receipt' : receiptLang,
+                  arrangementLabel,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : undefined,
           preferences: prefsParts.join(' · ') || undefined,
-          datetime: `${selectedDateIso} · ${selectedTime24h} (GMT+7)`,
-          date: selectedDateIso,
+          datetime: `${effectiveArrivalDateIso} · ${selectedTime24h} (GMT+7)`,
+          date: effectiveArrivalDateIso,
           time: selectedTime24h,
           timeWindow: selectedTime24h,
-          arrivalDate: selectedDateIso,
+          arrivalDate: effectiveArrivalDateIso,
           arrivalTime: selectedTime24h,
           fulfillmentMethod: isPreorderMode ? fulfillmentType : undefined,
           fulfillmentOrVenue: isPreorderMode ? fulfillmentLabel : serviceVenueLabel,
@@ -940,14 +1126,16 @@ export function FourBlockBookingForm({
           balanceNote: isPreorderMode ? 'COD / Pay upon confirmation' : serviceBalanceNote,
           status: isPreorderMode ? 'new' : 'Pending',
           visits: 1,
-          thankYouNote: buildDefaultThankYouNote(
-            brandDoc.businessName,
-            isPreorderBookingContext({
-              pageType: brandDoc.pageType,
-              mode: isPreorderMode ? 'preorder' : 'booking',
-              type: isPreorderMode ? 'Pre-Order' : 'Service',
-            })
-          ),
+          thankYouNote: isRosie
+            ? rulesCopy.thankYouNote
+            : buildDefaultThankYouNote(
+                brandDoc.businessName,
+                isPreorderBookingContext({
+                  pageType: brandDoc.pageType,
+                  mode: isPreorderMode ? 'preorder' : 'booking',
+                  type: isPreorderMode ? 'Pre-Order' : 'Service',
+                })
+              ),
           note: cleanNote || undefined,
           notes: cleanNote || undefined,
           staffNote:
@@ -962,6 +1150,14 @@ export function FourBlockBookingForm({
 
       // Save to Cloud Firestore FIRST before showing confirmation card
       await Promise.resolve(onCreateBooking(record));
+      if (isRosie) {
+        emitRosieGtagEvent('booking_confirmed', {
+          booking_code: record.code,
+          mode: record.mode,
+          guest_count: record.guestCount || 1,
+          source_code: record.sourceCode || undefined,
+        });
+      }
       setConfirmedReceipt(record);
     } catch (err) {
       const errMsg =
@@ -1528,6 +1724,45 @@ export function FourBlockBookingForm({
           </p>
         </div>
 
+        {/* Rosie Pre-Visit Helpful Reminders (3% card fee, 10–15m early arrival, 2h free cancel) */}
+        {isRosie && !isPreorderReceipt && (
+          <div className="rounded-xl bg-white border border-champagne/35 p-3 space-y-1.5 text-[11px] text-espresso/90">
+            <div className="font-bold text-espresso flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-champagne shrink-0" />
+              <span>
+                {lang === 'vi'
+                  ? 'Lưu ý hữu ích trước khi đến spa'
+                  : lang === 'ko'
+                    ? '방문 전 안내 사항'
+                    : lang === 'ja'
+                      ? 'ご来店前のご案内'
+                      : 'Helpful Visit Notes'}
+              </span>
+            </div>
+            <ul className="space-y-1 pl-5 list-disc text-slate">
+              <li>
+                {lang === 'vi'
+                  ? 'Nên đến sớm 10–15 phút để thưởng thức trà thảo mộc ấm & trao đổi sở thích lực massage.'
+                  : lang === 'ko'
+                    ? '따뜻한 허브 웰컴 티와 간단한 상담을 위해 예약 10~15분 전 도착을 권장합니다.'
+                    : lang === 'ja'
+                      ? 'ウェルカムハーブティーとカウンセリングのため、ご予約10〜15分前のご来店をおすすめします。'
+                      : 'Arrive 10–15 minutes early to enjoy warm herbal welcome tea & a brief preference check.'}
+              </li>
+              <li>
+                {lang === 'vi'
+                  ? 'Thanh toán tại quầy sau liệu trình (tiền mặt VNĐ miễn phí; thanh toán thẻ áp dụng phụ phí thẻ 3%).'
+                  : lang === 'ko'
+                    ? '시술 후 현장에서 결제하세요 (VND 현금 결제 수수료 없음 · 카드 결제 시 3% 수수료 적용).'
+                    : lang === 'ja'
+                      ? '施術後に現地でお支払いください（VND現金は手数料無料・カード払いは3%の手数料がかかります）。'
+                      : 'Pay at the spa after your treatment (cash VND has no fee; a 3% card surcharge applies to card payments).'}
+              </li>
+              <li>{rulesCopy.cancellationDetail}</li>
+            </ul>
+          </div>
+        )}
+
         {/* 1-Tap Action Buttons */}
         <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2">
           <button
@@ -1552,7 +1787,7 @@ export function FourBlockBookingForm({
                         ? '예약 요약 복사'
                         : lang === 'ja'
                           ? '予約内容をコピー'
-                          : 'Copy Booking Summary'}
+                          : 'Copy Summary'}
                 </span>
               </>
             )}
@@ -1562,6 +1797,14 @@ export function FourBlockBookingForm({
             href={waTextUrl}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={() => {
+              if (isRosie) {
+                emitRosieGtagEvent('whatsapp_click', {
+                  location: 'confirmation_card',
+                  booking_code: confirmedReceipt.code,
+                });
+              }
+            }}
             className="min-h-[42px] px-3 rounded-xl bg-sunburst hover:brightness-95 text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
           >
             <MessageCircle className="w-3.5 h-3.5 shrink-0" />
@@ -1569,20 +1812,45 @@ export function FourBlockBookingForm({
               {isPreorderReceipt
                 ? 'Confirm via WhatsApp Text'
                 : lang === 'en'
-                  ? 'Confirm via WhatsApp Text'
+                  ? 'Confirm via WhatsApp'
                   : t.booking.channelWaText}
             </span>
           </a>
 
-          <a
-            href={waCallUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="min-h-[42px] px-3 rounded-xl bg-white border border-champagne/50 hover:border-champagne text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
-          >
-            <Phone className="w-3.5 h-3.5 text-champagne shrink-0" />
-            <span className="truncate">{t.booking.channelPhoneCall}</span>
-          </a>
+          {isRosie && !isPreorderReceipt ? (
+            <a
+              href={
+                brandDoc.businessInfo.googleMapsUrl ||
+                brandDoc.googleMapsReviewUrl ||
+                ROSIE_OFFICIAL_CONTACT.googleMapsUrl
+              }
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[42px] px-3 rounded-xl bg-white border border-champagne/50 hover:border-champagne text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
+            >
+              <MapPin className="w-3.5 h-3.5 text-champagne shrink-0" />
+              <span className="truncate">
+                {lang === 'vi'
+                  ? 'Chỉ đường Google Maps'
+                  : lang === 'ko'
+                    ? '구글 지도 길찾기'
+                    : lang === 'ja'
+                      ? 'Googleマップ道順'
+                      : 'Google Maps Directions'}
+              </span>
+              <ExternalLink className="w-3 h-3 text-champagne shrink-0" />
+            </a>
+          ) : (
+            <a
+              href={waCallUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[42px] px-3 rounded-xl bg-white border border-champagne/50 hover:border-champagne text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
+            >
+              <Phone className="w-3.5 h-3.5 text-champagne shrink-0" />
+              <span className="truncate">{t.booking.channelPhoneCall}</span>
+            </a>
+          )}
 
           <button
             type="button"
@@ -1599,6 +1867,14 @@ export function FourBlockBookingForm({
         <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2">
           <a
             href={telUrl}
+            onClick={() => {
+              if (isRosie) {
+                emitRosieGtagEvent('phone_call_click', {
+                  location: 'confirmation_card',
+                  booking_code: confirmedReceipt.code,
+                });
+              }
+            }}
             className={`min-h-[40px] px-3 rounded-xl bg-cream/80 border border-champagne/40 hover:border-champagne text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 transition ${
               !isPreorderReceipt && brandEmail ? '' : 'min-[380px]:col-span-2'
             }`}
@@ -1614,7 +1890,7 @@ export function FourBlockBookingForm({
               className="min-h-[40px] px-3 rounded-xl bg-white border border-champagne/50 hover:border-champagne text-espresso text-xs font-bold inline-flex items-center justify-center gap-1.5 transition"
             >
               <Mail className="w-3.5 h-3.5 text-champagne shrink-0" />
-              <span className="truncate">{t.booking.channelEmail}</span>
+              <span className="truncate">{isRosie ? brandEmail : t.booking.channelEmail}</span>
             </a>
           )}
         </div>
@@ -1737,6 +2013,20 @@ export function FourBlockBookingForm({
       onSubmit={handleSubmit}
       className="w-full min-w-0 max-w-full overflow-hidden bg-white border border-champagne/45 rounded-2xl p-4 sm:p-5 space-y-5 shadow-sm"
     >
+      {/* Honeypot anti-spam trap (hidden from real users & screen readers) */}
+      <div className="sr-only" aria-hidden="true">
+        <label htmlFor="hvslot-website-hp">Website</label>
+        <input
+          id="hvslot-website-hp"
+          type="text"
+          name="website"
+          tabIndex={-1}
+          autoComplete="off"
+          value={websiteHoneypot}
+          onChange={(e) => setWebsiteHoneypot(e.target.value)}
+        />
+      </div>
+
       {/* BLOCK 1: Mode Switcher + Dynamic Deposit Assurance */}
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] font-bold text-espresso">
@@ -1744,7 +2034,15 @@ export function FourBlockBookingForm({
             <ShieldCheck className="w-4 h-4 shrink-0" />
             <span className="leading-snug">
               {isServiceOnly
-                ? rulesCopy.depositShortBadge
+                ? showGroupDepositNotice && isRosie
+                  ? lang === 'vi'
+                    ? `Nhóm ${bookingRules.depositThresholdGuests || 5}+ khách · Xác nhận phòng qua WhatsApp`
+                    : lang === 'ko'
+                      ? `${bookingRules.depositThresholdGuests || 5}인+ 단체 · WhatsApp으로 룸 확정`
+                      : lang === 'ja'
+                        ? `${bookingRules.depositThresholdGuests || 5}名以上団体・WhatsAppで個室確認`
+                        : `Group (${bookingRules.depositThresholdGuests || 5}+ guests) · Confirmed via WhatsApp`
+                  : rulesCopy.depositShortBadge
                 : isPreorderOnly
                   ? 'Zero Upfront Payment • COD / Pay Upon Confirmation'
                   : t.booking.zeroDepositBadge}
@@ -2154,7 +2452,7 @@ export function FourBlockBookingForm({
                       <a
                         href={buildWhatsAppReconfirmUrl(
                           brandDoc.businessInfo.whatsapp || '+84 899 945 679',
-                          'Hi HenryVoSelects! I have a cross-border or bulk sourcing inquiry.'
+                          `Hi ${brandDoc.businessName || 'HenryVoSelection'}! I have a cross-border or bulk sourcing inquiry.`
                         )}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -2209,6 +2507,80 @@ export function FourBlockBookingForm({
                   </button>
                 ))}
               </div>
+              {isRosie && cartTotals.isMultiVisit && cartTotals.totalDurationMins > 0 && (
+                <div className="rounded-xl bg-cream/75 border border-champagne/35 p-2.5 space-y-2 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-espresso font-bold">
+                    <span>
+                      {lang === 'vi'
+                        ? `Thời gian dự kiến tại spa: ${cartTotals.estVisitMins} phút`
+                        : lang === 'ko'
+                          ? `예상 방문 시간: ${cartTotals.estVisitMins}분`
+                          : lang === 'ja'
+                            ? `滞在目安時間: ${cartTotals.estVisitMins}分`
+                            : `Est. Visit Time: ${cartTotals.estVisitMins} min`}
+                    </span>
+                    {cartTotals.totalDurationMins !== cartTotals.estVisitMins && (
+                      <span className="text-slate font-semibold tabular-nums">
+                        {lang === 'vi'
+                          ? `Tổng kỹ thuật viên: ${cartTotals.totalDurationMins} phút`
+                          : lang === 'ko'
+                            ? `총 테라피스트 시간: ${cartTotals.totalDurationMins}분`
+                            : lang === 'ja'
+                              ? `セラピスト合計: ${cartTotals.totalDurationMins}分`
+                              : `Total Therapist-Mins: ${cartTotals.totalDurationMins} min`}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSessionArrangement('together')}
+                      className={`px-2.5 py-1.5 rounded-lg border text-left transition ${
+                        sessionArrangement === 'together'
+                          ? 'bg-sunburst/60 border-champagne text-espresso font-bold'
+                          : 'bg-white border-champagne/30 text-slate hover:text-espresso'
+                      }`}
+                    >
+                      {lang === 'vi'
+                        ? 'Làm cùng lúc (tùy phòng & KTV)'
+                        : lang === 'ko'
+                          ? '동시 진행 (룸/스태프 가능 시)'
+                          : lang === 'ja'
+                            ? '同時施術（空室・スタッフ状況による）'
+                            : 'Treatments together (same time)'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSessionArrangement('sequential')}
+                      className={`px-2.5 py-1.5 rounded-lg border text-left transition ${
+                        sessionArrangement === 'sequential'
+                          ? 'bg-sunburst/60 border-champagne text-espresso font-bold'
+                          : 'bg-white border-champagne/30 text-slate hover:text-espresso'
+                      }`}
+                    >
+                      {lang === 'vi'
+                        ? 'Làm nối tiếp nhau'
+                        : lang === 'ko'
+                          ? '순차적으로 진행'
+                          : lang === 'ja'
+                            ? '連続して順番に施術'
+                            : 'One after another'}
+                    </button>
+                  </div>
+                  {sessionArrangement === 'together' && (
+                    <p className="text-[10px] text-slate leading-snug">
+                      {lang === 'vi'
+                        ? 'Thực hiện song song cùng thời điểm (phụ thuộc tình trạng phòng riêng và kỹ thuật viên).'
+                        : lang === 'ko'
+                          ? '동시 진행은 예약 시점의 프라이빗 룸 및 테라피스트 배정 가능 여부에 따라 확정됩니다.'
+                          : lang === 'ja'
+                            ? '同時施術は個室およびセラピストの空き状況により確定いたします。'
+                            : 'Treatments together at the same time (subject to room/staff availability).'}
+                    </p>
+                  )}
+                </div>
+              )}
+
               {supportsInquiry && (
                 <div className="rounded-xl bg-cream/65 border border-champagne/30 px-3 py-2 text-[11px] text-slate leading-relaxed">
                   {lang === 'vi' ? (
@@ -2267,14 +2639,39 @@ export function FourBlockBookingForm({
 
           {/* Smart Lead-Time & Opening Hours Helper Pill */}
           <div
-            className={`rounded-xl border px-3 py-2 text-xs font-semibold text-espresso flex items-start gap-2 ${
+            className={`rounded-xl border px-3 py-2 text-xs font-semibold text-espresso space-y-1 ${
               scheduleResult.requiresGlobalLeadWarning
                 ? 'bg-sunburst/30 border-champagne'
                 : 'bg-[#F6EBD2]/50 border-champagne/40'
             }`}
           >
-            <Clock className="w-4 h-4 text-champagne shrink-0 mt-0.5" />
-            <span className="leading-snug">{scheduleResult.helperText}</span>
+            <div className="flex items-start gap-2">
+              <Clock className="w-4 h-4 text-champagne shrink-0 mt-0.5" />
+              <span className="leading-snug">{scheduleResult.helperText}</span>
+            </div>
+            {isRosie && (
+              <div className="pl-6 text-[11px] font-medium text-slate">
+                {lang === 'vi'
+                  ? `Cần đến ngay trong vòng ${bookingRules.minAdvanceMinutes || 30} phút? Nhắn WhatsApp `
+                  : lang === 'ko'
+                    ? `${bookingRules.minAdvanceMinutes || 30}분 이내 즉시 방문을 원하시면 WhatsApp으로 문의하세요: `
+                    : lang === 'ja'
+                      ? `${bookingRules.minAdvanceMinutes || 30}分以内の即時ご来店はWhatsAppへご連絡ください: `
+                      : `Need an immediate walk-in within ${bookingRules.minAdvanceMinutes || 30} mins? Message WhatsApp `}
+                <a
+                  href={buildWhatsAppReconfirmUrl(
+                    brandDoc.businessInfo.whatsapp || brandDoc.businessInfo.phone || '+84 826 66 22 33',
+                    'I would like to reserve with Rosie Wellness Spa! (Immediate walk-in)'
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-bold text-espresso underline"
+                >
+                  {brandDoc.businessInfo.whatsapp || '+84 826 66 22 33'}
+                </a>
+                .
+              </div>
+            )}
           </div>
 
           {/* Compact Responsive Date + 24-Hour Time Slot Picker (No Morning/Afternoon grids) */}
@@ -2322,6 +2719,18 @@ export function FourBlockBookingForm({
               </select>
             </div>
 
+            {selectedTimeSlotObj?.isNextDay && (
+              <div className="rounded-lg bg-sunburst/25 border border-champagne/55 px-3 py-1.5 text-[11px] font-semibold text-espresso">
+                {lang === 'vi'
+                  ? `Khung giờ đêm muộn: Giờ đến của bạn được lưu vào ngày ${effectiveArrivalDateIso} lúc ${selectedTime24h} (GMT+7).`
+                  : lang === 'ko'
+                    ? `심야 슬롯 안내: 실제 방문 일정은 ${effectiveArrivalDateIso} ${selectedTime24h} (GMT+7, 다음 날 새벽)으로 저장됩니다.`
+                    : lang === 'ja'
+                      ? `深夜枠のご案内：ご来店日時は ${effectiveArrivalDateIso} ${selectedTime24h}（GMT+7・翌日未明）として登録されます。`
+                      : `Late-night slot: Your arrival is scheduled for ${effectiveArrivalDateIso} at ${selectedTime24h} (GMT+7, next calendar morning).`}
+              </div>
+            )}
+
             {isServiceOnly && quickTimeChips.length > 0 && (
               <div className="grid grid-cols-4 gap-1.5 pt-0.5">
                 {quickTimeChips.map((slot) => (
@@ -2335,7 +2744,7 @@ export function FourBlockBookingForm({
                         : 'bg-cream/65 border-champagne/30 text-espresso hover:border-champagne'
                     }`}
                   >
-                    {slot.timeStr}
+                    {slot.isNextDay ? `${slot.timeStr}+1` : slot.timeStr}
                   </button>
                 ))}
               </div>
@@ -2615,6 +3024,17 @@ export function FourBlockBookingForm({
               className="flex-1 w-full min-w-0 max-w-full box-border min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-[16px] text-espresso focus:outline-none focus:border-champagne"
             />
           </div>
+          {isRosie && (
+            <p className="mt-1 text-[11px] text-slate leading-snug">
+              {lang === 'vi'
+                ? 'Chỉ dùng để xác nhận lịch hẹn, cập nhật giờ đến và chăm sóc sau liệu trình.'
+                : lang === 'ko'
+                  ? '예약 확정, 방문 안내 및 사후 케어 목적으로만 안전하게 사용됩니다.'
+                  : lang === 'ja'
+                    ? 'ご予約確認・ご来店案内・施術後のケアのみに使用いたします。'
+                    : 'Used only for your booking confirmation, arrival updates & post-visit care.'}
+            </p>
+          )}
         </div>
 
         {/* Inline 3-Option Preferred Confirmation Method: WhatsApp | Email | Phone */}
@@ -2762,6 +3182,17 @@ export function FourBlockBookingForm({
                             <option value="Any Available">{t.formOptions.therapistAny}</option>
                             <option value="Female Specialist">{t.formOptions.therapistFemale}</option>
                             <option value="Male Specialist">{t.formOptions.therapistMale}</option>
+                            {isRosie && (
+                              <option value="Returning Therapist">
+                                {lang === 'vi'
+                                  ? 'KTV quen (nhập tên)'
+                                  : lang === 'ko'
+                                    ? '단골 테라피스트 지정'
+                                    : lang === 'ja'
+                                      ? '指名セラピスト（名前入力）'
+                                      : 'Returning Therapist (name)'}
+                              </option>
+                            )}
                           </select>
                           <ChevronDown className="pointer-events-none w-4 h-4 text-champagne absolute right-3 top-1/2 -translate-y-1/2" />
                         </div>
@@ -2782,23 +3213,80 @@ export function FourBlockBookingForm({
                           </div>
                         )}
                       </div>
+
+                      {isRosie && therapistPref === 'Returning Therapist' && (
+                        <input
+                          type="text"
+                          value={returningTherapistName}
+                          onChange={(e) => setReturningTherapistName(e.target.value)}
+                          placeholder={
+                            lang === 'vi'
+                              ? 'Nhập tên kỹ thuật viên bạn muốn yêu cầu...'
+                              : lang === 'ko'
+                                ? '선호하시는 테라피스트 성함을 입력해 주세요...'
+                                : lang === 'ja'
+                                  ? 'ご希望のセラピスト名をご入力ください...'
+                                  : 'Enter returning therapist name...'
+                          }
+                          className="w-full min-w-0 max-w-full box-border h-10 px-3 rounded-xl bg-white border border-champagne/45 text-[16px] sm:text-xs text-espresso focus:outline-none focus:border-champagne"
+                        />
+                      )}
                     </div>
                   )}
 
                   {isSpaBrand && activeMode === 'booking' && (
-                    <div className="relative min-w-0">
-                      <select
-                        aria-label="Receipt preference"
-                        value={receiptLang}
-                        onChange={(e) => setReceiptLang(e.target.value)}
-                        className="w-full min-w-0 max-w-full box-border h-11 pl-3 pr-9 rounded-xl bg-white border border-champagne/45 text-[16px] font-medium text-espresso appearance-none focus:outline-none focus:border-champagne"
-                      >
-                        <option value="English Receipt">{t.formOptions.receiptEnglish}</option>
-                        <option value="Vietnamese VAT Receipt">{t.formOptions.receiptVatVi}</option>
-                        <option value="No Paper Receipt">{t.formOptions.receiptDigital}</option>
-                      </select>
-                      <ChevronDown className="pointer-events-none w-4 h-4 text-champagne absolute right-3 top-1/2 -translate-y-1/2" />
-                    </div>
+                    isRosie ? (
+                      <div className="space-y-1.5 pt-0.5">
+                        <label className="flex items-center gap-2 text-xs text-espresso cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={privateRoomRequest}
+                            onChange={(e) => setPrivateRoomRequest(e.target.checked)}
+                            className="rounded border-champagne text-espresso focus:ring-champagne"
+                          />
+                          <span>
+                            {lang === 'vi'
+                              ? 'Yêu cầu phòng riêng / phòng cặp đôi'
+                              : lang === 'ko'
+                                ? '프라이빗 룸 / 커플 룸 요청'
+                                : lang === 'ja'
+                                  ? '完全個室・カップルルーム希望'
+                                  : 'Private / couple room request'}
+                          </span>
+                        </label>
+                        <label className="flex items-center gap-2 text-xs text-espresso cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={itemizedEnglishReceipt}
+                            onChange={(e) => setItemizedEnglishReceipt(e.target.checked)}
+                            className="rounded border-champagne text-espresso focus:ring-champagne"
+                          />
+                          <span>
+                            {lang === 'vi'
+                              ? 'Yêu cầu hóa đơn chi tiết tiếng Anh'
+                              : lang === 'ko'
+                                ? '영문 세부 영수증(Itemized English Receipt) 요청'
+                                : lang === 'ja'
+                                  ? '英語の明細付き領収書を希望'
+                                  : 'Request itemized English receipt'}
+                          </span>
+                        </label>
+                      </div>
+                    ) : (
+                      <div className="relative min-w-0">
+                        <select
+                          aria-label="Receipt preference"
+                          value={receiptLang}
+                          onChange={(e) => setReceiptLang(e.target.value)}
+                          className="w-full min-w-0 max-w-full box-border h-11 pl-3 pr-9 rounded-xl bg-white border border-champagne/45 text-[16px] font-medium text-espresso appearance-none focus:outline-none focus:border-champagne"
+                        >
+                          <option value="English Receipt">{t.formOptions.receiptEnglish}</option>
+                          <option value="Vietnamese VAT Receipt">{t.formOptions.receiptVatVi}</option>
+                          <option value="No Paper Receipt">{t.formOptions.receiptDigital}</option>
+                        </select>
+                        <ChevronDown className="pointer-events-none w-4 h-4 text-champagne absolute right-3 top-1/2 -translate-y-1/2" />
+                      </div>
+                    )
                   )}
 
                   <div className="min-w-0">
@@ -2818,7 +3306,15 @@ export function FourBlockBookingForm({
                       placeholder={
                         isPreorderOnly
                           ? 'Cold-pack, vacuum seal, grind preference, gate/reception delivery note...'
-                          : t.booking.notesPlaceholder
+                          : isRosie
+                            ? lang === 'vi'
+                              ? 'Dị ứng, da nhạy cảm, đang mang thai, vùng cần tập trung hoặc chuyến bay đêm...'
+                              : lang === 'ko'
+                                ? '알레르기, 민감성 피부, 임신 여부, 집중 케어 부위 또는 심야 도착 메모...'
+                                : lang === 'ja'
+                                  ? 'アレルギー・敏感肌・妊娠中・重点ケア部位・深夜便メモなど...'
+                                  : 'Allergies, sensitive skin, pregnancy, focus areas, or late-night flight note...'
+                            : t.booking.notesPlaceholder
                       }
                       className="w-full min-w-0 max-w-full box-border p-2.5 rounded-lg bg-white border border-champagne/40 text-[16px] sm:text-xs text-espresso focus:outline-none focus:border-champagne"
                     />
@@ -2884,8 +3380,9 @@ export function FourBlockBookingForm({
             </span>
             {!isPreorderFlow && activeMode !== 'inquiry' && cartTotals.totalDurationMins > 0 && (
               <div className="text-[11px] text-champagne font-semibold tabular-nums">
-                {cartTotals.totalDurationMins} {t.common.minShort} ·{' '}
-                {guestCount === 6 ? '6+' : guestCount} {t.formOptions.guestsWord}
+                {isRosie && cartTotals.isMultiVisit
+                  ? `${cartTotals.estVisitMins} ${t.common.minShort} visit (${cartTotals.totalDurationMins} therapist-${t.common.minShort}) · ${guestCount === 6 ? '6+' : guestCount} ${t.formOptions.guestsWord}`
+                  : `${cartTotals.totalDurationMins} ${t.common.minShort} · ${guestCount === 6 ? '6+' : guestCount} ${t.formOptions.guestsWord}`}
               </div>
             )}
           </div>
@@ -2903,14 +3400,38 @@ export function FourBlockBookingForm({
 
         {isServiceOnly && activeMode !== 'inquiry' && (
           <p className="text-[11px] text-slate leading-relaxed">
-            {rulesCopy.depositShortBadge} •{' '}
-            {lang === 'vi'
-              ? 'Nhận mã HVS tức thì — thanh toán trực tiếp tại quầy.'
-              : lang === 'ko'
-                ? '즉시 HVS 코드 발급 — 방문 후 현장에서 결제하세요.'
-                : lang === 'ja'
-                  ? 'HVSコードを即時発行 — 現地にてお支払いください。'
-                  : 'Instant HVS code & QR — pay directly on arrival.'}
+            {isRosie ? (
+              showGroupDepositNotice ? (
+                lang === 'vi' ? (
+                  'Đội ngũ lễ tân sẽ xác nhận tình trạng phòng riêng và điều kiện nhóm qua WhatsApp.'
+                ) : lang === 'ko' ? (
+                  '담당 팀이 프라이빗 룸 가능 여부 및 단체 예약 조건을 WhatsApp으로 안내해 드립니다.'
+                ) : lang === 'ja' ? (
+                  'スタッフより個室の空き状況および団体予約条件をWhatsAppにてご案内いたします。'
+                ) : (
+                  'Our team will confirm room availability & group terms via WhatsApp. Free reschedule or cancel up to 2 hours before arrival.'
+                )
+              ) : lang === 'vi' ? (
+                `Không cần thẻ hay đặt cọc (dưới ${bookingRules.depositThresholdGuests || 5} khách) • Đổi/hủy miễn phí trước ${bookingRules.freeCancellationHours ?? 2} giờ • Lễ tân sẽ sớm xác nhận phòng trống.`
+              ) : lang === 'ko' ? (
+                `${bookingRules.depositThresholdGuests || 5}인 미만 카드·보증금 불필요 • ${bookingRules.freeCancellationHours ?? 2}시간 전 무료 변경·취소 • 룸/테라피스트 확인 후 곧 안내.`
+              ) : lang === 'ja' ? (
+                `${bookingRules.depositThresholdGuests || 5}名様未満カード・デポジット不要 • ${bookingRules.freeCancellationHours ?? 2}時間前まで無料変更・キャンセル • 空き状況確認後すぐにご連絡。`
+              ) : (
+                `No credit card or deposit required (under ${bookingRules.depositThresholdGuests || 5} guests) • Free reschedule or cancel up to ${bookingRules.freeCancellationHours ?? 2} hours before arrival • Team confirms availability shortly.`
+              )
+            ) : (
+              <>
+                {rulesCopy.depositShortBadge} •{' '}
+                {lang === 'vi'
+                  ? 'Nhận mã HVS tức thì — thanh toán trực tiếp tại quầy.'
+                  : lang === 'ko'
+                    ? '즉시 HVS 코드 발급 — 방문 후 현장에서 결제하세요.'
+                    : lang === 'ja'
+                      ? 'HVSコードを即時発行 — 現地にてお支払いください。'
+                      : 'Instant HVS code & QR — pay directly on arrival.'}
+              </>
+            )}
           </p>
         )}
 
@@ -2935,7 +3456,15 @@ export function FourBlockBookingForm({
                         ? '事前予約を送信'
                         : 'Submit Pre-Order'
                   : t.booking.submitPreorder
-                : t.booking.submitBooking}
+                : isRosie && showGroupDepositNotice
+                  ? lang === 'vi'
+                    ? 'Gửi Yêu Cầu Đặt Nhóm'
+                    : lang === 'ko'
+                      ? '단체 예약 요청 제출'
+                      : lang === 'ja'
+                        ? '団体予約リクエストを送信'
+                        : 'Submit Group Booking Request'
+                  : t.booking.submitBooking}
         </button>
       </div>
     </form>

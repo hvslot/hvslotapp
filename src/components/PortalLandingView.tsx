@@ -499,10 +499,10 @@ export function PortalLandingView({
             <span aria-hidden="true">·</span>
             <button
               type="button"
-              onClick={() => onPreviewBrandPage('henryvoselects')}
+              onClick={() => onPreviewBrandPage('henryvoselection')}
               className="inline-flex items-center gap-1 font-bold text-espresso hover:text-champagne"
             >
-              <span>henryvoselects.hvslot.com</span>
+              <span>henryvoselection.hvslot.com</span>
               <ExternalLink className="w-3 h-3 text-champagne" />
             </button>
           </div>

@@ -789,7 +789,7 @@ export default function App() {
     brandSlug: string,
     extraParams?: { code?: string; mode?: BookingIntentMode; item?: string }
   ) => {
-    const clean = sanitizeSlug(brandSlug, true) || 'henryvoselects';
+    const clean = sanitizeSlug(brandSlug, true) || 'henryvoselection';
     const url = new URL(window.location.href);
 
     if (isLiveHvslotHost && !url.searchParams.get('previewHost')) {
@@ -831,7 +831,7 @@ export default function App() {
     brandSlug: string,
     extraSearchParams?: Record<string, string>
   ) => {
-    const clean = sanitizeSlug(brandSlug, true) || 'henryvoselects';
+    const clean = sanitizeSlug(brandSlug, true) || 'henryvoselection';
     const url = new URL(window.location.href);
     const hostname = window.location.hostname.toLowerCase();
     const onRealAppDomain = hostname === 'app.hvslot.com' && !url.searchParams.get('previewHost');
@@ -2966,7 +2966,7 @@ export default function App() {
             </strong>
             . Guests book directly on their shop&apos;s public link (e.g.{' '}
             <span className="font-mono text-espresso">rosiewellnessspa.hvslot.com</span> or{' '}
-            <span className="font-mono text-espresso">henryvoselects.hvslot.com</span>) —{' '}
+            <span className="font-mono text-espresso">henryvoselection.hvslot.com</span>) —{' '}
             <span className="font-mono text-espresso">app.hvslot.com</span> is strictly for
             business owners, invited team admins, and platform admins.
           </p>

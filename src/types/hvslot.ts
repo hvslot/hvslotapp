@@ -85,6 +85,7 @@ export type BrandTemplateId =
   | 'rosiewellnessspa'
   | 'spa-default'
   | 'spa-wellness'
+  | 'henryvoselection'
   | 'henryvoselects'
   | 'preorder-default'
   | 'product-preorder';
@@ -110,7 +111,13 @@ export type HostContext =
 
 export type VerdictLanguage = 'en' | 'vi';
 
-export type VerdictCategory = 'physical' | 'service' | 'digital' | 'lease' | 'property';
+export type VerdictCategory =
+  | 'physical'
+  | 'service'
+  | 'digital'
+  | 'lease'
+  | 'property'
+  | 'general';
 
 export type VerdictDisclosureType =
   | 'independent'
@@ -120,7 +127,13 @@ export type VerdictDisclosureType =
 
 export type VerdictBadge = 'Worth It' | 'Situational' | 'Skip It';
 
-export type VerdictActionLinkType = 'preorder' | 'inquiry';
+export type VerdictLocalPriceCheck =
+  | 'Good Deal for Da Nang'
+  | 'Fair'
+  | 'Slightly High'
+  | 'Not Applicable';
+
+export type VerdictActionLinkType = 'preorder' | 'whatsapp' | 'inquiry';
 
 export interface VerdictSpecRow {
   label: string;
@@ -135,30 +148,40 @@ export interface VerdictPost {
   language: VerdictLanguage;
   altSlug?: string;
   category: VerdictCategory;
-  /** Optional Issue / Reference Code shown in Issue Header (e.g. HVS-V01) */
+  /** Block 1: Editorial Ref Code (e.g. Verdict0001 — distinct from Block 6 linkedItemRefCode) */
   refCode?: string;
+  /** Block 1: Freshness verification pill (e.g. Checked in person · Dec 2026 · Da Nang) */
+  checkedPill?: string;
   /** Optional explicit reading time in minutes (auto-estimated if omitted) */
   readingTimeMins?: number;
-  /** Pinned Verdict Badge: Worth It / Situational / Skip It */
+  /** Block 2: Decision Card Badge — Worth It / Situational / Skip It (zero star ratings) */
   verdictBadge?: VerdictBadge;
+  /** Block 2: Optional Local Price Check pill */
+  localPriceCheck?: VerdictLocalPriceCheck;
   title: string;
+  /** Block 2: 1-Line Takeaway headline */
   verdictHeadline: string;
   itemName: string;
-  summary: string;
-  /** Modular Block 3: Compact Facts & Specs table */
+  /** Legacy optional summary kept strictly for backward compatibility & SEO meta fallback */
+  summary?: string;
+  /** Block 3: Cold Facts Table (stated once) */
   specs?: VerdictSpecRow[];
-  /** Modular Block 4: Personal Notes narrative + optional numbered usage/testing steps */
+  /** Block 4: Henry's Local Eye (lived experience markdown only) */
   bodyMarkdown: string;
+  /** Block 5: How to Do It Right / Playbook numbered steps */
   usageSteps?: string[];
   heroImageUrl: string;
   galleryUrls?: string[];
-  /** Modular Block 5: The Good / The Not-So-Good */
+  /** Legacy optional pros array kept strictly for backward compatibility with older verdicts */
   pros: string[];
+  /** Block 5: Real Friction / Watch-Outs */
   cons: string[];
+  /** Block 5: Optional 1-line "Before You Spend a Dong" highlighted tip */
+  beforeYouSpendTip?: string;
   whoItsFor: string;
   whoShouldSkip: string;
   disclosureType: VerdictDisclosureType;
-  /** Modular Block 6: Toggleable single Action Link (Pre-order or Direct Inquiry) */
+  /** Block 6: Toggleable single Action Link (OFF by default for pure reading) */
   actionLinkEnabled?: boolean;
   actionLinkType?: VerdictActionLinkType;
   actionLinkLabel?: string;
@@ -577,11 +600,15 @@ export interface BrandBusinessInfo {
   thankYouNote?: string;
   whatsapp: string;
   zalo?: string;
+  kakaoId?: string;
+  lineId?: string;
   phone: string;
   email: string;
   website?: string;
   contactPageUrl?: string;
   googleMapsUrl?: string;
+  googleRating?: number;
+  googleReviewCount?: number;
   seoTitle?: string;
   seoDescription?: string;
   keywords?: string;

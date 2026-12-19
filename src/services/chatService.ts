@@ -659,7 +659,7 @@ export async function sendTestEmailAlert(
   brandName?: string,
   adminEmails?: string[]
 ): Promise<SendTestEmailAlertResult> {
-  const cleanBrand = normalizeBrandSlug(brandSlug || 'henryvoselects');
+  const cleanBrand = normalizeBrandSlug(brandSlug || 'henryvoselection');
   const payload = {
     alertType: 'test_alert',
     mode: 'booking',

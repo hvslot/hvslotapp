@@ -205,8 +205,8 @@ export const VerdictCommentsSection: React.FC<VerdictCommentsSectionProps> = ({
       ) : (
         <p className="text-sm text-[#6E737B] italic mb-8">
           {isVi
-            ? 'Chưa có ghi chú nào. Bạn có câu hỏi hoặc cập nhật mới nhất tại địa phương? Hãy chia sẻ bên dưới.'
-            : 'No reader notes yet. Have a question, a local update, or your own note to add? Leave it below.'}
+            ? 'Chưa có bình luận nào. Bạn có câu hỏi về bài đánh giá này hoặc cập nhật thực tế tại Đà Nẵng? Hãy để lại ghi chú bên dưới.'
+            : 'No comments yet. Have a question about this verdict or a local Da Nang update? Leave a note below.'}
         </p>
       )}
 
