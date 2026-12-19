@@ -888,22 +888,6 @@ export function applyPublicBrandSeo(
       ''
     ).trim();
     const postalMatch = (brandDoc.businessInfo.location || '').match(/\b(\d{5,6})\b/);
-    const configuredRatingBlock =
-      !realReviewsBlock.aggregateRating &&
-      typeof brandDoc.businessInfo.googleRating === 'number' &&
-      brandDoc.businessInfo.googleRating > 0 &&
-      typeof brandDoc.businessInfo.googleReviewCount === 'number' &&
-      brandDoc.businessInfo.googleReviewCount > 0
-        ? {
-            aggregateRating: {
-              '@type': 'AggregateRating',
-              ratingValue: String(brandDoc.businessInfo.googleRating),
-              reviewCount: String(brandDoc.businessInfo.googleReviewCount),
-              bestRating: '5',
-              worstRating: '1',
-            },
-          }
-        : {};
 
     const defaultDayHours = brandDoc.schedulingConfig?.weeklyHours?.mon;
     const opensTime = defaultDayHours?.openTime || (isRosie ? '09:00' : '');
@@ -969,7 +953,6 @@ export function applyPublicBrandSeo(
         : {}),
       ...(sameAsList.length > 0 ? { sameAs: sameAsList } : {}),
       keywords: keywords || undefined,
-      ...configuredRatingBlock,
       ...realReviewsBlock,
       ...(serviceOffers.length > 0
         ? {

@@ -73,29 +73,29 @@ import {
 function getDefaultHowItWorksSteps(lang: LangCode): string[] {
   if (lang === 'vi') {
     return [
-      'Chọn liệu trình & thời lượng phù hợp (45–180 phút)',
-      'Chọn ngày, khung giờ 24h và kênh xác nhận WhatsApp / Điện thoại',
-      'Nhận mã HVS tức thì — thanh toán trực tiếp tại quầy lễ tân',
+      'Chọn liệu trình & số lượng khách (cá nhân, cặp đôi hoặc nhóm)',
+      'Chọn ngày và khung giờ đến theo giờ Việt Nam (GMT+7)',
+      'Nhận mã HVS-XXXXXX tức thì — thanh toán trực tiếp tại spa sau liệu trình',
     ];
   }
   if (lang === 'ko') {
     return [
-      '원하는 트리트먼트와 소요 시간(45~180분)을 선택하세요',
-      '날짜, 24시간 예약 슬롯 및 WhatsApp/전화 확인 채널을 고르세요',
-      '즉시 HVS 예약 코드를 받고 방문 후 현장에서 결제하세요',
+      '원하는 트리트먼트와 방문 인원을 선택하세요',
+      '베트남 현지 시각(GMT+7) 기준으로 도착 날짜와 시간을 고르세요',
+      '즉시 HVS-XXXXXX 코드를 받고 시술 후 현장에서 결제하세요',
     ];
   }
   if (lang === 'ja') {
     return [
-      'ご希望のトリートメントと施術時間（45〜180分）を選択',
-      '日程・24時間枠・WhatsAppまたは電話の確認方法を選択',
-      'HVS予約コードを即時発行 — 施術後に現地でお支払い',
+      'ご希望のトリートメントとご利用人数を選択してください',
+      'ベトナム時間（GMT+7）にてご来店日時をお選びください',
+      'HVS-XXXXXXコードを即時発行 — 施術後に店頭でお支払いください',
     ];
   }
   return [
-    'Select your treatment & preferred duration (45–180 min)',
-    'Pick your 24h arrival slot & WhatsApp or Phone reconfirmation',
-    'Get an instant HVS code & QR — pay directly on arrival',
+    'Pick your treatment & guest count (solo, couple, or group)',
+    'Choose your arrival date & time slot (GMT+7)',
+    'Receive instant HVS-XXXXXX code — pay at spa after your visit',
   ];
 }
 
@@ -106,6 +106,7 @@ export function RosieWellnessSpaTemplate({
   bookings,
   reviews,
   updates,
+  catalogLoading = false,
   initialMode,
   initialItemCode,
   initialUpdateId,
@@ -497,7 +498,49 @@ export function RosieWellnessSpaTemplate({
   const walkHintText =
     activeLang === 'vi'
       ? ROSIE_OFFICIAL_CONTACT.walkHintVi
-      : effectiveBrandDoc.businessInfo.districtOrArea || ROSIE_OFFICIAL_CONTACT.walkHintEn;
+      : activeLang === 'ko'
+        ? ROSIE_OFFICIAL_CONTACT.walkHintKo
+        : activeLang === 'ja'
+          ? ROSIE_OFFICIAL_CONTACT.walkHintJa
+          : effectiveBrandDoc.businessInfo.districtOrArea || ROSIE_OFFICIAL_CONTACT.walkHintEn;
+
+  const treatmentsCountLabel =
+    activeLang === 'vi'
+      ? `${filteredServices.length} liệu trình`
+      : activeLang === 'ko'
+        ? `${filteredServices.length}개 트리트먼트`
+        : activeLang === 'ja'
+          ? `${filteredServices.length}件のトリートメント`
+          : `${filteredServices.length} ${filteredServices.length === 1 ? 'Treatment' : 'Treatments'}`;
+
+  const emptyMenuCopy =
+    activeLang === 'vi'
+      ? {
+          title: 'Thực đơn liệu trình đang được cập nhật',
+          body: 'Thực đơn dịch vụ của chúng tôi đang được cập nhật — vui lòng nhắn tin qua WhatsApp để nhận tư vấn liệu trình và bảng giá VNĐ mới nhất, hoặc gửi yêu cầu gọi lại nhanh.',
+          whatsappBtn: 'Nhắn WhatsApp để xem giá VNĐ',
+          inquiryBtn: 'Gửi Yêu Cầu Tư Vấn / Gọi Lại',
+        }
+      : activeLang === 'ko'
+        ? {
+            title: '서비스 메뉴를 업데이트 중입니다',
+            body: '현재 최신 트리트먼트 메뉴를 업데이트하고 있습니다. 최신 시술 안내 및 VND 요금은 WhatsApp으로 문의하시거나 빠른 상담 요청을 남겨주세요.',
+            whatsappBtn: 'WhatsApp으로 메뉴·요금 문의',
+            inquiryBtn: '빠른 상담 / 콜백 요청',
+          }
+        : activeLang === 'ja'
+          ? {
+              title: 'トリートメントメニューを更新中です',
+              body: '現在サービスメニューを更新しております。最新のトリートメント内容やVND料金はWhatsAppにてお問い合わせいただくか、クイック相談フォームをご利用ください。',
+              whatsappBtn: 'WhatsAppでメニュー・料金を相談',
+              inquiryBtn: 'クイック相談・折り返し依頼',
+            }
+          : {
+              title: 'Service Menu Refresh In Progress',
+              body: 'Our service menu is being updated — message us on WhatsApp for treatments & VND rates, or send a quick callback inquiry below.',
+              whatsappBtn: 'Message on WhatsApp for Rates',
+              inquiryBtn: 'Open Quick Callback / Inquiry',
+            };
 
   const leftContent = (
     <div className="space-y-10">
@@ -620,8 +663,71 @@ export function RosieWellnessSpaTemplate({
         </div>
       </section>
 
-      {/* Interactive Treatment Menu */}
+      {/* Interactive Treatment Menu (Firestore Single Source of Truth) */}
       <div id="catalog" className="scroll-mt-32 space-y-6">
+        {catalogLoading && activeServices.length === 0 && (
+          <div aria-busy="true" aria-label="Loading service menu" className="space-y-4">
+            {[0, 1, 2].map((skeletonIdx) => (
+              <div
+                key={skeletonIdx}
+                className="bg-white rounded-3xl border border-champagne/30 p-5 sm:p-6 animate-pulse flex gap-4"
+              >
+                <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-cream shrink-0" />
+                <div className="flex-1 space-y-2.5 py-1">
+                  <div className="h-3 w-1/3 rounded bg-cream" />
+                  <div className="h-5 w-2/3 rounded bg-cream" />
+                  <div className="h-3 w-full rounded bg-cream" />
+                  <div className="h-3 w-4/5 rounded bg-cream" />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {!catalogLoading && activeServices.length === 0 && (
+          <section
+            aria-label={t.storefront.rosieTreatmentMenuHeading}
+            className="bg-white border border-champagne/40 rounded-3xl p-6 sm:p-8 space-y-4 text-center"
+          >
+            <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-cream border border-champagne/35 mx-auto">
+              <SpaServiceIcon iconKey="signature_package" className="w-6 h-6 text-champagne" />
+            </div>
+            <div className="space-y-1.5 max-w-lg mx-auto">
+              <h2 className="font-serif text-xl sm:text-2xl font-semibold text-espresso-dark">
+                {emptyMenuCopy.title}
+              </h2>
+              <p className="text-xs sm:text-sm text-slate leading-relaxed">
+                {emptyMenuCopy.body}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              <a
+                href={buildWhatsAppReconfirmUrl(
+                  effectiveBrandDoc.businessInfo.whatsapp || ROSIE_OFFICIAL_CONTACT.phoneDisplay,
+                  ROSIE_OFFICIAL_CONTACT.whatsappGreeting
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => emitRosieGtagEvent('whatsapp_click', { location: 'empty_catalog_state' })}
+                className="min-h-[42px] px-4 rounded-xl bg-sunburst hover:brightness-95 text-espresso text-xs font-bold inline-flex items-center gap-1.5 transition"
+              >
+                <MessageCircle className="w-4 h-4 shrink-0" />
+                <span>{emptyMenuCopy.whatsappBtn}</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveMode('inquiry');
+                  scrollToForm();
+                }}
+                className="min-h-[42px] px-4 rounded-xl bg-espresso text-white hover:opacity-95 text-xs font-bold inline-flex items-center gap-1.5 transition"
+              >
+                <span>{emptyMenuCopy.inquiryBtn}</span>
+              </button>
+            </div>
+          </section>
+        )}
+
         {activeServices.length > 0 && (
           <div className="space-y-2.5">
             <CatalogSearchFilterBar
@@ -685,7 +791,7 @@ export function RosieWellnessSpaTemplate({
                 </h2>
               </div>
               <span className="font-mono text-xs text-slate tabular-nums">
-                {filteredServices.length} Treatments
+                {treatmentsCountLabel}
               </span>
             </div>
 
@@ -764,6 +870,11 @@ export function RosieWellnessSpaTemplate({
                             <div className="text-xs font-medium text-champagne italic">
                               {loc.subtitle}
                             </div>
+                          )}
+                          {srv.seoSummary && (
+                            <p className="text-xs font-medium text-espresso/85 leading-snug">
+                              {srv.seoSummary}
+                            </p>
                           )}
                           <p
                             className={`text-xs sm:text-sm text-slate leading-relaxed ${

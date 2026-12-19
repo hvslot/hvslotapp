@@ -1698,14 +1698,30 @@ export function FourBlockBookingForm({
               <div className="space-y-1 text-[11px] text-slate break-all">
                 <div>
                   <span className="font-semibold text-espresso">
-                    {isPreorderReceipt ? 'Track Pre-Order:' : 'Track Booking:'}
+                    {isPreorderReceipt
+                      ? 'Track Pre-Order:'
+                      : lang === 'vi'
+                        ? 'Tra cứu lịch hẹn:'
+                        : lang === 'ko'
+                          ? '예약 조회:'
+                          : lang === 'ja'
+                            ? '予約照会:'
+                            : 'Track Booking:'}
                   </span>{' '}
                   <a href={trackQrUrl} className="underline hover:text-espresso">
                     {trackQrUrl}
                   </a>
                 </div>
                 <div>
-                  <span className="font-semibold text-espresso">Review:</span>{' '}
+                  <span className="font-semibold text-espresso">
+                    {lang === 'vi'
+                      ? 'Đánh giá:'
+                      : lang === 'ko'
+                        ? '리뷰:'
+                        : lang === 'ja'
+                          ? 'レビュー:'
+                          : 'Review:'}
+                  </span>{' '}
                   <a href={reviewLinkUrl} className="underline hover:text-espresso">
                     {reviewLinkUrl}
                   </a>
@@ -1715,7 +1731,7 @@ export function FourBlockBookingForm({
           </div>
           <p className="text-[11px] text-slate leading-snug border-t border-champagne/20 pt-2">
             {lang === 'vi'
-              ? 'Để bảo mật, tra cứu cần mã HVS cùng 4 số cuối điện thoại của bạn.'
+              ? 'Để bảo mật, tra cứu cần mã HVS cùng 4 số cuối điện thoại của Quý khách.'
               : lang === 'ko'
                 ? '개인정보 보호를 위해 조회 시 HVS 코드와 전화번호 뒤 4자리가 필요합니다.'
                 : lang === 'ja'
@@ -1724,7 +1740,7 @@ export function FourBlockBookingForm({
           </p>
         </div>
 
-        {/* Rosie Pre-Visit Helpful Reminders (3% card fee, 10–15m early arrival, 2h free cancel) */}
+        {/* Rosie Pre-Visit Helpful Reminders (dynamic card surcharge, optional VietQR, 10–15m early arrival, free cancel) */}
         {isRosie && !isPreorderReceipt && (
           <div className="rounded-xl bg-white border border-champagne/35 p-3 space-y-1.5 text-[11px] text-espresso/90">
             <div className="font-bold text-espresso flex items-center gap-1.5">
@@ -1750,13 +1766,20 @@ export function FourBlockBookingForm({
                       : 'Arrive 10–15 minutes early to enjoy warm herbal welcome tea & a brief preference check.'}
               </li>
               <li>
-                {lang === 'vi'
-                  ? 'Thanh toán tại quầy sau liệu trình (tiền mặt VNĐ miễn phí; thanh toán thẻ áp dụng phụ phí thẻ 3%).'
-                  : lang === 'ko'
-                    ? '시술 후 현장에서 결제하세요 (VND 현금 결제 수수료 없음 · 카드 결제 시 3% 수수료 적용).'
-                    : lang === 'ja'
-                      ? '施術後に現地でお支払いください（VND現金は手数料無料・カード払いは3%の手数料がかかります）。'
-                      : 'Pay at the spa after your treatment (cash VND has no fee; a 3% card surcharge applies to card payments).'}
+                {(() => {
+                  const cardFeePct = bookingRules.cardSurchargePercent ?? 3;
+                  const hasVietQr = bookingRules.vietQrEnabled === true;
+                  if (lang === 'vi') {
+                    return `Thanh toán tại quầy sau liệu trình (tiền mặt VNĐ${hasVietQr ? ' hoặc VietQR' : ''} miễn phí; thanh toán thẻ áp dụng phụ phí thẻ ${cardFeePct}%).`;
+                  }
+                  if (lang === 'ko') {
+                    return `시술 후 현장에서 결제하세요 (VND 현금${hasVietQr ? '·VietQR' : ''} 결제 수수료 없음 · 카드 결제 시 ${cardFeePct}% 수수료 적용).`;
+                  }
+                  if (lang === 'ja') {
+                    return `施術後に現地でお支払いください（VND現金${hasVietQr ? '・VietQR' : ''}は手数料無料・カード払いは${cardFeePct}%の手数料がかかります）。`;
+                  }
+                  return `Pay at the spa after your treatment (cash VND${hasVietQr ? ' or VietQR' : ''} has no fee; a ${cardFeePct}% card surcharge applies to card payments).`;
+                })()}
               </li>
               <li>{rulesCopy.cancellationDetail}</li>
             </ul>
@@ -2213,10 +2236,37 @@ export function FourBlockBookingForm({
             </div>
 
             {cartItems.length === 0 ? (
-              <div className="rounded-xl bg-cream/70 border border-dashed border-champagne/45 p-3 text-xs text-slate">
-                {isPreorderOnly
-                  ? 'Your pre-order cart is empty. Pick a product from the catalog or use "+ Add another product" below.'
-                  : t.booking.emptyCartHint}
+              <div className="rounded-xl bg-cream/70 border border-dashed border-champagne/45 p-3 text-xs text-slate space-y-2">
+                <div>
+                  {isPreorderOnly
+                    ? 'Your pre-order cart is empty. Pick a product from the catalog or use "+ Add another product" below.'
+                    : isRosie && activeServices.length === 0
+                      ? lang === 'vi'
+                        ? 'Danh mục liệu trình đang được cập nhật trực tiếp. Quý khách có thể chuyển sang mục Gọi lại / Hỏi nhóm hoặc nhắn WhatsApp để đặt lịch ngay.'
+                        : lang === 'ko'
+                          ? '실시간 트리트먼트 메뉴가 업데이트 중입니다. 빠른 콜백/단체 문의 탭으로 전환하거나 WhatsApp으로 바로 예약하실 수 있습니다.'
+                          : lang === 'ja'
+                            ? '最新のトリートメントメニューを更新しております。折返し・団体相談タブへ切り替えるか、WhatsAppより直接ご予約いただけます。'
+                            : 'Our live treatment menu is currently being updated. Switch to Callback / Group Inquiry below or message us on WhatsApp to reserve.'
+                      : t.booking.emptyCartHint}
+                </div>
+                {isRosie && activeServices.length === 0 && supportsInquiry && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeMode('inquiry')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sunburst text-espresso font-bold text-[11px] hover:brightness-95 transition"
+                  >
+                    <span>
+                      {lang === 'vi'
+                        ? 'Mở Yêu Cầu Gọi Lại / Hỏi Nhóm'
+                        : lang === 'ko'
+                          ? '빠른 콜백 / 단체 문의 열기'
+                          : lang === 'ja'
+                            ? '折返し・団体相談を開く'
+                            : 'Open Quick Callback / Inquiry'}
+                    </span>
+                  </button>
+                )}
               </div>
             ) : (
               <div className="space-y-2">
@@ -2695,28 +2745,31 @@ export function FourBlockBookingForm({
                 min={scheduleResult.earliestDate}
                 value={selectedDateIso}
                 onChange={(e) => setSelectedDateIso(e.target.value || scheduleResult.earliestDate)}
-                className="w-full min-w-0 max-w-full box-border min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-[16px] font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
+                className="w-full min-w-0 max-w-full box-border h-11 px-3 rounded-xl bg-cream border border-champagne/45 text-[16px] font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
               />
-              <select
-                aria-label={t.booking.timeSlot24h}
-                value={selectedTime24h}
-                onChange={(e) => setSelectedTime24h(e.target.value)}
-                className="w-full min-w-0 max-w-full box-border min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-[16px] font-semibold text-espresso focus:outline-none focus:border-champagne tabular-nums"
-              >
-                {scheduleResult.availableTimeSlots.length === 0 ? (
-                  <option value="" disabled>{t.formOptions.noSlotsOnDate}</option>
-                ) : (
-                  scheduleResult.availableTimeSlots.map((slot) => {
-                    const isBooked = bookedTimesForDate.has(slot.timeStr);
-                    return (
-                      <option key={slot.timeStr} value={slot.timeStr} disabled={isBooked}>
-                        {slot.label}
-                        {isBooked ? ` ${t.formOptions.bookedSuffix}` : ''}
-                      </option>
-                    );
-                  })
-                )}
-              </select>
+              <div className="relative min-w-0">
+                <select
+                  aria-label={t.booking.timeSlot24h}
+                  value={selectedTime24h}
+                  onChange={(e) => setSelectedTime24h(e.target.value)}
+                  className="w-full min-w-0 max-w-full box-border h-11 pl-3 pr-9 rounded-xl bg-cream border border-champagne/45 text-[16px] font-semibold text-espresso appearance-none focus:outline-none focus:border-champagne tabular-nums"
+                >
+                  {scheduleResult.availableTimeSlots.length === 0 ? (
+                    <option value="" disabled>{t.formOptions.noSlotsOnDate}</option>
+                  ) : (
+                    scheduleResult.availableTimeSlots.map((slot) => {
+                      const isBooked = bookedTimesForDate.has(slot.timeStr);
+                      return (
+                        <option key={slot.timeStr} value={slot.timeStr} disabled={isBooked}>
+                          {slot.label}
+                          {isBooked ? ` ${t.formOptions.bookedSuffix}` : ''}
+                        </option>
+                      );
+                    })
+                  )}
+                </select>
+                <ChevronDown className="pointer-events-none w-4 h-4 text-champagne absolute right-3 top-1/2 -translate-y-1/2" />
+              </div>
             </div>
 
             {selectedTimeSlotObj?.isNextDay && (
@@ -3002,18 +3055,21 @@ export function FourBlockBookingForm({
             {isPreorderOnly ? 'WhatsApp / Zalo / Phone *' : `${t.booking.contactLabel} *`}
           </label>
           <div className="flex gap-1.5 min-w-0 w-full max-w-full box-border">
-            <select
-              aria-label="Country dial code"
-              value={countryCode}
-              onChange={(e) => setCountryCode(e.target.value)}
-              className="w-[96px] sm:w-24 min-w-0 max-w-full box-border min-h-[44px] px-1.5 rounded-xl bg-cream border border-champagne/45 text-[16px] sm:text-xs font-semibold text-espresso focus:outline-none focus:border-champagne shrink-0"
-            >
-              {COUNTRY_CODES.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
+            <div className="relative w-[104px] sm:w-[108px] shrink-0">
+              <select
+                aria-label="Country dial code"
+                value={countryCode}
+                onChange={(e) => setCountryCode(e.target.value)}
+                className="w-full min-w-0 max-w-full box-border h-11 pl-2.5 pr-7 rounded-xl bg-cream border border-champagne/45 text-[16px] font-semibold text-espresso appearance-none focus:outline-none focus:border-champagne"
+              >
+                {COUNTRY_CODES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none w-3.5 h-3.5 text-champagne absolute right-2 top-1/2 -translate-y-1/2" />
+            </div>
             <input
               id="guest-phone-input"
               type="tel"
@@ -3021,7 +3077,7 @@ export function FourBlockBookingForm({
               value={phoneInput}
               onChange={(e) => setPhoneInput(e.target.value)}
               placeholder={t.booking.contactPlaceholder}
-              className="flex-1 w-full min-w-0 max-w-full box-border min-h-[44px] px-3 rounded-xl bg-cream border border-champagne/45 text-[16px] text-espresso focus:outline-none focus:border-champagne"
+              className="flex-1 w-full min-w-0 max-w-full box-border h-11 px-3 rounded-xl bg-cream border border-champagne/45 text-[16px] text-espresso focus:outline-none focus:border-champagne"
             />
           </div>
           {isRosie && (
@@ -3358,7 +3414,15 @@ export function FourBlockBookingForm({
             className="inline-flex items-center gap-1 underline font-bold text-espresso hover:text-champagne"
           >
             <MessageCircle className="w-3.5 h-3.5" />
-            <span>Need help? Message us directly on WhatsApp</span>
+            <span>
+              {lang === 'vi'
+                ? 'Cần hỗ trợ? Nhắn tin trực tiếp qua WhatsApp'
+                : lang === 'ko'
+                  ? '도움이 필요하신가요? WhatsApp으로 바로 문의하세요'
+                  : lang === 'ja'
+                    ? 'お困りですか？WhatsAppより直接お問い合わせください'
+                    : 'Need help? Message us directly on WhatsApp'}
+            </span>
           </a>
         </div>
       )}

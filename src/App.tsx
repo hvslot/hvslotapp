@@ -196,6 +196,7 @@ export default function App() {
   const [inviteNotice, setInviteNotice] = useState('');
   const [showAdminConsole, setShowAdminConsole] = useState(true);
   const [adminRefreshing, setAdminRefreshing] = useState(false);
+  const [brandHydratingSlug, setBrandHydratingSlug] = useState<string | null>(null);
 
   const dbRef = useRef(db);
   dbRef.current = db;
@@ -617,6 +618,7 @@ export default function App() {
   useEffect(() => {
     if (!hydrationBrandSlug) return;
     let cancelled = false;
+    setBrandHydratingSlug(hydrationBrandSlug);
     (async () => {
       try {
         const [remoteBrand, remoteReviews, remoteMedia, remoteUpdates] = await Promise.all([
@@ -691,6 +693,10 @@ export default function App() {
         }
       } catch (err) {
         console.error('Failed to load brand storefront:', err);
+      } finally {
+        if (!cancelled) {
+          setBrandHydratingSlug((prev) => (prev === hydrationBrandSlug ? null : prev));
+        }
       }
     })();
     return () => {
@@ -2293,6 +2299,7 @@ export default function App() {
           bookings={db.bookings.filter((b) => b.brandSlug === publicBrandDoc.brandSlug)}
           reviews={db.reviews.filter((r) => r.brandSlug === publicBrandDoc.brandSlug)}
           updates={(db.updates || []).filter((u) => u.brandSlug === publicBrandDoc.brandSlug)}
+          catalogLoading={brandHydratingSlug === publicBrandDoc.brandSlug}
           initialMode={urlParamsState.mode}
           initialItemCode={urlParamsState.itemCode || undefined}
           initialUpdateId={urlParamsState.updateId || undefined}

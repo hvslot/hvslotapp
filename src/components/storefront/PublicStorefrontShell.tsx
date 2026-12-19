@@ -36,6 +36,7 @@ type LegalModalId =
   | 'privacy'
   | 'bookingPolicy'
   | 'cancellationPolicy'
+  | 'hygieneStandards'
   | 'shippingPolicy'
   | 'contact';
 
@@ -125,12 +126,21 @@ export function PublicStorefrontShell({
 
   const cancellationDepositLabel =
     activeLang === 'vi'
-      ? 'Chính Sách Hủy & Đặt Cọc'
+      ? 'Chính Sách Hủy & Đổi Lịch'
       : activeLang === 'ko'
-        ? '취소 및 보증금 정책'
+        ? '취소 및 일정 변경 정책'
         : activeLang === 'ja'
-          ? 'キャンセル・保証金ポリシー'
-          : 'Cancellation & Deposit Policy';
+          ? 'キャンセル・変更ポリシー'
+          : 'Cancellation & Rescheduling Policy';
+
+  const hygieneStandardsLabel =
+    activeLang === 'vi'
+      ? 'Tiêu Chuẩn Vệ Sinh & Kỹ Thuật Viên'
+      : activeLang === 'ko'
+        ? '위생 및 테라피스트 기준'
+        : activeLang === 'ja'
+          ? '衛生・セラピスト基準'
+          : 'Hygiene & Therapist Standards';
 
   const preorderPolicyLabel =
     activeLang === 'vi'
@@ -146,6 +156,7 @@ export function PublicStorefrontShell({
         { id: 'terms', label: t.footer.links.terms },
         { id: 'privacy', label: t.footer.links.privacy },
         { id: 'cancellationPolicy', label: cancellationDepositLabel },
+        { id: 'hygieneStandards', label: hygieneStandardsLabel },
         { id: 'about', label: t.footer.links.about },
         { id: 'contact', label: t.footer.links.contact },
       ]
@@ -218,6 +229,38 @@ export function PublicStorefrontShell({
                 ...rulesCopy.customRules,
               ].filter(Boolean)
             : t.footer.modals.cancellationBody,
+        };
+      case 'hygieneStandards':
+        return {
+          title: hygieneStandardsLabel,
+          paragraphs:
+            activeLang === 'vi'
+              ? [
+                  'Phòng trị liệu riêng tư khép kín được làm sạch, thay mới toàn bộ khăn trải và dụng cụ sau mỗi lượt khách.',
+                  'Sử dụng dầu dừa ép lạnh tự nhiên, thảo mộc ấm và tinh dầu dịu nhẹ phù hợp cả làn da nhạy cảm.',
+                  'Đội ngũ kỹ thuật viên nữ và nam được đào tạo bài bản, luôn trao đổi trước về mức lực massage và lưu ý sức khỏe (mang thai, dị ứng, vùng nhạy cảm) trước khi bắt đầu liệu trình.',
+                  rulesCopy.healthSafetyNote,
+                ].filter(Boolean)
+              : activeLang === 'ko'
+                ? [
+                    '모든 프라이빗 독립 룸은 고객 방문마다 린넨·타월 교체 및 철저한 소독·위생 관리를 시행합니다.',
+                    '민감성 피부에도 안심할 수 있는 냉압착 코코넛 오일과 천연 허브·아로마 오일을 사용합니다.',
+                    '전문 교육을 이수한 여성·남성 테라피스트가 시술 전 압력 선호도와 건강상 주의사항(임신, 알레르기, 부상 부위 등)을 세심하게 확인합니다.',
+                    rulesCopy.healthSafetyNote,
+                  ].filter(Boolean)
+                : activeLang === 'ja'
+                  ? [
+                      'すべての完全個室では、お客様ごとにリネン・タオルの交換および器具の徹底した衛生管理を行っております。',
+                      '敏感肌の方にも配慮し、コールドプレスココナッツオイルや厳選した天然ハーブ・アロマオイルを使用しています。',
+                      '専門研修を受けた女性・男性セラピストが、施術前に圧の強さや体調面のご配慮（妊娠中・アレルギー・お怪我など）を丁寧に確認いたします。',
+                      rulesCopy.healthSafetyNote,
+                    ].filter(Boolean)
+                  : [
+                      'Every enclosed private treatment suite is sanitized between visits with fresh linens, towels, and disinfected tools for each guest.',
+                      'We use cold-pressed coconut oil, gentle herbal compresses, and skin-friendly botanical blends suitable for sensitive skin.',
+                      'Trained female and male therapists review your pressure preference and health considerations (pregnancy, allergies, or sensitive areas) before every session.',
+                      rulesCopy.healthSafetyNote,
+                    ].filter(Boolean),
         };
       case 'shippingPolicy':
         return {
@@ -596,7 +639,15 @@ export function PublicStorefrontShell({
                         rel="noopener noreferrer"
                         className="underline font-bold inline-flex items-center gap-1"
                       >
-                        <span>Open Directions</span>
+                        <span>
+                          {activeLang === 'vi'
+                            ? 'Mở Chỉ Đường'
+                            : activeLang === 'ko'
+                              ? '길찾기 열기'
+                              : activeLang === 'ja'
+                                ? '道順を開く'
+                                : 'Open Directions'}
+                        </span>
                         <ExternalLink className="w-3 h-3" />
                       </a>
                     </div>

@@ -273,11 +273,51 @@ export function QuickOverviewAndFaq({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead className="bg-cream border-b border-champagne/30 text-[11px] font-bold uppercase tracking-wider text-slate">
                     <tr>
-                      <th scope="col" className="py-3 px-4">Treatment</th>
-                      <th scope="col" className="py-3 px-3">Duration</th>
-                      <th scope="col" className="py-3 px-3 text-right">Price</th>
-                      <th scope="col" className="py-3 px-3">Highlights</th>
-                      <th scope="col" className="py-3 px-4 text-right">Book Link</th>
+                      <th scope="col" className="py-3 px-4">
+                        {lang === 'vi'
+                          ? 'Liệu trình'
+                          : lang === 'ko'
+                            ? '트리트먼트'
+                            : lang === 'ja'
+                              ? 'トリートメント'
+                              : 'Treatment'}
+                      </th>
+                      <th scope="col" className="py-3 px-3">
+                        {lang === 'vi'
+                          ? 'Thời lượng'
+                          : lang === 'ko'
+                            ? '소요 시간'
+                            : lang === 'ja'
+                              ? '所要時間'
+                              : 'Duration'}
+                      </th>
+                      <th scope="col" className="py-3 px-3 text-right">
+                        {lang === 'vi'
+                          ? 'Giá'
+                          : lang === 'ko'
+                            ? '요금'
+                            : lang === 'ja'
+                              ? '料金'
+                              : 'Price'}
+                      </th>
+                      <th scope="col" className="py-3 px-3">
+                        {lang === 'vi'
+                          ? 'Điểm nổi bật'
+                          : lang === 'ko'
+                            ? '주요 특징'
+                            : lang === 'ja'
+                              ? '特徴'
+                              : 'Highlights'}
+                      </th>
+                      <th scope="col" className="py-3 px-4 text-right">
+                        {lang === 'vi'
+                          ? 'Đặt lịch'
+                          : lang === 'ko'
+                            ? '예약'
+                            : lang === 'ja'
+                              ? 'ご予約'
+                              : 'Book Link'}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-champagne/20">
@@ -332,7 +372,15 @@ export function QuickOverviewAndFaq({
                               }}
                               className="font-bold text-champagne hover:underline"
                             >
-                              {soldOut ? t.common.soldOut : 'Book →'}
+                              {soldOut
+                                ? t.common.soldOut
+                                : lang === 'vi'
+                                  ? 'Đặt lịch →'
+                                  : lang === 'ko'
+                                    ? '예약 →'
+                                    : lang === 'ja'
+                                      ? '予約する →'
+                                      : 'Book →'}
                             </a>
                           </td>
                         </tr>

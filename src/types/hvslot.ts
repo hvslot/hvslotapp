@@ -674,6 +674,8 @@ export interface BrandBookingRules {
   freeCancellationHours: number;
   lateArrivalGraceMinutes: number;
   noShowReportingWindowHours: number;
+  cardSurchargePercent?: number;
+  vietQrEnabled?: boolean;
   therapistAssignmentRule: string;
   healthSafetyNote: string;
   customRules: string[];
