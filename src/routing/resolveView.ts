@@ -1,16 +1,18 @@
 import { isKnownHomepagePath } from '../homepage/routeMap';
-import { resolveCustomDomainBrand } from '../utils/resolveBrand';
+import { resolveCustomDomainBrand, VERDICT_SITE_HOST } from '../utils/resolveBrand';
 
 /**
  * Exact hostname matching ONLY — never wildcard-match the marketing homepage.
  * - hvslot.com / www.hvslot.com -> 'homepage'
  * - app.hvslot.com -> 'app'
- * - anything else on *.hvslot.com or mapped custom brand domains -> 'storefront'
+ * - henryvoselects.com (bare apex ONLY) -> 'verdict-site'
+ * - anything else on *.hvslot.com (including henryvoselects.hvslot.com) or mapped custom brand domains -> 'storefront'
  */
 export const HOME_HOSTS = new Set<string>(['hvslot.com', 'www.hvslot.com']);
 export const APP_HOSTS = new Set<string>(['app.hvslot.com']);
+export const VERDICT_HOSTS = new Set<string>([VERDICT_SITE_HOST]);
 
-export type TopLevelView = 'homepage' | 'app' | 'storefront';
+export type TopLevelView = 'homepage' | 'app' | 'storefront' | 'verdict-site';
 
 export interface ResolvedView {
   view: TopLevelView;
@@ -23,6 +25,7 @@ export function isProductionHvslotHost(hostname: string): boolean {
   return (
     HOME_HOSTS.has(host) ||
     APP_HOSTS.has(host) ||
+    VERDICT_HOSTS.has(host) ||
     host.endsWith('.hvslot.com') ||
     Boolean(resolveCustomDomainBrand(host))
   );
@@ -46,6 +49,10 @@ export function resolveView(
   const pathname = pathnameOverride ?? window.location.pathname;
 
   // 1. Production exact host matching (NO wildcard for homepage)
+  if (VERDICT_HOSTS.has(hostname)) {
+    return { view: 'verdict-site', hostname, isPreviewHost: false };
+  }
+
   if (HOME_HOSTS.has(hostname)) {
     return { view: 'homepage', hostname, isPreviewHost: false };
   }
@@ -66,6 +73,9 @@ export function resolveView(
 
   // Explicit previewHost override takes highest priority on preview hosts
   if (previewHost) {
+    if (VERDICT_HOSTS.has(previewHost)) {
+      return { view: 'verdict-site', hostname, isPreviewHost: true };
+    }
     if (HOME_HOSTS.has(previewHost)) {
       return { view: 'homepage', hostname, isPreviewHost: true };
     }
@@ -77,7 +87,10 @@ export function resolveView(
     }
   }
 
-  // Dev-only ?view=home / ?view=app toggle
+  // Dev-only ?view=home / ?view=app / ?view=verdict toggle
+  if (queryView === 'verdict' || queryView === 'verdict-site') {
+    return { view: 'verdict-site', hostname, isPreviewHost: true };
+  }
   if (queryView === 'home') {
     return { view: 'homepage', hostname, isPreviewHost: true };
   }

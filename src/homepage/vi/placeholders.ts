@@ -32,7 +32,7 @@ export const VI_ABOUT: EditableArticlePageContent = {
       bullets: [
         'Trang giới thiệu & hướng dẫn: https://hvslot.com/vi',
         'Cổng quản lý cho chủ tiệm: https://app.hvslot.com/',
-        'Trang tổng quan từ đơn vị phát triển: https://www.henryvoselects.com/hvslot',
+        'Trang tổng quan từ đơn vị phát triển: https://henryvoselects.com/hvslot',
       ],
     },
   ],

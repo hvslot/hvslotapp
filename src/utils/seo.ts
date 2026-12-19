@@ -12,6 +12,8 @@ import type {
   CatalogStockStatus,
   GuestReview,
   LangCode,
+  VerdictLanguage,
+  VerdictPost,
 } from '../types/hvslot';
 
 export const HVSLOT_JSONLD_SCRIPT_ID = 'hvslot-jsonld';
@@ -1126,5 +1128,229 @@ export function generateBrandLlmsTxt(brandDoc: BrandDocument): string {
   return buildLlmsPreviewMarkdown({
     pageType: isPreorderBrandDoc(brandDoc) ? 'preorder' : 'booking',
     brandDoc,
+  });
+}
+
+export const VERDICT_SITE_CANONICAL_ORIGIN = 'https://henryvoselects.com';
+
+export interface ApplyVerdictSiteSeoOptions {
+  /** Normalized bare path starting with '/' (e.g. '/', '/about', '/blog/my-slug', '/vi/blog/my-vi-slug') */
+  path: string;
+  language: VerdictLanguage;
+  title: string;
+  description: string;
+  pageKind: 'hub' | 'about' | 'contact' | 'collection' | 'post';
+  /** Optional explicit EN and VI bare paths for hreflang alternates */
+  enPath?: string;
+  viPath?: string;
+  imageUrl?: string;
+  post?: VerdictPost;
+}
+
+function normalizeBareApexPath(rawPath: string): string {
+  const trimmed = (rawPath || '/').trim();
+  if (!trimmed || trimmed === '/') return '/';
+  const withSlash = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return withSlash.replace(/\/+$/, '') || '/';
+}
+
+function toBareApexUrl(path: string): string {
+  const clean = normalizeBareApexPath(path);
+  return clean === '/' ? `${VERDICT_SITE_CANONICAL_ORIGIN}/` : `${VERDICT_SITE_CANONICAL_ORIGIN}${clean}`;
+}
+
+/**
+ * Bare-apex SEO + OpenGraph + hreflang + Schema.org JSON-LD for https://henryvoselects.com
+ * Strictly NEVER outputs www.henryvoselects.com.
+ * Omits reviewRating whenever ratingValue is null/undefined.
+ */
+export function applyVerdictSiteSeo(opts: ApplyVerdictSiteSeoOptions): void {
+  if (typeof document === 'undefined') return;
+
+  const canonicalUrl = toBareApexUrl(opts.path);
+  const enUrl = opts.enPath ? toBareApexUrl(opts.enPath) : undefined;
+  const viUrl = opts.viPath ? toBareApexUrl(opts.viPath) : undefined;
+
+  document.documentElement.lang = opts.language;
+  document.title = opts.title;
+
+  setMetaTag('name', 'robots', 'index, follow');
+  setMetaTag('name', 'description', opts.description);
+  removeMetaTag('name', 'keywords');
+
+  setMetaTag('property', 'og:site_name', 'Henry Vo Selects');
+  setMetaTag('property', 'og:title', opts.title);
+  setMetaTag('property', 'og:description', opts.description);
+  setMetaTag('property', 'og:type', opts.pageKind === 'post' ? 'article' : 'website');
+  setMetaTag('property', 'og:url', canonicalUrl);
+  setMetaTag('property', 'og:locale', opts.language === 'vi' ? 'vi_VN' : 'en_US');
+
+  const validImg =
+    opts.imageUrl && /^https?:\/\//i.test(opts.imageUrl.trim())
+      ? opts.imageUrl.trim()
+      : undefined;
+  if (validImg) {
+    setMetaTag('property', 'og:image', validImg);
+    setMetaTag('name', 'twitter:image', validImg);
+  } else {
+    removeMetaTag('property', 'og:image');
+    removeMetaTag('name', 'twitter:image');
+  }
+  setMetaTag('name', 'twitter:card', validImg ? 'summary_large_image' : 'summary');
+  setMetaTag('name', 'twitter:title', opts.title);
+  setMetaTag('name', 'twitter:description', opts.description);
+
+  // Clear previous alternates/canonical and write strictly bare-apex links
+  document.head
+    .querySelectorAll('link[rel="alternate"][hreflang], link[rel="canonical"]')
+    .forEach((n) => n.remove());
+
+  setLinkTag('canonical', canonicalUrl);
+
+  if (enUrl) {
+    setLinkTag('alternate', enUrl, 'en');
+  }
+  if (viUrl) {
+    setLinkTag('alternate', viUrl, 'vi');
+  }
+  if (enUrl || viUrl) {
+    setLinkTag('alternate', enUrl || canonicalUrl, 'x-default');
+  }
+
+  const authorNode = {
+    '@type': 'Person',
+    name: 'Henry Vo',
+    url: `${VERDICT_SITE_CANONICAL_ORIGIN}/about`,
+  };
+
+  const publisherNode = {
+    '@type': 'Person',
+    name: 'Henry Vo',
+    url: `${VERDICT_SITE_CANONICAL_ORIGIN}/`,
+  };
+
+  if (opts.pageKind === 'post' && opts.post) {
+    const post = opts.post;
+    const itemType =
+      post.category === 'physical'
+        ? 'Product'
+        : post.category === 'digital'
+          ? 'SoftwareApplication'
+          : post.category === 'service'
+            ? 'Service'
+            : 'Place';
+
+    const reviewNode: Record<string, unknown> = {
+      '@type': 'Review',
+      '@id': `${canonicalUrl}#review`,
+      name: post.verdictHeadline || post.title,
+      reviewBody: post.summary,
+      author: authorNode,
+      datePublished: post.publishedAt,
+      dateModified: post.updatedAt || post.publishedAt,
+      inLanguage: post.language,
+      itemReviewed: {
+        '@type': itemType,
+        name: post.itemName || post.title,
+        ...(validImg ? { image: validImg } : {}),
+        ...(post.linkedBrandSlug
+          ? {
+              url: post.linkedItemRefCode
+                ? `https://${post.linkedBrandSlug}.hvslot.com/?item=${encodeURIComponent(post.linkedItemRefCode)}`
+                : `https://${post.linkedBrandSlug}.hvslot.com/`,
+            }
+          : post.externalUrl
+            ? { url: post.externalUrl }
+            : {}),
+      },
+      ...(post.pros.length > 0
+        ? {
+            positiveNotes: {
+              '@type': 'ItemList',
+              itemListElement: post.pros.map((note, idx) => ({
+                '@type': 'ListItem',
+                position: idx + 1,
+                name: note,
+              })),
+            },
+          }
+        : {}),
+      ...(post.cons.length > 0
+        ? {
+            negativeNotes: {
+              '@type': 'ItemList',
+              itemListElement: post.cons.map((note, idx) => ({
+                '@type': 'ListItem',
+                position: idx + 1,
+                name: note,
+              })),
+            },
+          }
+        : {}),
+    };
+
+    // Omit reviewRating completely whenever ratingValue is null or undefined
+    if (typeof post.ratingValue === 'number' && Number.isFinite(post.ratingValue)) {
+      reviewNode.reviewRating = {
+        '@type': 'Rating',
+        ratingValue: String(Number(post.ratingValue.toFixed(1))),
+        bestRating: '5',
+        worstRating: '1',
+      };
+    }
+
+    const articleNode: Record<string, unknown> = {
+      '@type': 'BlogPosting',
+      '@id': `${canonicalUrl}#article`,
+      mainEntityOfPage: canonicalUrl,
+      headline: post.seoTitle || post.title,
+      alternativeHeadline: post.verdictHeadline,
+      description: post.seoDescription || post.summary,
+      inLanguage: post.language,
+      datePublished: post.publishedAt,
+      dateModified: post.updatedAt || post.publishedAt,
+      author: authorNode,
+      publisher: publisherNode,
+      ...(validImg ? { image: [validImg] } : {}),
+    };
+
+    upsertHvslotJsonLd({
+      '@context': 'https://schema.org',
+      '@graph': [articleNode, reviewNode],
+    });
+    return;
+  }
+
+  const pageType =
+    opts.pageKind === 'about'
+      ? 'AboutPage'
+      : opts.pageKind === 'contact'
+        ? 'ContactPage'
+        : opts.pageKind === 'collection'
+          ? 'CollectionPage'
+          : 'WebPage';
+
+  upsertHvslotJsonLd({
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'WebSite',
+        '@id': `${VERDICT_SITE_CANONICAL_ORIGIN}/#website`,
+        url: `${VERDICT_SITE_CANONICAL_ORIGIN}/`,
+        name: 'Henry Vo Selects',
+        inLanguage: ['en', 'vi'],
+        author: authorNode,
+      },
+      {
+        '@type': pageType,
+        '@id': `${canonicalUrl}#webpage`,
+        url: canonicalUrl,
+        name: opts.title,
+        description: opts.description,
+        inLanguage: opts.language,
+        isPartOf: { '@id': `${VERDICT_SITE_CANONICAL_ORIGIN}/#website` },
+        author: authorNode,
+      },
+    ],
   });
 }

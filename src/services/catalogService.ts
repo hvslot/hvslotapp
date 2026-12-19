@@ -440,8 +440,8 @@ export const HENRY_SEED_BRAND_DOC: BrandDocument = {
     zalo: '+84 899 945 679',
     phone: '+84 899 945 679',
     email: 'sales@henryvoselects.com',
-    website: 'https://www.henryvoselects.com',
-    contactPageUrl: 'https://www.henryvoselects.com/contact',
+    website: 'https://henryvoselects.com',
+    contactPageUrl: 'https://henryvoselects.com/contact',
     seoTitle: 'HenryVoSelects — Pre-Order Curated Coffee, Cold-Chain Cuts & Pantry | HVSlot',
     seoDescription:
       'Pre-order curated specialty coffee, cold-chain cuts, and artisanal pantry boxes personally verified by HenryVoSelects. Vietnam COD pickup or direct cross-border inquiry.',

@@ -1705,7 +1705,7 @@ export function FourBlockBookingForm({
 
   const contactPageUrl =
     brandDoc.businessInfo.contactPageUrl ||
-    (isHenryBrand ? 'https://www.henryvoselects.com/contact' : '');
+    (isHenryBrand ? 'https://henryvoselects.com/contact' : '');
 
   const fulfillmentPills: { id: 'pickup' | 'delivery' | 'shipping'; label: string }[] = [
     {

@@ -32,7 +32,7 @@ export const EN_ABOUT: EditableArticlePageContent = {
       bullets: [
         'Public marketing & guides: https://hvslot.com/',
         'Private merchant workspace: https://app.hvslot.com/',
-        'Parent brand overview: https://www.henryvoselects.com/hvslot',
+        'Parent brand overview: https://henryvoselects.com/hvslot',
       ],
     },
   ],

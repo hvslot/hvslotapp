@@ -103,9 +103,96 @@ export type BusinessCategory =
 
 export type HostContext =
   | { mode: 'brand'; brandSlug: string; previewParams: boolean; reviewRefCode?: string }
+  | { mode: 'verdict-site'; previewParams: boolean }
   | { mode: 'portal_root'; previewParams: boolean }
   | { mode: 'portal_admin'; previewParams: boolean }
   | { mode: 'portal_workspace'; routeSlug: string; previewParams: boolean };
+
+export type VerdictLanguage = 'en' | 'vi';
+
+export type VerdictCategory = 'physical' | 'service' | 'digital' | 'lease' | 'property';
+
+export type VerdictDisclosureType =
+  | 'independent'
+  | 'hvslot_platform'
+  | 'sales_agent'
+  | 'self_paid';
+
+export type VerdictBadge = 'Worth It' | 'Situational' | 'Skip It';
+
+export type VerdictActionLinkType = 'preorder' | 'inquiry';
+
+export interface VerdictSpecRow {
+  label: string;
+  value: string;
+}
+
+export type VerdictCommentTag = 'Question' | 'Local Update' | 'Note';
+
+export interface VerdictPost {
+  slug: string;
+  published: boolean;
+  language: VerdictLanguage;
+  altSlug?: string;
+  category: VerdictCategory;
+  /** Optional Issue / Reference Code shown in Issue Header (e.g. HVS-V01) */
+  refCode?: string;
+  /** Optional explicit reading time in minutes (auto-estimated if omitted) */
+  readingTimeMins?: number;
+  /** Pinned Verdict Badge: Worth It / Situational / Skip It */
+  verdictBadge?: VerdictBadge;
+  title: string;
+  verdictHeadline: string;
+  itemName: string;
+  summary: string;
+  /** Modular Block 3: Compact Facts & Specs table */
+  specs?: VerdictSpecRow[];
+  /** Modular Block 4: Personal Notes narrative + optional numbered usage/testing steps */
+  bodyMarkdown: string;
+  usageSteps?: string[];
+  heroImageUrl: string;
+  galleryUrls?: string[];
+  /** Modular Block 5: The Good / The Not-So-Good */
+  pros: string[];
+  cons: string[];
+  whoItsFor: string;
+  whoShouldSkip: string;
+  disclosureType: VerdictDisclosureType;
+  /** Modular Block 6: Toggleable single Action Link (Pre-order or Direct Inquiry) */
+  actionLinkEnabled?: boolean;
+  actionLinkType?: VerdictActionLinkType;
+  actionLinkLabel?: string;
+  linkedBrandSlug?: string;
+  linkedItemRefCode?: string;
+  externalUrl?: string;
+  ratingValue?: number | null;
+  seoTitle?: string;
+  seoDescription?: string;
+  publishedAt: string;
+  updatedAt: string;
+}
+
+export interface VerdictComment {
+  id: string;
+  postSlug: string;
+  authorName: string;
+  tag: VerdictCommentTag;
+  body: string;
+  approved: boolean;
+  authorReply?: string;
+  authorRepliedAt?: string;
+  hasPrivateContact?: boolean;
+  /** Strictly populated ONLY inside Primary Admin moderation queue from private commentContacts subcollection */
+  privateContact?: string;
+  createdAt: string;
+}
+
+export interface VerdictNewsletterSubscriber {
+  id: string;
+  email: string;
+  language: VerdictLanguage;
+  createdAt: string;
+}
 
 export type MediaFolder = 'logos' | 'catalog' | 'attachments' | 'general';
 

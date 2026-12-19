@@ -113,6 +113,7 @@ import {
   RootAdminOwnersPanel,
 } from './admin/RootAdminOwnersPanel';
 import { RootAdminPlatformCmsPanel } from './admin/RootAdminPlatformCmsPanel';
+import { RootAdminVerdictsCmsPanel } from './admin/RootAdminVerdictsCmsPanel';
 import { AdminTimeScheduleCard } from './workspace/AdminTimeScheduleCard';
 import { BookingDetailsCardModal } from './workspace/BookingDetailsCardModal';
 import { BookingRulesEditorCard } from './workspace/BookingRulesEditorCard';
@@ -135,7 +136,8 @@ type RootAdminSectionId =
   | 'admin_customers'
   | 'admin_create_booking'
   | 'admin_create_preorder'
-  | 'admin_platform_cms';
+  | 'admin_platform_cms'
+  | 'admin_verdicts_cms';
 
 interface PlatformAdminDashboardProps {
   adminEmail: string;
@@ -887,6 +889,12 @@ export function PlatformAdminDashboard({
             shortLabel: 'Site & News',
             icon: Newspaper,
           },
+          {
+            id: 'admin_verdicts_cms' as RootAdminSectionId,
+            label: 'Verdicts CMS (henryvoselects.com)',
+            shortLabel: 'Verdicts CMS',
+            icon: FileText,
+          },
         ]
       : []),
   ];
@@ -1234,6 +1242,14 @@ export function PlatformAdminDashboard({
               adminEmail={adminEmail}
               businesses={businesses}
               brandDocuments={brandDocuments}
+            />
+          )}
+
+          {/* SECTION 7: BARE-APEX HENRYVOSELECTS.COM VERDICTS CMS (PRIMARY ADMIN ONLY) */}
+          {adminSection === 'admin_verdicts_cms' && isRootAdmin(adminEmail) && (
+            <RootAdminVerdictsCmsPanel
+              adminEmail={adminEmail}
+              brandDocuments={brandDocuments || {}}
             />
           )}
 

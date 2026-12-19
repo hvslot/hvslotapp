@@ -49,9 +49,9 @@ export function extractReviewRefCodeFromPath(pathRaw: string): string | undefine
   return undefined;
 }
 
+export const VERDICT_SITE_HOST = 'henryvoselects.com';
+
 export const DEFAULT_CUSTOM_DOMAIN_MAP: Record<string, string> = {
-  'henryvoselects.com': 'henryvoselects',
-  'www.henryvoselects.com': 'henryvoselects',
   'rosiewellnessspa.com': 'rosiewellnessspa',
   'www.rosiewellnessspa.com': 'rosiewellnessspa',
 };
@@ -67,7 +67,12 @@ function getEnvCustomDomainMap(): Record<string, string> {
     for (const [host, slug] of Object.entries(parsed)) {
       const cleanHost = host.trim().toLowerCase();
       const cleanSlug = sanitizeBrandSlug(slug, true);
-      if (cleanHost && cleanSlug && !RESERVED_SUBDOMAINS.has(cleanSlug)) {
+      if (
+        cleanHost &&
+        cleanHost !== VERDICT_SITE_HOST &&
+        cleanSlug &&
+        !RESERVED_SUBDOMAINS.has(cleanSlug)
+      ) {
         normalized[cleanHost] = cleanSlug;
       }
     }
@@ -80,14 +85,19 @@ function getEnvCustomDomainMap(): Record<string, string> {
 export function registerCustomDomainBrand(hostname: string, brandSlug: string): void {
   const cleanHost = hostname.trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
   const cleanSlug = sanitizeBrandSlug(brandSlug, true);
-  if (cleanHost && cleanSlug && !RESERVED_SUBDOMAINS.has(cleanSlug)) {
+  if (
+    cleanHost &&
+    cleanHost !== VERDICT_SITE_HOST &&
+    cleanSlug &&
+    !RESERVED_SUBDOMAINS.has(cleanSlug)
+  ) {
     runtimeCustomDomainMap[cleanHost] = cleanSlug;
   }
 }
 
 export function resolveCustomDomainBrand(hostname: string): string | null {
   const cleanHost = hostname.trim().toLowerCase().split(':')[0];
-  if (!cleanHost) return null;
+  if (!cleanHost || cleanHost === VERDICT_SITE_HOST) return null;
   const envMap = getEnvCustomDomainMap();
   const matched =
     runtimeCustomDomainMap[cleanHost] ||
@@ -109,12 +119,14 @@ export interface ResolvedBrandRoute {
  * resolveBrand()
  * ---------------------------------------------------------------------------
  * Single source of truth for resolving host + path across:
- * 1) Public Brand Storefronts: https://[brand].hvslot.com or mapped custom domains
- *    (or ?previewHost=[brand].hvslot.com / ?brand=[brand])
+ * 1) Independent Personal Verdict Site: https://henryvoselects.com (bare apex only)
+ *    (or ?previewHost=henryvoselects.com) -> mode: 'verdict-site'
+ * 2) Public Brand Storefronts: https://[brand].hvslot.com (including henryvoselects.hvslot.com)
+ *    or mapped custom domains (or ?previewHost=[brand].hvslot.com / ?brand=[brand])
  *    including QR review/details links: https://[brand].hvslot.com/reviews/hvs-xxxxxx
- * 2) Primary Admin Console: https://app.hvslot.com/admin (or ?previewHost=app.hvslot.com&previewPath=/admin)
- * 3) Owner Workspace: https://app.hvslot.com/[brand] (or ?previewHost=app.hvslot.com&previewPath=/[brand])
- * 4) Central App Portal: https://app.hvslot.com
+ * 3) Primary Admin Console: https://app.hvslot.com/admin (or ?previewHost=app.hvslot.com&previewPath=/admin)
+ * 4) Owner Workspace: https://app.hvslot.com/[brand] (or ?previewHost=app.hvslot.com&previewPath=/[brand])
+ * 5) Central App Portal: https://app.hvslot.com
  */
 export function resolveBrand(searchOverride?: string): ResolvedBrandRoute {
   if (typeof window === 'undefined') {
@@ -136,6 +148,17 @@ export function resolveBrand(searchOverride?: string): ResolvedBrandRoute {
   const effectiveHost = previewHost || window.location.hostname.toLowerCase();
   const effectivePath = previewHost || previewPath ? previewPath || '/' : window.location.pathname;
   const reviewRefCode = extractReviewRefCodeFromPath(effectivePath);
+
+  // 0. Bare-apex personal verdict site: henryvoselects.com (distinct from henryvoselects.hvslot.com)
+  if (effectiveHost === VERDICT_SITE_HOST) {
+    return {
+      brandSlug: null,
+      context: { mode: 'verdict-site', previewParams },
+      effectiveHost: VERDICT_SITE_HOST,
+      effectivePath,
+      previewParams,
+    };
+  }
 
   // 1. Optional ?brand=[slug] testing override when not simulating app.hvslot.com
   if (

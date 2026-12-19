@@ -16,7 +16,7 @@ export const HOMEPAGE_IMAGES = {
 export const HVSLOT_LINKS = {
   publicSite: 'https://hvslot.com/',
   ownerPortal: 'https://app.hvslot.com/',
-  parentOverview: 'https://www.henryvoselects.com/hvslot',
+  parentOverview: 'https://henryvoselects.com/hvslot',
   whatsappHref: 'https://wa.me/84899945679',
   phoneDisplay: '+84 899 945 679',
   email: 'sales@henryvoselects.com',

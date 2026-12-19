@@ -659,6 +659,45 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidVerdictSlug(slug) {
+      return slug is string && slug.size() >= 2 && slug.size() <= 96 && slug.matches('^[a-z0-9-]+$');
+    }
+
+    function isValidVerdictComment(data) {
+      return data.keys().hasAll(['authorName', 'body', 'approved'])
+        && data.keys().hasOnly([
+          'authorName', 'tag', 'body', 'approved',
+          'hasPrivateContact', 'authorReply', 'authorRepliedAt', 'createdAt'
+        ])
+        && data.authorName is string && data.authorName.size() > 0 && data.authorName.size() <= 80
+        && (!('tag' in data) || data.tag in ['Question', 'Local Update', 'Note'])
+        && data.body is string && data.body.size() > 0 && data.body.size() <= 1500
+        && data.approved is bool
+        && (!('hasPrivateContact' in data) || data.hasPrivateContact is bool)
+        && (!('authorReply' in data) || (data.authorReply is string && data.authorReply.size() <= 1500))
+        && (!('authorRepliedAt' in data) || (data.authorRepliedAt is string && data.authorRepliedAt.size() <= 64))
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64));
+    }
+
+    function isValidVerdictCommentContact(data, commentId) {
+      return data.keys().hasAll(['commentId', 'postSlug', 'authorName', 'privateContact', 'createdAt'])
+        && data.keys().hasOnly(['commentId', 'postSlug', 'authorName', 'privateContact', 'createdAt'])
+        && data.commentId is string && data.commentId == commentId
+        && isValidVerdictSlug(data.postSlug)
+        && data.authorName is string && data.authorName.size() > 0 && data.authorName.size() <= 80
+        && data.privateContact is string && data.privateContact.size() > 0 && data.privateContact.size() <= 160
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidVerdictSubscriber(data) {
+      return data.keys().hasAll(['email', 'language', 'createdAt'])
+        && data.keys().hasOnly(['email', 'language', 'createdAt'])
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && data.language in ['en', 'vi']
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
     // 3. Startup Connection Check Document & Non-PII Platform Alert Flags
     match /test/connection {
       allow get: if true;
@@ -835,6 +874,14 @@ service cloud.firestore {
 
     match /{path=**}/reviews/{reviewId} {
       allow get, list: if isPrimaryAdmin() || isAdmin();
+    }
+
+    match /{path=**}/comments/{commentId} {
+      allow get, list: if isPrimaryAdmin();
+    }
+
+    match /{path=**}/commentContacts/{commentId} {
+      allow get, list: if isPrimaryAdmin();
     }
 
     // 5. Public Brand Storefronts + Subcollections (invites, media, updates, reviews, chatThreads, notifications, customers)
@@ -1672,6 +1719,43 @@ service cloud.firestore {
       allow get: if isValidId(configId);
       allow list: if true;
       allow create, update, delete: if isPrimaryAdmin() && isValidId(configId);
+    }
+
+    // 11. Bare-Apex henryvoselects.com Personal Verdict Posts & Moderated Comments
+    match /verdictPosts/{slug} {
+      allow get: if isValidVerdictSlug(slug)
+        && (isPrimaryAdmin() || (resource != null && resource.data.published == true));
+      allow list: if isPrimaryAdmin() || resource.data.published == true;
+      allow create, update, delete: if isPrimaryAdmin() && isValidVerdictSlug(slug);
+
+      match /comments/{commentId} {
+        allow get: if isValidId(commentId)
+          && (isPrimaryAdmin() || (resource != null && resource.data.approved == true));
+        allow list: if isPrimaryAdmin() || resource.data.approved == true;
+        allow create: if isValidVerdictSlug(slug)
+          && isValidId(commentId)
+          && isValidVerdictComment(incoming())
+          && incoming().approved == false
+          && !('authorReply' in incoming())
+          && !('authorRepliedAt' in incoming());
+        allow update, delete: if isPrimaryAdmin()
+          && isValidVerdictSlug(slug)
+          && isValidId(commentId);
+      }
+
+      // Strictly private reader Email / WhatsApp contacts — NEVER publicly readable
+      match /commentContacts/{commentId} {
+        allow get, list, update, delete: if isPrimaryAdmin();
+        allow create: if isValidVerdictSlug(slug)
+          && isValidId(commentId)
+          && isValidVerdictCommentContact(incoming(), commentId);
+      }
+    }
+
+    // 12. Bare-Apex henryvoselects.com Footer Newsletter Signups (Private to Primary Admin)
+    match /verdictNewsletterSubscribers/{subId} {
+      allow get, list, update, delete: if isPrimaryAdmin();
+      allow create: if isValidId(subId) && isValidVerdictSubscriber(incoming());
     }
   }
 }

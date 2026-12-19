@@ -401,7 +401,7 @@ export function HenryVoSelectsTemplate({
             </a>
           </div>
           <a
-            href={brandDoc.businessInfo.contactPageUrl || 'https://www.henryvoselects.com/contact'}
+            href={brandDoc.businessInfo.contactPageUrl || 'https://henryvoselects.com/contact'}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-sunburst hover:underline"
